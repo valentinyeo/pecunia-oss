@@ -32,9 +32,6 @@ const decodeDemoEnv = Schema.decodeUnknownOption(
   })
 );
 
-const toError = (reason: unknown): Error =>
-  reason instanceof Error ? reason : new Error(String(reason));
-
 const rewriteAppRpc = (request: Request): Request => {
   const url = new URL(request.url);
 
@@ -68,8 +65,12 @@ export default {
 
       return rpc.handler(rewriteAppRpc(request)).then(
         (response) => rpc.dispose().then(() => response),
-        (reason: unknown) =>
-          rpc.dispose().then(() => Promise.reject(toError(reason)))
+        (reason: unknown) => {
+          const error =
+            reason instanceof Error ? reason : new Error(String(reason));
+
+          return rpc.dispose().then(() => Promise.reject(error));
+        }
       );
     }
 
