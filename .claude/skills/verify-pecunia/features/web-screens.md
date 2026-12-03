@@ -1,6 +1,6 @@
 # App screens
 
-Status: partly built. The app serves twelve screens under `/app`: Dashboard, Transactions, Review, Search, Budgets, Subscriptions, Investments, Categories, Rules, Aliases, Merchants, and Settings. All twelve render and answer clicks. Budgets is a placeholder. None of them reads the database: each draws a client-side fixture.
+Status: partly built. The app serves twelve screens under `/app`: Dashboard, Transactions, Review, Search, Budgets, Subscriptions, Investments, Categories, Rules, Aliases, Merchants, and Settings. All twelve render and answer clicks, and `/app/merchants/:key` opens one merchant's detail. Budgets is a placeholder. None of them reads the database. Transactions, Review, the category page under Spending, Subscriptions, Settings, and Investments run the real package demo layers in the browser's memory; the other screens draw a client-side fixture.
 
 ## What it promises
 
@@ -10,7 +10,7 @@ Status: partly built. The app serves twelve screens under `/app`: Dashboard, Tra
 - A screen that has no data says so. Budgets says the screen lands in a later slice; the transactions search says no bank line matches.
 - Demo data is labelled as demo data. The dashboard, categories, settings, and search screens each say in words that the figures are made up.
 
-Not built yet: a screen reading a capability over RPC or D1. Every screen here draws `apps/web/src/client/**` fixtures and writes to the browser's memory, so nothing a user does on one survives a reload or reaches the demo book.
+Not built yet: a screen reading a capability over RPC or D1. Every screen here draws either `apps/web/src/client/**` fixtures or a package demo layer, and writes to the browser's memory, so nothing a user does on one survives a reload or reaches the demo book.
 
 ## How to get to it (user POV)
 
@@ -26,7 +26,7 @@ bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature web-scre
 
 This run starts with the shared steps, builds the web app, serves it on a free loopback port, and drives all twelve screens in headless Chromium with real clicks. It is the one run that owns the browser, so the twelve screen checks live here even when a money feature page describes the same screen. The money pages link here instead of repeating the ids, because an expectation id belongs to one feature page.
 
-Checks this drive runs, on top of the four cross-cutting money checks:
+Checks this drive runs, on top of the six cross-cutting checks (the four generic money checks, the feature-map check, and the parity check):
 
 - `web-dashboard-net-worth`: the summary's Net worth figure reads `£48,250.00`.
 - `web-dashboard-net-worth-matches-accounts`: Net worth equals the sum of the three account balances on the same page, in pence.
@@ -67,7 +67,9 @@ Checks this drive runs, on top of the four cross-cutting money checks:
 
 Each screen step writes one full-page screenshot next to `proof.json`: `web-dashboard.png`, `web-transactions.png`, `web-categories.png`, `web-rules.png`, `web-aliases.png`, `web-merchants.png`, `web-review.png`, `web-search.png`, `web-budgets.png`, `web-subscriptions.png`, `web-investments.png`, and `web-settings.png`.
 
-## Proof a pull request must attach
+## Proof a change must attach
+
+On the `fast` lane there is no pull request: a change lands on `main` in a small verified commit, and the Verify Pecunia run on the GitHub runner is its proof.
 
 1. The app screens run with a fresh label, and its evidence committed, screenshots included.
 2. For a screen change: the screenshot before and after, and the capability output behind the number on it. A screenshot alone proves the layout, not the sum.
@@ -78,10 +80,9 @@ Each screen step writes one full-page screenshot next to `proof.json`: `web-dash
 ## Gotchas
 
 - Budgets is a placeholder. `web-budgets-is-a-later-slice` proves the sentence, not a budget. There is no budget table and no budget capability.
-- The screens draw client fixtures, not the demo book. The dashboard's `£48,250.00` and the transactions screen's 12 lines come from different files and do not describe the same book. A number read on a screen is never evidence for a capability.
+- No screen reads the SQLite demo book: each draws a client fixture or a package demo layer. The dashboard's `£48,250.00` and the transactions screen's 12 lines come from different files and do not describe the same book. A number read on a screen is never evidence for a capability.
 - The transactions screen draws 6 categories from `apps/web/src/client/pecunia/catalogue.ts`; the categories screen draws 9 from `apps/web/src/client/pecunia/categorize/demo.ts`. The two fixtures disagree, so a category picked on one has no id on the other.
-- The category drill-down at `/app/spending/category/<id>` filters the list but keeps the heading `Transactions` and the notice about every line the demo sync wrote. A user who follows a category link cannot read which category they are on from the page.
 - The categories month picker changes the table's title and never its numbers, because the demo fixture generates the same payments for every month in its list.
 - The dashboard screen has no period picker. The shared picker in `packages/reporting/src/date.ts` has no control on this page yet.
-- Every write on these screens lands in the browser's memory. Reload the page and it is gone. The drive is read-only for that reason: a click that writes would prove nothing that outlives the tab.
+- Every write on these screens lands in the browser's memory. Reload the page and it is gone. The drive keeps most clicks read-only for that reason. The one write it makes is on Subscriptions: it clicks `Cancel Demo Cloud Hosting` and reads the active yearly total back for `web-subscriptions-cancels-a-repeat-payment`. That proves the screen's in-memory cancel, not a stored one.
 - The headless browser is Playwright. The helper resolves it from the workspace or from the global npm root and names the install command when it finds neither. It is not a dependency of this repository.

@@ -1,6 +1,6 @@
 # FX conversion
 
-Status: planned. The rate table, the conversion columns, and two foreign demo lines exist on `main`. No capability, screen, CLI command, or MCP tool yet.
+Status: planned. The rate table, the conversion columns, and two foreign demo lines exist on `main`, and so do the pieces conversion is built from: core's `convertMinor`, the daily rate refresh in `packages/market`, and the `apps/sync` cron that runs it. No dedicated FX capability, screen, live HTTP rate provider, D1 rate store, CLI command, or MCP tool yet.
 
 ## What it promises
 
@@ -17,7 +17,7 @@ Status: planned. The rate table, the conversion columns, and two foreign demo li
 - Source amount, source currency, base amount, base currency, rate, and rate date on a bank line.
 - Fee amount and fee currency, which must match the source currency.
 - Conversion for dashboard totals, subscriptions, and tax when the source currency differs from the base.
-- Rate fetching from a provider is planned. Today the demo rates are fixtures, and a real adapter is a port behind `packages/core`.
+- Rate fetching from a live provider is planned. `packages/market` refreshes the day's rates through its `RateSource` port on the `apps/sync` cron, but only the deterministic demo source and the in-memory store exist today.
 
 ## How to get to it (user POV)
 
@@ -33,14 +33,16 @@ bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature fx-conve
 
 The demo book has one USD line and one GBP line, plus ten EUR lines. The foreign lines are `transaction-demo-03` (2999 USD at 0.922 to 2765 EUR) and `transaction-demo-05` (12000 GBP at 1.17 to 14040 EUR).
 
-Checks this drive runs, on top of the four cross-cutting money checks:
+Checks this drive runs, on top of the six cross-cutting checks (the four generic money checks, the feature-map check, and the parity check):
 
 - `conversion-rounds-exactly`: every foreign base amount equals the source amount times the rate, rounded to a minor unit.
 - `conversion-keeps-same-currency`: a same-currency line keeps its amount and carries no rate.
 - `conversion-has-a-monthly-rate`: every foreign line has a rate row for its month, in one direction or the other.
 - `conversion-recorded-lines`: the two demo conversions are the exact expected values.
 
-## Proof a pull request must attach
+## Proof a change must attach
+
+On the `fast` lane there is no pull request: a change lands on `main` in a small verified commit, and the Verify Pecunia run on the GitHub runner is its proof.
 
 1. The demo-book run for this feature with a fresh label, and its evidence committed.
 2. The line or total on screen with the source amount, rate, rate date, and base amount, next to the stored row.
@@ -50,7 +52,7 @@ Checks this drive runs, on top of the four cross-cutting money checks:
 
 ## Gotchas
 
-- A rate is the only float allowed near money, because it is a ratio. The amount it produces is an integer.
+- SQLite stores `rate` as `real`. TypeScript domain code never holds a rate as a float: core's `Rate` is a `BigInt` scaled by `10^12`, and a rate crosses a boundary as decimal text. The amount a rate produces is an integer.
 - The database check allows one minor unit of difference to absorb exponent scaling and rounding. The demo rows land exactly, and the proof asserts exact values.
 - The rate direction matters. A USD to EUR line at 0.922 and a EUR to USD rate of 1.07 are not the same number. Store the rate the conversion used, with its date.
 - Monthly demo rates are dated the first of the month. A rate date in the middle of the month still matches that month's row.

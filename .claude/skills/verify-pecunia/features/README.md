@@ -1,6 +1,6 @@
 # Pecunia feature map
 
-One page per money feature. Each page answers three questions: what the feature promises, how to drive it, and what proof a pull request touching it must attach.
+One page per money feature. Each page answers three questions: what the feature promises, how to drive it, and what proof a change touching it must attach.
 
 The map is the maintained verification source. A proof that drives one convenient entry point is incomplete when the map lists another.
 
