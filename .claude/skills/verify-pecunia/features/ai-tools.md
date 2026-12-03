@@ -43,8 +43,8 @@ pnpm --filter @pecunia/ai-tools check
 
 - A transport. There is no MCP server, no HTTP or RPC route, and no `mcp` composition for these tools in `apps/cli`. `dispatchTool` takes plain JSON in and returns plain JSON out, and it is the function a transport will call.
 - The bearer token door in front of the assistant. Dispatch decides who is acting and what that person may do; the door that decides whether a caller reaches dispatch at all does not exist here.
-- D1-backed category, report, and suggestion stores, and their tables and numbered migrations. Lines and categories read through the in-memory store today.
-- A screen. No route shows a suggestion, a report list, or the result of a confirmation.
+- D1 adapters for the `@pecunia/ai-tools` ports. The `categories` and `reports` tables and their migrations already exist; the `suggestions` table and its numbered migration do not. Lines and categories read through the in-memory store today.
+- A screen wired to these tools. `/app/review` renders category suggestions, but they come from client-side demo data, not from `packages/ai-tools`. No route shows a report list or the result of a confirmation.
 - A D1-backed world for the drive. The drive below reads a small in-memory world, so it proves the tool layer and not a stored book.
 
 ## How to get to it (user POV)
@@ -61,7 +61,7 @@ bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature ai-tools
 
 The drive is `.claude/skills/verify-pecunia/scripts/drive-ai-tools.mjs`. It builds a made-up in-memory world: two categories, two lines, and two reports for the acting profile, plus a second profile with its own category, line, and report. It then calls all six tools as an owner and again as a viewer, and reads the suggestion store through `SuggestionStore` as the owner. It writes its named observations to `ai-tools-drive.json` next to `proof.json`. No observation compares itself with an expected value; `scripts/verdict.mjs` does that from `scripts/step-table.json`.
 
-Checks this drive runs, on top of the cross-cutting checks:
+Checks this drive runs, on top of the six cross-cutting checks (the four generic money checks, the feature-map check, and the parity check):
 
 - `ai-tools-catalog`: the catalog holds the six tools, four reads and two writes, with no query tool.
 - `ai-tools-lists-categories`: `list_categories` returns the profile's two categories by name.
@@ -81,7 +81,9 @@ Checks this drive runs, on top of the cross-cutting checks:
 - `ai-tools-viewer-suggest-stores-nothing`: the suggestion store still holds the owner's one suggestion after that refusal, read through the package as the owner.
 - `ai-tools-refuses-an-unknown-tool`: a call to `run_sql` is refused with `unknownTool`.
 
-## Proof a pull request must attach
+## Proof a change must attach
+
+On the `fast` lane there is no pull request: a change lands on `main` in a small verified commit, and the Verify Pecunia run on the GitHub runner is its proof.
 
 1. The demo-book run for this feature with a fresh label, and its `PROOF.md`, `proof.json`, and `ai-tools-drive.json` committed.
 2. The output of `pnpm exec vitest run packages/ai-tools/test` and `pnpm --filter @pecunia/ai-tools check`, both green.

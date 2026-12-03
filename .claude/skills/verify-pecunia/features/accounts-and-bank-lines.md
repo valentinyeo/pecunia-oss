@@ -1,6 +1,6 @@
 # Accounts and bank lines
 
-Status: partly built. The import capability exists on `main` with its checks, and the transactions screen renders the demo book at `/app/transactions`. The screen reads a client-side fixture through the bank-lines gateway, not the capability over RPC, and no MCP tool or CLI command reaches it yet.
+Status: partly built. The import capabilities and the bank-line capabilities `listBankLines`, `editBankLine`, and `reviewBankLine` exist on `main` with their checks. The screens `/app/transactions`, `/app/review`, and `/app/spending/category/<id>` render the demo book through the in-memory bank-lines gateway, not the capabilities over RPC. No D1 store, MCP tool, or CLI command reaches them yet.
 
 ## What it promises
 
@@ -32,9 +32,9 @@ All are implemented and tested at the package level. The RPC, MCP, and CLI proje
 
 ## How to get to it (user POV)
 
-Today: the import capabilities through their package handlers, the demo book through SQLite, and the transactions screen at `/app/transactions` over a client-side demo fixture. The screen's search box, category links, edit form, and review button are real clicks in a real browser; the write they lead to stays in the browser's memory gateway, not in D1.
+Today: the import and bank-line capabilities through their package handlers, the demo book through SQLite, and the screens `/app/transactions`, `/app/review`, and `/app/spending/category/<id>` over the in-memory gateway. The category page names the category it lists in its `<h1>` and says `Every line in this category. Mark one reviewed here when it is counted.` The screen's search box, category links, edit form, and review button are real clicks in a real browser; the write they lead to stays in the browser's memory gateway, not in D1.
 
-Planned: the accounts section of the app, then an account, then its lines. The bank-lines slice adds the list, filter, search, edit, and review surfaces, and the same capability reaches MCP and the CLI. This page gets the exact route and tool name from that slice, not before.
+Planned: the accounts section of the app, then an account, then its lines, with the list, filter, search, edit, and review surfaces wired to the capabilities over RPC and a D1 store, and the same capabilities on MCP and the CLI. This page gets the exact route and tool name from that slice, not before.
 
 ## Driving it with the demo book
 
@@ -44,7 +44,7 @@ bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature accounts
 
 The demo book gives you `Demo Bank` (kind `bank`, provider `Wise`, base currency EUR) and `Demo Broker` (kind `investment`, provider `Trading 212`) for `Example Ltd`, 12 bank lines, one succeeded sync run, and one failed run with two quarantined lines.
 
-Checks this drive runs, on top of the five cross-cutting checks:
+Checks this drive runs, on top of the six cross-cutting checks (the four generic money checks, the feature-map check, and the parity check):
 
 - `bank-lines-stay-in-their-account`: every line's account profile equals the line's profile.
 - `bank-lines-never-repeat`: no two lines in one account share an external id.
@@ -109,19 +109,20 @@ node .claude/skills/verify-pecunia/scripts/drive-bank-lines.mjs --capability rev
 
 `drive-bank-lines.mjs` drives one bank-line capability per run against the demo seed with the memory store. `list` observes the total and awaiting count, the ordering, the out filter with its `allOut` flag, and the two pages. `edit` observes the returned category and note, the same values read back from the listing, the line's profile, and the two refusals. `review` observes the review tag and time, the list read-back, and the viewer refusal. Every step that writes ends with a readback through a read path the write did not use. The helper writes each object to `bank-line-<capability>-drive.json` next to `proof.json`. No drive compares a value with an expected one; `scripts/verdict.mjs` does that from `scripts/step-table.json`.
 
-## Proof a pull request must attach
+## Proof a change must attach
+
+On the `fast` lane there is no pull request: a change lands on `main` in a small verified commit, and the Verify Pecunia run on the GitHub runner is its proof.
 
 1. The demo-book run for this feature with a fresh label, and its `PROOF.md`, `proof.json`, `bank-import-drive.json`, `bank-line-list-drive.json`, `bank-line-edit-drive.json`, and `bank-line-review-drive.json` committed.
 2. For an import change: the drive output showing five imported, zero on replay, the rejected line named, and the unknown account refused; plus the focused test at the capability seam. If the change adds persistence or a transport, the stored rows read back and the route, tool, or command response.
 3. For a listing, edit, or review change: the drive output for that capability, plus its check ids in `PROOF.md`. A capability removed from the step table fails the run by name.
-4. The user path, once the screen or transport lands: the list or detail HTML from the running app, the RPC request and response for an edit, and the row read back from the database after the edit.
+4. The user path, once the transport lands: the list or detail HTML from the running app, the RPC request and response for an edit, and the row read back from the database after the edit.
 5. A focused test at the new seam. A property test over generated filters if the slice adds filtering: a filtered list is always a subset of the unfiltered list, and paging never repeats or drops a line.
 6. If the change adds the reviewed state, the numbered migration and the run again on the migrated demo book.
 7. No schema edit to an applied migration.
 
 ## Gotchas
 
-- The category drill-down at `/app/spending/category/<id>` filters the list but keeps the heading `Transactions` and the notice about every line the demo sync wrote. A user who follows a category link cannot tell which category they are looking at from the page title. The drive records the filtered count and the address, not a category heading, because the heading is wrong today.
 - The transactions screen draws its categories from `apps/web/src/client/pecunia/catalogue.ts`, six of them, while the categories screen draws nine from a different fixture. The same demo book shows two different category lists on two screens.
 - The idempotency key is `(provider_account_id, external_id)` for synced lines and the line fingerprint for imported lines. A change that alters either key imports duplicates.
 - The import drive uses the package memory ledger. It proves the parse, fingerprint, and dedupe rules, not that a persistent store keeps them.

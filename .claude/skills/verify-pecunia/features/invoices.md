@@ -57,7 +57,7 @@ bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature invoices
 
 The demo book has `Demo Cloud Hosting` as a vendor, one invoice source, one local archive target, a 299000 EUR invoice linked to `transaction-demo-02`, a 2765 EUR receipt with no bank line, and one exception on `transaction-demo-04` (4250) waiting for the vendor receipt.
 
-Checks this drive runs, on top of the four cross-cutting money checks:
+Checks this drive runs, on top of the six cross-cutting checks (the four generic money checks, the feature-map check, and the parity check):
 
 - `invoice-matches-its-line`: a linked document's amount and currency equal its line's base amount and currency.
 - `invoice-exception-has-no-document`: the exception names a line with no document, and its amount is 4250.
@@ -97,7 +97,9 @@ The same drive calls all seventeen capability handlers against `packages/invoice
 
 `invoices-drive.json` holds the observations and successful adapter mutation count. The two new fingerprints come from generated demo text bytes. This proves file metadata and archive records, not object storage, an upload, or a Drive copy.
 
-## Proof a pull request must attach
+## Proof a change must attach
+
+On the `fast` lane there is no pull request: a change lands on `main` in a small verified commit, and the Verify Pecunia run on the GitHub runner is its proof.
 
 1. The demo-book run for this feature with a fresh label, and its evidence committed.
 2. For a change to any of the seventeen capabilities: the package test that covers it (`pnpm exec vitest run --root packages/invoices`), plus the property case when the change touches dates, amounts, matching, or an archive transition.

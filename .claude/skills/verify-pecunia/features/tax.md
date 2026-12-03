@@ -44,7 +44,7 @@ bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature tax
 
 The demo book has one UK tax profile and two VAT obligations: an estimated 312500 EUR minor units for the quarter ending 30 September 2025, and a paid 250000 for the quarter ending 30 June 2025, settled by `transaction-demo-09` (250000, classified `tax_payment`).
 
-Checks this drive runs, on top of the four cross-cutting money checks:
+Checks this drive runs, on top of the six cross-cutting checks (the four generic money checks, the feature-map check, and the parity check):
 
 - `tax-settles-once`: every paid obligation is settled by a `tax_payment` line of the same amount and currency.
 - `tax-unpaid-has-no-settlement`: an unpaid obligation carries no settlement id.
@@ -64,7 +64,9 @@ The same drive calls both capability handlers against a separate memory book. It
 
 `tax-drive.json` holds the observations and the adapter's successful replacement count. This proves the memory store and recorded parser, not D1 or live FreeAgent.
 
-## Proof a pull request must attach
+## Proof a change must attach
+
+On the `fast` lane there is no pull request: a change lands on `main` in a small verified commit, and the Verify Pecunia run on the GitHub runner is its proof.
 
 1. The demo-book run for this feature with a fresh label, and its evidence committed.
 2. For a sync change: the focused package test for each rule it touches. A `vat` row on the synced tax profile survives the sync and is still listed, a Self Assessment row the books tool no longer reports is removed, and a second sync of the same answer changes nothing.

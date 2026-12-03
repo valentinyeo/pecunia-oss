@@ -27,7 +27,7 @@ Status: partly built. The six investment capabilities exist in `packages/investm
 
 All six are implemented and tested at the package level. The store behind them is the memory adapter. What is not built:
 
-- A D1 store over the `holdings` table, and the numbered migration that carries it.
+- A D1 store adapter over the `holdings` table. The table itself exists: `packages/database/migrations/d1/20261116120152_market/migration.sql` defines it.
 - The cron wiring that starts the broker sync on the shared schedule.
 - The RPC mount and the CLI composition that project these capabilities.
 - A live Trading 212 call. The adapter reads a recorded payload.
@@ -55,7 +55,7 @@ bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature investme
 
 The demo book has three holdings for `Example Ltd`: `Demo Bitcoin` (12 units at 720000 EUR minor units), `Demo World ETF` (1500 units at 520000), and `Demo Tech Stock` (pending, no price, cost basis not set).
 
-Checks this drive runs, on top of the four cross-cutting money checks:
+Checks this drive runs, on top of the six cross-cutting checks (the four generic money checks, the feature-map check, and the parity check):
 
 - `holdings-value-math`: `Demo Bitcoin` is worth 8640000 with a gain of 8040000, and `Demo World ETF` is worth 780000000 with a gain of 779550000.
 - `holdings-stay-whole-cents`: quantity x price always lands on a whole minor unit for the priced demo holdings.
@@ -87,7 +87,9 @@ The same drive calls all six capability handlers against `packages/investments/s
 bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature web-screens
 ```
 
-## Proof a pull request must attach
+## Proof a change must attach
+
+On the `fast` lane there is no pull request: a change lands on `main` in a small verified commit, and the Verify Pecunia run on the GitHub runner is its proof.
 
 1. The demo-book run for this feature with a fresh label, and its evidence committed.
 2. The position on screen with quantity, price, cost basis, value, and gain, next to the row that stores them.

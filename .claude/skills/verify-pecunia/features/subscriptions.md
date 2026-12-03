@@ -29,13 +29,13 @@ All five are implemented and tested at the package level. Reads need profile mem
 - Detection from the payment history, with the band, the median gap, and the confidence behind each claim.
 - Annual cost per repeat payment and in total, in base currency minor units, and the monthly figure that adds up to it.
 - Category on a repeat payment, pushed onto its past payments.
-- Not built: the subscriptions screen, the D1 store over the `subscriptions` table, the port that reads past payments from the bank lines, and the assistant tool mount in `apps/cli`.
+- Not built: the D1 store over the `subscriptions` table, the port that reads past payments from the bank lines, and the assistant tool mount in `apps/cli`.
 
 ## How to get to it (user POV)
 
 Today: the five capabilities through their package handlers, the demo book through the package memory store, and a subscriptions screen at `/app/subscriptions` that lists the demo repeat payments through `SubscriptionsGateway` over the same handlers. The screen reads and cancels in the browser's memory, so a reload returns the demo rows.
 
-Planned: the subscriptions section of the app. The slice that adds it names the route, and the same capabilities reach MCP and the CLI. This page gets the exact route and tool name from that slice, not before.
+Planned: `/app/subscriptions` wired to these capabilities over RPC and a D1 store, and the same capabilities on MCP and the CLI. The slice that wires each surface names its route and tool on this page.
 
 ## Driving it with the demo book
 
@@ -45,7 +45,7 @@ bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature subscrip
 
 The demo book has a confirmed monthly `Demo Cloud Hosting` repeat payment at 29900 EUR minor units and a cancelled weekly `Demo Coffee` repeat payment at 4250.
 
-Checks this drive runs, on top of the four cross-cutting money checks:
+Checks this drive runs, on top of the six cross-cutting checks (the four generic money checks, the feature-map check, and the parity check):
 
 - `subscriptions-have-a-frequency-rule`: every counted repeat payment uses one of the four frequencies.
 - `subscriptions-active`: one demo repeat payment is active.
@@ -67,15 +67,17 @@ The same drive calls all five capability handlers against `packages/subscription
 
 ### The subscriptions screen
 
-`/app/subscriptions` is the screen. The app screens feature opens it in headless Chromium and writes `web-subscriptions.png`, the loaded list. Its checks are on [App screens](web-screens.md) because that run owns the browser:
+`/app/subscriptions` is the screen. The app screens feature opens it in headless Chromium, clicks `Active`, `All`, and `Cancel Demo Cloud Hosting`, reads the cancelled state back, and then writes `web-subscriptions.png`. The cancel stays in the browser's memory. Its checks are on [App screens](web-screens.md) because that run owns the browser:
 
 ```sh
 bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature web-screens
 ```
 
-The screen draws `SubscriptionService` over the package demo seed, not the SQLite demo book, so its numbers agree with `packages/subscriptions/src/demo.ts` and not with `demoNumbers`.
+The screen draws `SubscriptionService` over the package demo store in `packages/subscriptions/src/demo.ts`, not the SQLite demo book. The numbers are the same as `demoNumbers` and `seed.sql`: an active monthly 29900 that annualizes to 358800, and a cancelled weekly 4250. Only where they are stored differs: the in-memory demo store against SQLite.
 
-## Proof a pull request must attach
+## Proof a change must attach
+
+On the `fast` lane there is no pull request: a change lands on `main` in a small verified commit, and the Verify Pecunia run on the GitHub runner is its proof.
 
 1. The demo-book run for this feature with a fresh label, and its evidence committed.
 2. The active repeat payments on screen with their typical charge, frequency, and annual cost, plus the total.

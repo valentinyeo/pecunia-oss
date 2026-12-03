@@ -1,6 +1,6 @@
 # Categories and rules
 
-Status: partly built. The schema, the demo rules, and the categories and rules screens at `/app/categories` and `/app/rules` exist on `main`. The screens read a client-side demo catalogue and write to the browser's memory, so no capability, CLI command, or MCP tool carries them yet.
+Status: partly built. The schema, the demo rules, the matching engine in `packages/categorize`, the D1 `Categorization` repository in `packages/database`, and the screens at `/app/categories`, `/app/rules`, `/app/aliases`, and `/app/merchants` exist on `main`. The screens read a client-side demo catalogue and write to the browser's memory. No capability contract, RPC route, CLI command, or MCP tool carries them yet.
 
 ## What it promises
 
@@ -13,7 +13,7 @@ Status: partly built. The schema, the demo rules, and the categories and rules s
 ## Sub-features
 
 - Category tree with a parent, colour token, and spending type (`business`, `personal`, `mixed`).
-- Payees with a kind (`client`, `merchant`, `tax_authority`) and a normalized name.
+- Payees with a kind (`client`, `merchant`, `tax_authority`, `employer`) and a normalized name.
 - Merchant aliases that map raw bank text to a payee by `contains`, `exact`, or `prefix`.
 - Rules with kind, match field (`merchant`, `description`, `reference`), match type, pattern, direction, amount band, priority, and enabled state.
 - Rule kinds: `categorize`, `self_transfer`, `internal_transfer`, `refund`, `exclude`, `income_client`, `tax_payment`.
@@ -21,7 +21,7 @@ Status: partly built. The schema, the demo rules, and the categories and rules s
 
 ## How to get to it (user POV)
 
-Today: nowhere durable. The demo book carries the categories, payees, aliases, and rules, and the screens at `/app/categories` and `/app/rules` render and edit a separate client-side demo catalogue. Nothing a user changes there reaches the database.
+Today: nowhere durable. The demo book carries the categories, payees, aliases, and rules, and the screens at `/app/categories`, `/app/rules`, `/app/aliases`, and `/app/merchants` render and edit a separate client-side demo catalogue. Nothing a user changes there reaches the database.
 
 Planned: the categories and rules section of the app. The categories-rules slice adds the editors, and the same capabilities reach MCP and the CLI. That slice names the exact routes and tools.
 
@@ -33,7 +33,7 @@ bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature categori
 
 The demo book gives you 8 categories (`Software` with child `Cloud`), 5 payees (`Example Ltd`, `Demo Cloud Hosting`, `Demo Coffee`, `Demo Design Tool`, `Demo Tax Office`), 4 merchant aliases, and 7 rules.
 
-Checks this drive runs, on top of the four cross-cutting money checks:
+Checks this drive runs, on top of the six cross-cutting checks (the four generic money checks, the feature-map check, and the parity check):
 
 - `applied-rule-sets-category`: a line marked `applied` carries the same category as its applied rule, and that rule is a `categorize` rule.
 - `classification-rule-sets-classification`: the rule kind maps to the line's classification. `exclude` maps to `excluded`, `income_client` maps to `income`, and the other kinds map to themselves.
@@ -45,15 +45,17 @@ The demo rule set is the fixture for ordering: the `Demo Cloud Hosting` contains
 
 ### The categories and rules screens
 
-`/app/categories` and `/app/rules` render both screens. The app screens feature drives them in headless Chromium with real clicks: choosing a month, opening the New category form, opening the New rule form. It writes `web-categories.png` and `web-rules.png`, full-page screenshots. The six checks are `web-categories-spend-table`, `web-categories-month-picker`, `web-categories-management-lists-every-category`, `web-rules-lists-every-rule`, `web-rules-shows-the-pattern`, and `web-rules-new-rule-form-opens`, listed on [App screens](web-screens.md) because that run owns the browser:
+`/app/categories` and `/app/rules` render both screens. The app screens feature drives them in headless Chromium with real clicks: choosing month `2026-01` and reading the category tables, then opening the New rule form. It does not open the New category form. It writes `web-categories.png` and `web-rules.png`, full-page screenshots. The six checks are `web-categories-spend-table`, `web-categories-month-picker`, `web-categories-management-lists-every-category`, `web-rules-lists-every-rule`, `web-rules-shows-the-pattern`, and `web-rules-new-rule-form-opens`, listed on [App screens](web-screens.md) because that run owns the browser:
 
 ```sh
 bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature web-screens
 ```
 
-Category management and rule edits are opened but not submitted: they would write to the browser's memory gateway and prove nothing that survives the tab.
+The New rule form is opened but not submitted, and category management is read, not edited: they would write to the browser's memory gateway and prove nothing that survives the tab.
 
-## Proof a pull request must attach
+## Proof a change must attach
+
+On the `fast` lane there is no pull request: a change lands on `main` in a small verified commit, and the Verify Pecunia run on the GitHub runner is its proof.
 
 1. The demo-book run for this feature with a fresh label, and its evidence committed.
 2. A property test over generated payees, aliases, and rule orders: the sort is deterministic and the first match by priority wins. The categories-rules slice owns this test; a change to the engine reruns it.
@@ -65,7 +67,7 @@ Category management and rule edits are opened but not submitted: they would writ
 
 - The month picker changes the table's title and never its numbers. `apps/web/src/client/pecunia/categorize/demo.ts` generates the same payments for every month in the demo list, so `Jan 2026` and `Mar 2026` hold identical rows. That is a fixture decision, not a sum bug: the titles move, the rows cannot.
 - The categories screen draws nine categories; the transactions screen draws six from `apps/web/src/client/pecunia/catalogue.ts`. The two fixtures do not agree, so a category name picked on one screen has no id on the other.
-- Rule priority is ascending. A lower number wins. Two rules with the same priority need a stable tiebreak, or the result depends on insert order.
+- Rule priority is descending. A higher number wins, and rules with the same priority fall back to ascending `id`. `packages/categorize/src/matching.ts`, `packages/database/src/categorization-d1.ts`, and the `rules_profile_priority_idx` index all use this order. A change to one without the others makes the result depend on which path ran.
 - A classification rule writes `classification`, not `category`. `categorize` writes `category` and sets `categorization` to `applied`.
 - The mapping is not identity: rule kind `exclude` writes classification `excluded`, and `income_client` writes `income`. A naive equality check fails on the demo book.
 - A disabled rule is not applied even if it matches. The demo check only counts enabled rules.

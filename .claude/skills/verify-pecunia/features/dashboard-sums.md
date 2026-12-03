@@ -1,6 +1,6 @@
 # Dashboard sums
 
-Status: partly built. The read capabilities and their package tests exist on the branch of [pull request 21](https://github.com/valentinyeo/pecunia-oss/pull/21) in `packages/reporting`, not yet on `main`. The dashboard screen renders at `/app` over a separate client-side fixture, so the sums a user sees are made up and do not come from those capabilities. No web RPC wiring, D1 store, tax-owed provider adapter, CLI command, or MCP mount reaches them yet.
+Status: partly built. The read capabilities and their package tests exist on `main` in `packages/reporting`. The dashboard screen renders at `/app` over a separate client-side fixture, so the sums a user sees are made up and do not come from those capabilities. No web RPC wiring, D1 store, tax-owed provider adapter, CLI command, or MCP mount reaches them yet.
 
 ## What it promises
 
@@ -24,7 +24,7 @@ Status: partly built. The read capabilities and their package tests exist on the
 - `incomeSummary` (`packages/reporting/src/capabilities.ts`) returns income by client over an explicit date range for an agent.
 - `monthlyTotals` (`packages/reporting/src/capabilities.ts`) returns month by month money in, money out and the net over an explicit date range for an agent.
 
-All are implemented and tested at the package level, against a memory source keyed by profile. Not built yet: the dashboard screen and its web RPC wiring, the D1 store behind `ReportSource`, an adapter that reads tax owed from the accounting provider, and the CLI and MCP mounts for the three tools. The slice that adds each one updates this page with the exact route, tool, and command.
+All are implemented and tested at the package level, against a memory source keyed by profile. Not built yet: the dashboard screen's web RPC wiring, the D1 store behind `ReportSource`, an adapter that reads tax owed from the accounting provider, and the CLI and MCP mounts for the three tools. The slice that adds each one updates this page with the exact route, tool, and command.
 
 ## Sub-features
 
@@ -40,7 +40,7 @@ All are implemented and tested at the package level, against a memory source key
 
 Today: the read capabilities through their package handlers with the package demo seed, and a dashboard screen at `/app` whose figures come from `apps/web/src/client/pecunia/demo-data.ts`. The screen is not wired to these capabilities and reads no database; it exists so the layout can be seen.
 
-Planned: the dashboard screen the ui-shell slice adds, with the sums coming from these capabilities that the web, MCP, and CLI share. That slice names the exact route and tool, not before.
+Planned: the `/app` dashboard wired over RPC, with the sums coming from these capabilities that the web, MCP, and CLI share. The slice that wires it names the exact route and tool, not before.
 
 ## Driving it with the demo book
 
@@ -50,7 +50,7 @@ bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature dashboar
 
 The demo book has 12 lines for `Example Ltd`: one posted income, one posted refund, one internal transfer, one self transfer, one posted excluded line, one posted tax payment, one pending outgoing line, and five posted outgoing lines with no classification.
 
-Checks this drive runs, on top of the four cross-cutting money checks:
+Checks this drive runs, on top of the six cross-cutting checks (the four generic money checks, the feature-map check, and the parity check):
 
 - `dashboard-spend`: posted spend is 328955 EUR minor units.
 - `dashboard-spend-lines`: those minor units come from `transaction-demo-02`, `03`, `04`, `05`, and `11`.
@@ -86,7 +86,9 @@ bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature web-scre
 
 They prove the screen's own fixture, not the sums above.
 
-## Proof a pull request must attach
+## Proof a change must attach
+
+On the `fast` lane there is no pull request: a change lands on `main` in a small verified commit, and the Verify Pecunia run on the GitHub runner is its proof.
 
 1. The demo-book run for this feature with a fresh label, and its evidence committed.
 2. The capability output next to the lines behind it: the total, the filter, and a per-line breakdown that sums to it.
