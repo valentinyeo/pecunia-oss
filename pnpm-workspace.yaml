@@ -86,3 +86,6 @@ minimumReleaseAgeExclude:
   - "@better-auth/mongo-adapter@1.7.23"
   - "@better-auth/prisma-adapter@1.7.23"
   - "@better-auth/telemetry@1.7.23"
+  - "@effect/ui@0.0.0"
+  - "@effect/ui-kit@0.0.0"
+  - "@effect/ui-devtools@0.0.0"
