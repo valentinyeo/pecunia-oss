@@ -1,0 +1,297 @@
+name: Audit Live UI
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "Base URL of the deployed Pecunia demo"
+        required: false
+        default: "https://pecunia-demo.valentin-yeo.workers.dev"
+  workflow_run:
+    workflows: ["Deploy demo"]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-live-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Use Node.js 24.18.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.0
+
+      - name: Install Playwright Chromium
+        run: |
+          mkdir -p /tmp/pw-audit
+          cd /tmp/pw-audit
+          npm init -y >/dev/null 2>&1
+          npm install playwright >/dev/null 2>&1
+          npx playwright install chromium
+
+      - name: Run 54-state geometry and visual audit against live Cloudflare demo
+        env:
+          BASE_URL: ${{ github.event.inputs.base_url || 'https://pecunia-demo.valentin-yeo.workers.dev' }}
+        run: |
+          mkdir -p /tmp/pecunia-ui-audit/screenshots
+          NODE_PATH=/tmp/pw-audit/node_modules node --input-type=module <<'EOF'
+          import { writeFileSync } from "node:fs";
+          import { chromium } from "playwright";
+
+          const baseUrl = (process.env.BASE_URL || "https://pecunia-demo.valentin-yeo.workers.dev").replace(/\/+$/, "");
+          const outDir = "/tmp/pecunia-ui-audit";
+
+          const routes = [
+            { id: "dashboard", path: "/app", expectText: "Cashflow overview" },
+            { id: "transactions", path: "/app/transactions", expectText: "Transactions" },
+            { id: "subscriptions", path: "/app/subscriptions", expectText: "Subscriptions" },
+            { id: "investments", path: "/app/investments", expectText: "Investments" },
+            { id: "spending", path: "/app/spending", expectText: "Spending" },
+            { id: "income", path: "/app/income", expectText: "Income" },
+            { id: "months", path: "/app/months", expectText: "Monthly" },
+            { id: "categories", path: "/app/categories", expectText: "Categories" },
+            { id: "settings", path: "/app/settings", expectText: "Settings" },
+          ];
+
+          const viewports = [
+            { id: "1440", width: 1440, height: 900 },
+            { id: "1280", width: 1280, height: 800 },
+            { id: "390", width: 390, height: 844 },
+          ];
+
+          const themes = ["light", "dark"];
+
+          const screenshotTargets = new Set([
+            "dashboard-1440-light",
+            "dashboard-1440-dark",
+            "dashboard-1280-light",
+            "dashboard-390-light",
+            "dashboard-390-dark",
+            "transactions-1440-light",
+            "transactions-1440-dark",
+            "subscriptions-1440-light",
+            "investments-1440-light",
+            "spending-1440-light",
+            "income-1440-light",
+            "months-1440-light",
+            "categories-1440-light",
+            "settings-1440-light",
+          ]);
+
+          const browser = await chromium.launch();
+          const results = [];
+          const failures = [];
+
+          try {
+            for (const vp of viewports) {
+              const context = await browser.newContext({
+                viewport: { width: vp.width, height: vp.height },
+                deviceScaleFactor: vp.width === 390 ? 2 : 1,
+              });
+              const page = await context.newPage();
+
+              for (const route of routes) {
+                const pageErrors = [];
+                const failedRequests = [];
+                const onPageError = (err) => pageErrors.push(String(err));
+                const onResponse = (res) => {
+                  if (res.status() >= 400) {
+                    failedRequests.push(`${res.status()} ${res.url()}`);
+                  }
+                };
+                page.on("pageerror", onPageError);
+                page.on("response", onResponse);
+
+                await page.goto(`${baseUrl}${route.path}`, { waitUntil: "networkidle", timeout: 30000 });
+                await page.waitForFunction(
+                  (expected) => {
+                    const text = document.body?.innerText ?? "";
+                    return !text.includes("Loading ") && text.includes(expected);
+                  },
+                  route.expectText,
+                  { timeout: 25000 }
+                );
+                await page.waitForTimeout(250);
+
+                for (const theme of themes) {
+                  const targetLabel = theme === "dark" ? "Dark" : "Light";
+                  const btn = page.locator("button", { hasText: new RegExp(`^${targetLabel}$`) }).first();
+                  if (await btn.count()) {
+                    await btn.click();
+                    await page.waitForFunction(
+                      (t) => document.querySelector(`[data-theme="${t}"]`) !== null,
+                      theme,
+                      { timeout: 5000 }
+                    );
+                    await page.waitForTimeout(150);
+                  }
+
+                  const metrics = await page.evaluate(
+                    ({ routeId, vpWidth, vpHeight }) => {
+                      const doc = document.documentElement;
+                      const root = document.querySelector("[data-pecunia-ui-root]");
+                      const themed = document.querySelector("[data-theme]");
+                      const main = document.querySelector("[data-pecunia-ui-root] main");
+                      const rootStyle = root ? getComputedStyle(root) : null;
+                      const mainStyle = main ? getComputedStyle(main) : null;
+                      const themedStyle = themed ? getComputedStyle(themed) : null;
+                      const overflowPx = Math.round(doc.scrollWidth - doc.clientWidth);
+
+                      const clipped = [];
+                      const isInsideScrollable = (el) => {
+                        let cur = el.parentElement;
+                        while (cur && cur !== root) {
+                          const cs = getComputedStyle(cur);
+                          if ((cs.overflowX === "auto" || cs.overflowX === "scroll") && cur.scrollWidth > cur.clientWidth + 1) {
+                            return true;
+                          }
+                          cur = cur.parentElement;
+                        }
+                        return false;
+                      };
+
+                      const candidates = root ? root.querySelectorAll("section, article, aside, header, h1, h2, ul, figure") : [];
+                      for (const el of candidates) {
+                        const rect = el.getBoundingClientRect();
+                        if (rect.width === 0 || rect.height === 0) continue;
+                        if (rect.right > vpWidth + 2 && !isInsideScrollable(el)) {
+                          clipped.push({
+                            tag: el.tagName.toLowerCase(),
+                            text: (el.textContent || "").trim().slice(0, 40),
+                            right: Math.round(rect.right),
+                            vpWidth,
+                          });
+                        }
+                      }
+
+                      let aboveFold = null;
+                      if (routeId === "dashboard" && vpWidth === 1440) {
+                        const findHeadingTop = (title) => {
+                          const hs = [...document.querySelectorAll("h1, h2, h3")];
+                          const match = hs.find((h) => h.textContent?.trim() === title);
+                          return match ? Math.round(match.getBoundingClientRect().top) : null;
+                        };
+                        const svg = document.querySelector("[data-pecunia-ui-root] svg");
+                        const svgRect = svg ? svg.getBoundingClientRect() : null;
+                        aboveFold = {
+                          cashflowTop: findHeadingTop("Cashflow overview"),
+                          accountsTop: findHeadingTop("Accounts"),
+                          taxOwedTop: findHeadingTop("Tax owed"),
+                          recentTop: findHeadingTop("Recent payments"),
+                          svgBottom: svgRect ? Math.round(svgRect.bottom) : null,
+                          vpHeight,
+                        };
+                      }
+
+                      return {
+                        theme: themed?.getAttribute("data-theme") ?? null,
+                        overflowPx,
+                        rootMaxWidth: rootStyle?.maxWidth ?? null,
+                        rootWidth: root ? Math.round(root.getBoundingClientRect().width) : 0,
+                        canvasBg: mainStyle?.backgroundColor ?? themedStyle?.backgroundColor ?? null,
+                        clippedCount: clipped.length,
+                        clipped: clipped.slice(0, 5),
+                        aboveFold,
+                      };
+                    },
+                    { routeId: route.id, vpWidth: vp.width, vpHeight: vp.height }
+                  );
+
+                  const key = `${route.id}-${vp.id}-${theme}`;
+                  if (screenshotTargets.has(key)) {
+                    await page.screenshot({
+                      path: `${outDir}/screenshots/${key}.png`,
+                      fullPage: false,
+                    });
+                  }
+
+                  const stateFailures = [];
+                  if (metrics.theme !== theme) stateFailures.push(`theme mismatch (${metrics.theme} !== ${theme})`);
+                  if (metrics.overflowPx > 0) stateFailures.push(`page overflow ${metrics.overflowPx}px`);
+                  if (metrics.rootMaxWidth !== "none") stateFailures.push(`root maxWidth=${metrics.rootMaxWidth}`);
+                  if (metrics.clippedCount > 0) stateFailures.push(`${metrics.clippedCount} clipped containers: ${JSON.stringify(metrics.clipped)}`);
+                  if (pageErrors.length > 0) stateFailures.push(`pageErrors: ${pageErrors.join("; ")}`);
+                  if (failedRequests.length > 0) stateFailures.push(`failedRequests: ${failedRequests.join("; ")}`);
+                  if (metrics.aboveFold) {
+                    const af = metrics.aboveFold;
+                    for (const [name, val] of Object.entries({
+                      cashflowTop: af.cashflowTop,
+                      accountsTop: af.accountsTop,
+                      taxOwedTop: af.taxOwedTop,
+                      svgBottom: af.svgBottom,
+                    })) {
+                      if (val === null || val > vp.height) {
+                        stateFailures.push(`${name}=${val} exceeds fold ${vp.height}`);
+                      }
+                    }
+                  }
+
+                  const entry = {
+                    key,
+                    route: route.path,
+                    viewport: `${vp.width}x${vp.height}`,
+                    theme,
+                    ok: stateFailures.length === 0,
+                    metrics,
+                    failures: stateFailures,
+                  };
+                  results.push(entry);
+                  if (!entry.ok) failures.push(entry);
+                }
+
+                page.off("pageerror", onPageError);
+                page.off("response", onResponse);
+              }
+
+              await context.close();
+            }
+          } finally {
+            await browser.close();
+          }
+
+          writeFileSync(`${outDir}/audit.json`, JSON.stringify({ baseUrl, total: results.length, passed: results.length - failures.length, failed: failures.length, results }, null, 2));
+
+          const lines = [
+            `# Pecunia Live UI 54-State Audit`,
+            ``,
+            `- **Target:** ${baseUrl}`,
+            `- **Passed:** ${results.length - failures.length} / ${results.length}`,
+            `- **Failed:** ${failures.length}`,
+            ``,
+            `| Screen | Viewport | Theme | Overflow | Clipped | Canvas BG | Status |`,
+            `| --- | --- | --- | ---: | ---: | --- | --- |`,
+            ...results.map((r) => `| ${r.route} | ${r.viewport} | ${r.theme} | ${r.metrics.overflowPx}px | ${r.metrics.clippedCount} | ${r.metrics.canvasBg} | ${r.ok ? "PASS" : "FAIL: " + r.failures.join(", ")} |`),
+          ];
+          const summary = lines.join("\n") + "\n";
+          writeFileSync(`${outDir}/SUMMARY.md`, summary);
+          process.stdout.write(summary);
+
+          if (failures.length > 0) {
+            process.stderr.write(`\nFAILED ${failures.length} of ${results.length} states!\n`);
+            process.exit(1);
+          }
+          EOF
+
+      - name: Upload live UI audit evidence and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pecunia-live-ui-audit
+          path: /tmp/pecunia-ui-audit
+          retention-days: 7
+
+      - name: Append audit table to job summary
+        if: always()
+        run: |
+          if [ -f /tmp/pecunia-ui-audit/SUMMARY.md ]; then
+            cat /tmp/pecunia-ui-audit/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+          fi
