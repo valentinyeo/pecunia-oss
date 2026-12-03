@@ -41,20 +41,19 @@ const rewriteAppRpc = (request: Request): Request => {
 };
 
 export default {
-  fetch(request: Request, env: DemoEnv): Promise<Response> {
+  // @effect-diagnostics-next-line asyncFunction:off -- Cloudflare Worker fetch boundary returns a Promise.
+  async fetch(request: Request, env: DemoEnv): Promise<Response> {
     const decoded = decodeDemoEnv(env);
 
     if (Option.isNone(decoded)) {
-      return Promise.resolve(
-        new Response("Demo Worker bindings missing", { status: 500 })
-      );
+      return new Response("Demo Worker bindings missing", { status: 500 });
     }
 
     const bindings = decoded.value;
     const url = new URL(request.url);
 
     if (url.pathname === "/") {
-      return Promise.resolve(Response.redirect(new URL("/app", url), 302));
+      return Response.redirect(new URL("/app", url), 302);
     }
 
     if (url.pathname === "/app/rpc" || url.pathname.startsWith("/app/rpc/")) {
@@ -63,15 +62,11 @@ export default {
         Flags.defaults(eventFlags)
       );
 
-      return rpc.handler(rewriteAppRpc(request)).then(
-        (response) => rpc.dispose().then(() => response),
-        (reason: unknown) => {
-          const error =
-            reason instanceof Error ? reason : new Error(String(reason));
-
-          return rpc.dispose().then(() => Promise.reject(error));
-        }
-      );
+      try {
+        return await rpc.handler(rewriteAppRpc(request));
+      } finally {
+        await rpc.dispose();
+      }
     }
 
     return bindings.ASSETS.fetch(request);
