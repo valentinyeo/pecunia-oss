@@ -6,7 +6,7 @@ on:
       base_url:
         description: "Base URL of the deployed Pecunia demo"
         required: false
-        default: "https://pecunia-demo.valentin-yeo.workers.dev"
+        default: ""
   workflow_run:
     workflows: ["Deploy demo"]
     branches: [main]
@@ -40,14 +40,18 @@ jobs:
 
       - name: Run 54-state geometry and visual audit against live Cloudflare demo
         env:
-          BASE_URL: ${{ github.event.inputs.base_url || 'https://pecunia-demo.valentin-yeo.workers.dev' }}
+          BASE_URL: ${{ github.event.inputs.base_url || vars.DEMO_BASE_URL }}
         run: |
+          if [ -z "$BASE_URL" ]; then
+            echo "BASE_URL is empty. Set repo variable DEMO_BASE_URL or pass base_url input." >&2
+            exit 1
+          fi
           mkdir -p /tmp/pecunia-ui-audit/screenshots
-          NODE_PATH=/tmp/pw-audit/node_modules node --input-type=module <<'EOF'
+          cat <<'EOF' > /tmp/pw-audit/audit.mjs
           import { writeFileSync } from "node:fs";
           import { chromium } from "playwright";
 
-          const baseUrl = (process.env.BASE_URL || "https://pecunia-demo.valentin-yeo.workers.dev").replace(/\/+$/, "");
+          const baseUrl = process.env.BASE_URL.replace(/\/+$/, "");
           const outDir = "/tmp/pecunia-ui-audit";
 
           const routes = [
@@ -280,6 +284,7 @@ jobs:
             process.exit(1);
           }
           EOF
+          node /tmp/pw-audit/audit.mjs
 
       - name: Upload live UI audit evidence and screenshots
         if: always()
