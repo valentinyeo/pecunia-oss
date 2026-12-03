@@ -1,0 +1,62 @@
+name: Deploy demo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-demo
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Use Node.js 24.18.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.0
+      - name: Enable corepack pnpm
+        run: corepack enable && corepack prepare pnpm@11.3.0 --activate
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Fetch pinned source objects
+        run: pnpm sources:fetch
+      - name: Build the web demo
+        run: pnpm turbo run build --filter=@pecunia/web... --concurrency=2
+      - name: Upload the web demo build
+        uses: actions/upload-artifact@v4
+        with:
+          name: pecunia-web-demo
+          path: apps/web/dist/client
+          retention-days: 7
+          if-no-files-found: error
+      - name: Deploy to Cloudflare Workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PECUNIA_DEMO_HOST: ${{ vars.PECUNIA_DEMO_HOST }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "Cloudflare deploy skipped: set the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to deploy the demo." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          set -o pipefail
+          if [ -n "$PECUNIA_DEMO_HOST" ]; then
+            npx wrangler@4 deploy -c apps/web/wrangler.demo.jsonc --domain "$PECUNIA_DEMO_HOST" | tee wrangler-deploy.log
+          else
+            npx wrangler@4 deploy -c apps/web/wrangler.demo.jsonc | tee wrangler-deploy.log
+          fi
+          {
+            echo "Deployed demo:"
+            grep -Eo 'https://[^[:space:]]+' wrangler-deploy.log | sort -u
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,7 +1,7 @@
 {
   "name": "pecunia-demo",
   "compatibility_date": "2026-07-28",
-  "workers_dev": false,
+  "workers_dev": true,
   "preview_urls": false,
   "assets": {
     "directory": "dist/client",
