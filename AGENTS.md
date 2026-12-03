@@ -4,6 +4,11 @@ For a non-trivial task, start with `skills/rat-stack-mode`.
 
 This file is the repo law for agents and contributors. It holds commands, validation rules, architecture constraints, and project stop rules. Read `VISION.md` for intent before planning substantial work. `VISION.md` does not override this file. Pi sessions also load `.pi/APPEND_SYSTEM.md` and the repo-local extension `.pi/extensions/project.ts`.
 
+## Remote builds and fast shipping
+
+- Shipping lane is `fast` (`.ship-lane`): push small verified commits straight to `main` (no pull requests), keep GitHub CI under 20 minutes, and revert on break.
+- All compiling, typechecking, linting, testing, and builds run on GitHub-hosted free runners (`.github/workflows/ci.yml`) and Cloudflare (`.github/workflows/deploy-demo.yml`), never locally on the shared VPS.
+
 ## Stack contract
 
 Workspace `package.json` files declare the pinned stack. [README.md](./README.md#what-is-in-the-stack) summarizes it. Keep dependencies exact. Repo-local config wins. Record drift instead of silently migrating the project.
