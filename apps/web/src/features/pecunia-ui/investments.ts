@@ -216,7 +216,9 @@ export const InvestmentsPage = Html.component({
       .attr("aria-label", "Investments")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
-        h.h1.class(sx(styles.pageTitle)).children("Investments"),
+        h.div
+          .class(sx(pecuniaUiStyles.pageHeader))
+          .children(h.h1.class(sx(styles.pageTitle)).children("Investments")),
         model.feedback === null
           ? null
           : h.p
@@ -238,7 +240,7 @@ export const InvestmentsPage = Html.component({
               h.ul.class(sx(styles.cardGrid)).children(
                 h.li
                   .key("total")
-                  .class(sx(styles.card))
+                  .class(sx(pecuniaUiStyles.kpi))
                   .children(
                     h.span
                       .class(sx(styles.cardLabel))
@@ -249,7 +251,7 @@ export const InvestmentsPage = Html.component({
                   ),
                 h.li
                   .key("valued")
-                  .class(sx(styles.card))
+                  .class(sx(pecuniaUiStyles.kpi))
                   .children(
                     h.span
                       .class(sx(styles.cardLabel))
@@ -260,7 +262,7 @@ export const InvestmentsPage = Html.component({
                   ),
                 h.li
                   .key("unknown")
-                  .class(sx(styles.card))
+                  .class(sx(pecuniaUiStyles.kpi))
                   .children(
                     h.span
                       .class(sx(styles.cardLabel))
@@ -273,10 +275,10 @@ export const InvestmentsPage = Html.component({
               ...portfolio.groups.map((group) =>
                 h.div
                   .key(group.platform.id)
-                  .class(sx(styles.card))
+                  .class(sx(pecuniaUiStyles.tableCard))
                   .children(
                     h.div
-                      .class(sx(pecuniaUiStyles.toolbar))
+                      .class(sx(pecuniaUiStyles.panelHead))
                       .children(
                         h.h2
                           .class(sx(styles.sectionTitle))

@@ -89,7 +89,7 @@ export const MonthsPage = Html.component({
       .attr("aria-label", "Monthly statement")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
-        h.div.class(sx(pecuniaUiStyles.toolbar)).children(
+        h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
           h.h1.class(sx(styles.pageTitle)).children("Monthly"),
           months.length > 0
             ? h.div.class(sx(pecuniaUiStyles.actionRow)).children(
@@ -151,7 +151,7 @@ export const MonthsPage = Html.component({
                   h.ul.class(sx(styles.cardGrid)).children(
                     h.li
                       .key("in")
-                      .class(sx(styles.card))
+                      .class(sx(pecuniaUiStyles.kpi))
                       .children(
                         h.span.class(sx(styles.cardLabel)).children("Money in"),
                         h.p
@@ -165,7 +165,7 @@ export const MonthsPage = Html.component({
                       ),
                     h.li
                       .key("spend")
-                      .class(sx(styles.card))
+                      .class(sx(pecuniaUiStyles.kpi))
                       .children(
                         h.span
                           .class(sx(styles.cardLabel))
@@ -181,7 +181,7 @@ export const MonthsPage = Html.component({
                       ),
                     h.li
                       .key("tax")
-                      .class(sx(styles.card))
+                      .class(sx(pecuniaUiStyles.kpi))
                       .children(
                         h.span.class(sx(styles.cardLabel)).children("Tax paid"),
                         h.p
@@ -195,7 +195,7 @@ export const MonthsPage = Html.component({
                       ),
                     h.li
                       .key("net")
-                      .class(sx(styles.card))
+                      .class(sx(pecuniaUiStyles.kpi))
                       .children(
                         h.span.class(sx(styles.cardLabel)).children("Net"),
                         h.p

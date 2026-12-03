@@ -76,12 +76,12 @@ export const IncomePage = Html.component({
       .attr("aria-label", "Income")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
-        h.div.class(sx(pecuniaUiStyles.toolbar)).children(
+        h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
           h.h1.class(sx(styles.pageTitle)).children("Income"),
           h.div
             .attr("aria-label", "Period")
             .attr("role", "group")
-            .class(sx(pecuniaUiStyles.actionRow))
+            .class(sx(pecuniaUiStyles.segmented))
             .children(
               reportPeriodPresets.map((option) =>
                 h.button
@@ -90,8 +90,8 @@ export const IncomePage = Html.component({
                   .attr("aria-pressed", String(model.preset === option.id))
                   .class(
                     sx(
-                      pecuniaUiStyles.button,
-                      model.preset === option.id && pecuniaUiStyles.buttonActive
+                      pecuniaUiStyles.segment,
+                      model.preset === option.id && pecuniaUiStyles.segmentOn
                     )
                   )
                   .on(
@@ -119,7 +119,7 @@ export const IncomePage = Html.component({
               h.ul.class(sx(styles.cardGrid)).children(
                 h.li
                   .key("income")
-                  .class(sx(styles.card))
+                  .class(sx(pecuniaUiStyles.kpi))
                   .children(
                     h.span
                       .class(sx(styles.cardLabel))
@@ -135,7 +135,7 @@ export const IncomePage = Html.component({
                   ),
                 h.li
                   .key("refunds")
-                  .class(sx(styles.card))
+                  .class(sx(pecuniaUiStyles.kpi))
                   .children(
                     h.span
                       .class(sx(styles.cardLabel))
@@ -148,7 +148,7 @@ export const IncomePage = Html.component({
                   ),
                 h.li
                   .key("other")
-                  .class(sx(styles.card))
+                  .class(sx(pecuniaUiStyles.kpi))
                   .children(
                     h.span
                       .class(sx(styles.cardLabel))
@@ -164,7 +164,7 @@ export const IncomePage = Html.component({
                   ),
                 h.li
                   .key("totalIn")
-                  .class(sx(styles.card))
+                  .class(sx(pecuniaUiStyles.kpi))
                   .children(
                     h.span
                       .class(sx(styles.cardLabel))
@@ -189,7 +189,7 @@ export const IncomePage = Html.component({
                 "#2a9d8f"
               ),
               h.div.class(sx(styles.card)).children(
-                h.div.class(sx(pecuniaUiStyles.toolbar)).children(
+                h.div.class(sx(pecuniaUiStyles.panelHead)).children(
                   h.h2
                     .class(sx(styles.sectionTitle))
                     .children("Income by client"),

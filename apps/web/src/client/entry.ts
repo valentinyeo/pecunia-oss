@@ -16,6 +16,7 @@ import "../../../site/src/rat.css";
 import "./reader.css";
 
 const appRoot = document.querySelector<HTMLElement>("[data-pecunia-ui-root]");
+
 const container = document.querySelector<HTMLElement>("#root");
 
 const readerApplication = () =>

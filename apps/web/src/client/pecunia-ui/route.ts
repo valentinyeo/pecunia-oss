@@ -49,9 +49,6 @@ export const navItems: readonly NavItem[] = [
   { label: "Income", route: PecuniaRoute.Income(), section: "Analytics" },
   { label: "Monthly", route: PecuniaRoute.Months(), section: "Analytics" },
   { label: "Categories", route: PecuniaRoute.Categories(), section: "Sorting" },
-  { label: "Rules", route: PecuniaRoute.Rules(), section: "Sorting" },
-  { label: "Aliases", route: PecuniaRoute.Aliases(), section: "Sorting" },
-  { label: "Merchants", route: PecuniaRoute.Merchants(), section: "Sorting" },
   { label: "Settings", route: PecuniaRoute.Settings(), section: "Account" },
 ];
 

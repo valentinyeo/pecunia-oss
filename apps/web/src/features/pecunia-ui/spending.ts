@@ -137,12 +137,12 @@ export const SpendingPage = Html.component({
       .attr("aria-label", "Spending")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
-        h.div.class(sx(pecuniaUiStyles.toolbar)).children(
+        h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
           h.h1.class(sx(styles.pageTitle)).children("Spending"),
           h.div
             .attr("aria-label", "Period")
             .attr("role", "group")
-            .class(sx(pecuniaUiStyles.actionRow))
+            .class(sx(pecuniaUiStyles.segmented))
             .children(
               reportPeriodPresets.map((option) =>
                 h.button
@@ -151,8 +151,8 @@ export const SpendingPage = Html.component({
                   .attr("aria-pressed", String(model.preset === option.id))
                   .class(
                     sx(
-                      pecuniaUiStyles.button,
-                      model.preset === option.id && pecuniaUiStyles.buttonActive
+                      pecuniaUiStyles.segment,
+                      model.preset === option.id && pecuniaUiStyles.segmentOn
                     )
                   )
                   .on(
@@ -184,7 +184,7 @@ export const SpendingPage = Html.component({
               h.ul.class(sx(styles.cardGrid)).children(
                 h.li
                   .key("total")
-                  .class(sx(styles.card))
+                  .class(sx(pecuniaUiStyles.kpi))
                   .children(
                     h.span.class(sx(styles.cardLabel)).children("Total spend"),
                     h.p
@@ -199,7 +199,7 @@ export const SpendingPage = Html.component({
                 ...report.split.map((entry) =>
                   h.li
                     .key(entry.bucket)
-                    .class(sx(styles.card))
+                    .class(sx(pecuniaUiStyles.kpi))
                     .children(
                       h.span
                         .class(sx(styles.cardLabel))
@@ -287,9 +287,9 @@ export const SpendingPage = Html.component({
               ),
               model.selectedCategoryId === null
                 ? null
-                : h.div.class(sx(styles.card)).children(
+                : h.div.class(sx(pecuniaUiStyles.tableCard)).children(
                     h.div
-                      .class(sx(pecuniaUiStyles.toolbar))
+                      .class(sx(pecuniaUiStyles.panelHead))
                       .children(
                         h.h2
                           .class(sx(styles.sectionTitle))

@@ -237,7 +237,9 @@ export const SettingsPage = Html.component({
       .attr("aria-label", "Settings")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
-        h.h1.class(sx(styles.pageTitle)).children("Settings"),
+        h.div
+          .class(sx(pecuniaUiStyles.pageHeader))
+          .children(h.h1.class(sx(styles.pageTitle)).children("Settings")),
         model.feedback === null
           ? null
           : h.p

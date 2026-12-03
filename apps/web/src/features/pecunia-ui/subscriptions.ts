@@ -101,12 +101,12 @@ export const SubscriptionsPage = Html.component({
       .attr("aria-label", "Subscriptions")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
-        h.div.class(sx(pecuniaUiStyles.toolbar)).children(
+        h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
           h.h1.class(sx(styles.pageTitle)).children("Subscriptions"),
           h.div
             .attr("aria-label", "Filter subscriptions")
             .attr("role", "group")
-            .class(sx(pecuniaUiStyles.actionRow))
+            .class(sx(pecuniaUiStyles.segmented))
             .children(
               (["All", "Active"] as const).map((choice) =>
                 h.button
@@ -115,8 +115,8 @@ export const SubscriptionsPage = Html.component({
                   .attr("aria-pressed", String(model.filter === choice))
                   .class(
                     sx(
-                      pecuniaUiStyles.button,
-                      model.filter === choice && pecuniaUiStyles.buttonActive
+                      pecuniaUiStyles.segment,
+                      model.filter === choice && pecuniaUiStyles.segmentOn
                     )
                   )
                   .on(
@@ -149,7 +149,7 @@ export const SubscriptionsPage = Html.component({
                 .class(sx(styles.cardGrid))
                 .children(
                   h.li
-                    .class(sx(styles.card))
+                    .class(sx(pecuniaUiStyles.kpi))
                     .children(
                       h.span
                         .class(sx(styles.cardLabel))
@@ -164,7 +164,7 @@ export const SubscriptionsPage = Html.component({
                         )
                     ),
                   h.li
-                    .class(sx(styles.card))
+                    .class(sx(pecuniaUiStyles.kpi))
                     .children(
                       h.span
                         .class(sx(styles.cardLabel))
@@ -183,7 +183,7 @@ export const SubscriptionsPage = Html.component({
                 ? h.p
                     .class(sx(pecuniaUiStyles.muted))
                     .children("No repeat payments match this filter.")
-                : h.ul.class(sx(styles.accountList)).children(
+                : h.ul.class(sx(styles.card, styles.accountList)).children(
                     page.subscriptions.map((sub) => {
                       const isCancelled = Predicate.isTagged(
                         sub.status,

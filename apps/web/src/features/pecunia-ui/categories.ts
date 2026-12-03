@@ -87,12 +87,12 @@ export const CategoriesPage = Html.component({
       .attr("aria-label", "Categories")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
-        h.div.class(sx(pecuniaUiStyles.toolbar)).children(
+        h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
           h.h1.class(sx(styles.pageTitle)).children("Categories"),
           h.div
             .attr("aria-label", "Period")
             .attr("role", "group")
-            .class(sx(pecuniaUiStyles.actionRow))
+            .class(sx(pecuniaUiStyles.segmented))
             .children(
               presets.map((option) =>
                 h.button
@@ -101,8 +101,8 @@ export const CategoriesPage = Html.component({
                   .attr("aria-pressed", String(model.preset === option.id))
                   .class(
                     sx(
-                      pecuniaUiStyles.button,
-                      model.preset === option.id && pecuniaUiStyles.buttonActive
+                      pecuniaUiStyles.segment,
+                      model.preset === option.id && pecuniaUiStyles.segmentOn
                     )
                   )
                   .on(
@@ -127,7 +127,7 @@ export const CategoriesPage = Html.component({
               spending.split.map((entry) =>
                 h.li
                   .key(entry.bucket)
-                  .class(sx(styles.card))
+                  .class(sx(pecuniaUiStyles.kpi))
                   .children(
                     h.span
                       .class(sx(styles.cardLabel))
@@ -154,7 +154,7 @@ export const CategoriesPage = Html.component({
               .class(sx(pecuniaUiStyles.muted))
               .children("Loading categories…"),
           onSuccess: ({ value: report }) =>
-            h.div.class(sx(styles.card)).children(
+            h.div.class(sx(pecuniaUiStyles.tableCard)).children(
               h.h2
                 .class(sx(styles.sectionTitle))
                 .children(`Spend across ${report.categoryCount} categories`),

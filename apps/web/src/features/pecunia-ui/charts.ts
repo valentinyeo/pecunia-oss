@@ -53,18 +53,34 @@ export const horizontalShareBar = <Msg>(
     );
 };
 
+const chartCaption = <Msg>(h: Html.H<Msg>, label: string, meta?: string) =>
+  h.figcaption
+    .class(sx(styles.chartLabel))
+    .children(
+      label,
+      meta === undefined
+        ? null
+        : h.span.class(sx(pecuniaUiStyles.panelMeta)).children(meta)
+    );
+
 export const dailyBarChart = <Msg>(
   h: Html.H<Msg>,
   points: readonly DailySpend[],
   currency: string,
-  label: string
+  label: string,
+  meta?: string
 ) => {
   const active = points.filter((point) => point.spendMinor > 0);
 
   if (points.length === 0 || active.length === 0) {
-    return h.p
-      .class(sx(pecuniaUiStyles.muted))
-      .children("No daily spend recorded in this period.");
+    return h.figure
+      .class(sx(styles.figure))
+      .children(
+        chartCaption(h, label, meta),
+        h.p
+          .class(sx(pecuniaUiStyles.muted))
+          .children("No daily spend recorded in this period.")
+      );
   }
 
   const displayed = points.length > 31 ? points.slice(-31) : points;
@@ -76,7 +92,7 @@ export const dailyBarChart = <Msg>(
   const barWidth = Math.max(4, Math.min(26, step - 4));
 
   return h.figure.class(sx(styles.figure)).children(
-    h.figcaption.class(sx(styles.chartLabel)).children(label),
+    chartCaption(h, label, meta),
     h
       .el("svg")
       .attr("aria-label", label)

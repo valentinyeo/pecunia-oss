@@ -10,3 +10,40 @@ pre.prompt {
 main > .reader-snippet:has(+ .copy-actions) > pre {
   margin-bottom: 0;
 }
+
+body:has(> [data-pecunia-ui-root]) {
+  margin: 0;
+  padding: 0;
+  overflow-x: clip;
+}
+
+body > [data-pecunia-ui-root],
+[data-pecunia-ui-root] {
+  margin: 0;
+  max-width: none;
+  width: 100%;
+  min-height: 100vh;
+  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+
+[data-pecunia-ui-root][data-pecunia-ui-root] :not(svg, svg *) {
+  all: revert-layer;
+  box-sizing: border-box;
+}
+
+[data-pecunia-ui-root] main {
+  display: block;
+  grid-template-columns: none;
+}
+
+[data-pecunia-ui-root] main > * {
+  grid-column: auto;
+}
+
+[data-pecunia-ui-root] *,
+[data-pecunia-ui-root] *::before,
+[data-pecunia-ui-root] *::after {
+  box-sizing: border-box;
+}
