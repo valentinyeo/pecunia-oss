@@ -8,6 +8,11 @@ interface FetcherLike {
   readonly fetch: (request: Request) => Promise<Response>;
 }
 
+interface DemoEnv {
+  readonly ASSETS: FetcherLike;
+  readonly DB: D1DatabaseLike;
+}
+
 const isFetcher = (input: unknown): input is FetcherLike =>
   Predicate.isObject(input) &&
   Predicate.hasProperty(input, "fetch") &&
@@ -36,8 +41,8 @@ const rewriteAppRpc = (request: Request): Request => {
 };
 
 export default {
-  fetch(request: Request, rawEnv: unknown): Promise<Response> {
-    const decoded = decodeDemoEnv(rawEnv);
+  fetch(request: Request, env: DemoEnv): Promise<Response> {
+    const decoded = decodeDemoEnv(env);
 
     if (Option.isNone(decoded)) {
       return Promise.resolve(
@@ -45,7 +50,7 @@ export default {
       );
     }
 
-    const env = decoded.value;
+    const bindings = decoded.value;
     const url = new URL(request.url);
 
     if (url.pathname === "/") {
@@ -54,13 +59,23 @@ export default {
 
     if (url.pathname === "/app/rpc" || url.pathname.startsWith("/app/rpc/")) {
       const rpc = pecuniaRpcWebHandler(
-        d1SqliteClientLayer(env.DB),
+        d1SqliteClientLayer(bindings.DB),
         Flags.defaults(eventFlags)
       );
 
-      return rpc.handler(rewriteAppRpc(request)).finally(() => rpc.dispose());
+      return rpc.handler(rewriteAppRpc(request)).then(
+        (response) => rpc.dispose().then(() => response),
+        (reason: unknown) =>
+          rpc
+            .dispose()
+            .then(() =>
+              Promise.reject(
+                reason instanceof Error ? reason : new Error(String(reason))
+              )
+            )
+      );
     }
 
-    return env.ASSETS.fetch(request);
+    return bindings.ASSETS.fetch(request);
   },
 };
