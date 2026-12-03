@@ -50,13 +50,86 @@ jobs:
             echo "Cloudflare deploy skipped: set the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to deploy the demo." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          set -o pipefail
-          if [ -n "$PECUNIA_DEMO_HOST" ]; then
-            npx wrangler@4 deploy -c apps/web/wrangler.demo.jsonc --domain "$PECUNIA_DEMO_HOST" | tee wrangler-deploy.log
-          else
-            npx wrangler@4 deploy -c apps/web/wrangler.demo.jsonc | tee wrangler-deploy.log
+          set -euo pipefail
+          deploy_config=apps/web/wrangler.demo.deploy.json
+          trap 'rm -f apps/web/wrangler.demo.deploy.json' EXIT
+
+          find_database_id() {
+            npx wrangler@4 d1 list --json | node -e '
+              const list = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              const found = list.find((database) => database.name === "pecunia-demo");
+              process.stdout.write(found ? found.uuid : "");
+            '
+          }
+
+          database_id="$(find_database_id)"
+          if [ -z "$database_id" ]; then
+            npx wrangler@4 d1 create pecunia-demo
+            database_id="$(find_database_id)"
           fi
-          {
-            echo "Deployed demo:"
-            grep -Eo 'https://[^[:space:]]+' wrangler-deploy.log | sort -u
-          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$database_id" ]; then
+            echo "D1 database pecunia-demo was not found after create." >&2
+            exit 1
+          fi
+
+          DATABASE_ID="$database_id" node -e '
+            const fs = require("fs");
+            const source = fs.readFileSync("apps/web/wrangler.demo.jsonc", "utf8");
+            const config = JSON.parse(source.replace(/,(\s*[}\]])/g, "$1"));
+            config.d1_databases = [
+              { binding: "DB", database_name: "pecunia-demo", database_id: process.env.DATABASE_ID },
+            ];
+            fs.writeFileSync("apps/web/wrangler.demo.deploy.json", JSON.stringify(config, null, 2));
+          '
+
+          d1_rows() {
+            npx wrangler@4 d1 execute pecunia-demo --remote --json --command "$1" | node -e '
+              const output = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              const results = Array.isArray(output) ? output[0].results : output.results;
+              process.stdout.write(JSON.stringify(results ?? []));
+            '
+          }
+
+          if [ "$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='profiles'")" = "[]" ]; then
+            for file in $(ls packages/database/migrations/d1/*/migration.sql | sort); do
+              echo "Applying $file"
+              npx wrangler@4 d1 execute pecunia-demo --remote --yes --file "$file"
+            done
+          fi
+
+          profile_count="$(d1_rows "SELECT COUNT(*) AS count FROM profiles" | node -e '
+            const rows = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            process.stdout.write(String(rows[0]?.count ?? 0));
+          ')"
+          if [ "$profile_count" = "0" ]; then
+            npx wrangler@4 d1 execute pecunia-demo --remote --yes --file packages/database/demo/seed.sql
+          fi
+
+          if [ -n "$PECUNIA_DEMO_HOST" ]; then
+            npx wrangler@4 deploy -c "$deploy_config" --domain "$PECUNIA_DEMO_HOST" | tee wrangler-deploy.log
+            DEPLOY_URL="https://$PECUNIA_DEMO_HOST"
+          else
+            npx wrangler@4 deploy -c "$deploy_config" | tee wrangler-deploy.log
+            DEPLOY_URL="$(grep -Eo 'https://[^[:space:]]+\.workers\.dev' wrangler-deploy.log | head -n 1)"
+          fi
+          if [ -z "$DEPLOY_URL" ]; then
+            echo "No deployed https URL found in wrangler-deploy.log." >&2
+            exit 1
+          fi
+
+          app_page="$(curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "$DEPLOY_URL/app")"
+          if ! grep -q "Pecunia" <<< "$app_page"; then
+            echo "$DEPLOY_URL/app did not render the Pecunia app." >&2
+            exit 1
+          fi
+          root_status="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --retry 5 --retry-delay 3 "$DEPLOY_URL/")"
+          case "$root_status" in
+            "200 "*) ;;
+            30[12378]" "*/app) ;;
+            *)
+              echo "Unexpected response for $DEPLOY_URL/: $root_status" >&2
+              exit 1
+              ;;
+          esac
+
+          echo "Deployed demo (smoke tested): $DEPLOY_URL/app" >> "$GITHUB_STEP_SUMMARY"
