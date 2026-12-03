@@ -69,6 +69,6 @@ export default {
       }
     }
 
-    return bindings.ASSETS.fetch(request);
+    return await bindings.ASSETS.fetch(request);
   },
 };
