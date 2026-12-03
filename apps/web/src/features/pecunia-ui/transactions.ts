@@ -185,7 +185,38 @@ export const TransactionsPage = Html.component({
       .children(
         h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
           h.h1.class(sx(styles.pageTitle)).children(h.props.title),
-          h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+          h.div
+            .attr("aria-label", "Review state")
+            .attr("role", "group")
+            .class(sx(pecuniaUiStyles.segmented))
+            .children(
+              reviewFilters.map((choice) =>
+                h.button
+                  .key(`rev:${choice.id}`)
+                  .attr("type", "button")
+                  .attr("aria-pressed", String(model.review === choice.id))
+                  .class(
+                    sx(
+                      pecuniaUiStyles.segment,
+                      model.review === choice.id && pecuniaUiStyles.segmentOn
+                    )
+                  )
+                  .on(
+                    "click",
+                    TransactionsMessage.ClickedFilter({ review: choice.id })
+                  )
+                  .children(choice.label)
+              )
+            )
+        ),
+        model.feedback === null
+          ? null
+          : h.p
+              .attr("role", "status")
+              .class(sx(pecuniaUiStyles.feedback))
+              .children(model.feedback),
+        h.div.class(sx(pecuniaUiStyles.panel)).children(
+          h.div.class(sx(pecuniaUiStyles.panelHead)).children(
             h.input
               .attr("aria-label", "Search bank lines")
               .attr("placeholder", "Search merchant, description, note…")
@@ -220,242 +251,215 @@ export const TransactionsPage = Html.component({
                     )
                     .children(choice.label)
                 )
-              ),
-            h.div
-              .attr("aria-label", "Review state")
-              .attr("role", "group")
-              .class(sx(pecuniaUiStyles.segmented))
-              .children(
-                reviewFilters.map((choice) =>
-                  h.button
-                    .key(`rev:${choice.id}`)
-                    .attr("type", "button")
-                    .attr("aria-pressed", String(model.review === choice.id))
-                    .class(
-                      sx(
-                        pecuniaUiStyles.segment,
-                        model.review === choice.id && pecuniaUiStyles.segmentOn
-                      )
-                    )
-                    .on(
-                      "click",
-                      TransactionsMessage.ClickedFilter({ review: choice.id })
-                    )
-                    .children(choice.label)
-                )
               )
-          )
-        ),
-        model.feedback === null
-          ? null
-          : h.p
-              .attr("role", "status")
-              .class(sx(pecuniaUiStyles.feedback))
-              .children(model.feedback),
-        AsyncResult.match(h.queries.page, {
-          onFailure: ({ cause }) =>
-            h.p
-              .attr("role", "alert")
-              .class(sx(pecuniaUiStyles.feedback))
-              .children(`Could not load transactions: ${String(cause)}`),
-          onInitial: () =>
-            h.p
-              .class(sx(pecuniaUiStyles.muted))
-              .children("Loading bank lines…"),
-          onSuccess: ({ value: page }) =>
-            page.lines.length === 0
-              ? h.p
-                  .class(sx(pecuniaUiStyles.muted))
-                  .children("No bank line matches this search or filter.")
-              : h.div.class(sx(pecuniaUiStyles.tableWrap)).children(
-                  h.table.class(sx(pecuniaUiStyles.table)).children(
-                    h.thead.children(
-                      h.tr.children(
-                        h.th
-                          .class(sx(pecuniaUiStyles.tableHeader))
-                          .children("Date"),
-                        h.th
-                          .class(sx(pecuniaUiStyles.tableHeader))
-                          .children("Description"),
-                        h.th
-                          .class(sx(pecuniaUiStyles.tableHeader))
-                          .children("Category"),
-                        h.th
-                          .class(sx(pecuniaUiStyles.tableHeader))
-                          .children("Review"),
-                        h.th
-                          .class(
-                            sx(
-                              pecuniaUiStyles.tableHeader,
-                              pecuniaUiStyles.tableCellRight
-                            )
-                          )
-                          .children("Amount"),
-                        h.th
-                          .class(sx(pecuniaUiStyles.tableHeader))
-                          .children("Actions")
-                      )
-                    ),
-                    h.tbody.children(
-                      page.lines.map((line) => {
-                        const reviewed = Predicate.isTagged(
-                          line.review,
-                          "Reviewed"
-                        );
-
-                        const title =
-                          line.raw.merchant.length > 0
-                            ? line.raw.merchant
-                            : line.raw.description;
-
-                        const isEditing = model.editingId === line.id;
-
-                        const currentCategoryId = Option.getOrElse(
-                          line.category,
-                          () => ""
-                        );
-
-                        const hasCurrentInOptions =
-                          currentCategoryId.length === 0 ||
-                          categoryOptions.some(
-                            (option) => option.id === currentCategoryId
-                          );
-
-                        return h.tr.key(line.id).children(
-                          h.td
-                            .class(sx(pecuniaUiStyles.tableCell))
-                            .children(formatDay(line.valueDate)),
-                          h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-                            h.span
-                              .class(sx(styles.accountName))
-                              .children(title),
-                            line.raw.description.length > 0 &&
-                              line.raw.description !== title
-                              ? h.span
-                                  .class(sx(pecuniaUiStyles.rowMeta))
-                                  .children(line.raw.description)
-                              : null,
-                            line.note.length > 0
-                              ? h.span
-                                  .class(sx(pecuniaUiStyles.rowMeta))
-                                  .children(`Note: ${line.note}`)
-                              : null,
-                            isEditing
-                              ? h.form
-                                  .class(sx(pecuniaUiStyles.actionRow))
-                                  .on(
-                                    "submit",
-                                    TransactionsMessage.SubmittedNote()
-                                  )
-                                  .children(
-                                    h.input
-                                      .attr("aria-label", "Edit note")
-                                      .attr("type", "text")
-                                      .class(sx(pecuniaUiStyles.input))
-                                      .value(model.noteDraft)
-                                      .on("input", ({ value }) =>
-                                        TransactionsMessage.UpdatedNoteDraft({
-                                          value,
-                                        })
-                                      ),
-                                    h.button
-                                      .attr("type", "submit")
-                                      .class(
-                                        sx(
-                                          pecuniaUiStyles.button,
-                                          pecuniaUiStyles.buttonPrimary
-                                        )
-                                      )
-                                      .children("Save note"),
-                                    h.button
-                                      .attr("type", "button")
-                                      .class(sx(pecuniaUiStyles.button))
-                                      .on(
-                                        "click",
-                                        TransactionsMessage.ClickedCancelEdit()
-                                      )
-                                      .children("Cancel")
-                                  )
-                              : null
-                          ),
-                          h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-                            h.select
-                              .attr("aria-label", `Category for ${title}`)
-                              .class(sx(pecuniaUiStyles.profileSelect))
-                              .value(currentCategoryId)
-                              .on("change", ({ value }) =>
-                                TransactionsMessage.ChangedCategory({
-                                  categoryId: value,
-                                  lineId: line.id,
-                                })
-                              )
-                              .children(
-                                h.option
-                                  .attr("value", "")
-                                  .children("Uncategorised"),
-                                hasCurrentInOptions
-                                  ? null
-                                  : h.option
-                                      .attr("value", currentCategoryId)
-                                      .children("Assigned category"),
-                                ...categoryOptions.map((option) =>
-                                  h.option
-                                    .key(option.id)
-                                    .attr("value", option.id)
-                                    .children(option.name)
-                                )
-                              )
-                          ),
-                          h.td
-                            .class(sx(pecuniaUiStyles.tableCell))
-                            .children(
-                              h.span
-                                .class(sx(pecuniaUiStyles.badge))
-                                .children(reviewed ? "Reviewed" : "Awaiting")
-                            ),
-                          h.td
+          ),
+          AsyncResult.match(h.queries.page, {
+            onFailure: ({ cause }) =>
+              h.p
+                .attr("role", "alert")
+                .class(sx(pecuniaUiStyles.feedback))
+                .children(`Could not load transactions: ${String(cause)}`),
+            onInitial: () =>
+              h.p
+                .class(sx(pecuniaUiStyles.muted, pecuniaUiStyles.panelBody))
+                .children("Loading bank lines…"),
+            onSuccess: ({ value: page }) =>
+              page.lines.length === 0
+                ? h.p
+                    .class(sx(pecuniaUiStyles.muted, pecuniaUiStyles.panelBody))
+                    .children("No bank line matches this search or filter.")
+                : h.div.class(sx(pecuniaUiStyles.tableWrap)).children(
+                    h.table.class(sx(pecuniaUiStyles.table)).children(
+                      h.thead.children(
+                        h.tr.children(
+                          h.th
+                            .class(sx(pecuniaUiStyles.tableHeader))
+                            .children("Date"),
+                          h.th
+                            .class(sx(pecuniaUiStyles.tableHeader))
+                            .children("Description"),
+                          h.th
+                            .class(sx(pecuniaUiStyles.tableHeader))
+                            .children("Category"),
+                          h.th
+                            .class(sx(pecuniaUiStyles.tableHeader))
+                            .children("Review"),
+                          h.th
                             .class(
                               sx(
-                                pecuniaUiStyles.tableCell,
+                                pecuniaUiStyles.tableHeader,
                                 pecuniaUiStyles.tableCellRight
                               )
                             )
-                            .children(
-                              `${line.direction === "out" ? "-" : ""}${formatMinor(line.amount.minor, line.amount.currency)}`
+                            .children("Amount"),
+                          h.th
+                            .class(sx(pecuniaUiStyles.tableHeader))
+                            .children("Actions")
+                        )
+                      ),
+                      h.tbody.children(
+                        page.lines.map((line) => {
+                          const reviewed = Predicate.isTagged(
+                            line.review,
+                            "Reviewed"
+                          );
+
+                          const title =
+                            line.raw.merchant.length > 0
+                              ? line.raw.merchant
+                              : line.raw.description;
+
+                          const isEditing = model.editingId === line.id;
+
+                          const currentCategoryId = Option.getOrElse(
+                            line.category,
+                            () => ""
+                          );
+
+                          const hasCurrentInOptions =
+                            currentCategoryId.length === 0 ||
+                            categoryOptions.some(
+                              (option) => option.id === currentCategoryId
+                            );
+
+                          return h.tr.key(line.id).children(
+                            h.td
+                              .class(sx(pecuniaUiStyles.tableCell))
+                              .children(formatDay(line.valueDate)),
+                            h.td.class(sx(pecuniaUiStyles.tableCell)).children(
+                              h.span
+                                .class(sx(styles.accountName))
+                                .children(title),
+                              line.raw.description.length > 0 &&
+                                line.raw.description !== title
+                                ? h.span
+                                    .class(sx(pecuniaUiStyles.rowMeta))
+                                    .children(line.raw.description)
+                                : null,
+                              line.note.length > 0
+                                ? h.span
+                                    .class(sx(pecuniaUiStyles.rowMeta))
+                                    .children(`Note: ${line.note}`)
+                                : null,
+                              isEditing
+                                ? h.form
+                                    .class(sx(pecuniaUiStyles.actionRow))
+                                    .on(
+                                      "submit",
+                                      TransactionsMessage.SubmittedNote()
+                                    )
+                                    .children(
+                                      h.input
+                                        .attr("aria-label", "Edit note")
+                                        .attr("type", "text")
+                                        .class(sx(pecuniaUiStyles.input))
+                                        .value(model.noteDraft)
+                                        .on("input", ({ value }) =>
+                                          TransactionsMessage.UpdatedNoteDraft({
+                                            value,
+                                          })
+                                        ),
+                                      h.button
+                                        .attr("type", "submit")
+                                        .class(
+                                          sx(
+                                            pecuniaUiStyles.button,
+                                            pecuniaUiStyles.buttonPrimary
+                                          )
+                                        )
+                                        .children("Save note"),
+                                      h.button
+                                        .attr("type", "button")
+                                        .class(sx(pecuniaUiStyles.button))
+                                        .on(
+                                          "click",
+                                          TransactionsMessage.ClickedCancelEdit()
+                                        )
+                                        .children("Cancel")
+                                    )
+                                : null
                             ),
-                          h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-                            h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-                              h.button
-                                .attr("type", "button")
-                                .class(sx(pecuniaUiStyles.button))
-                                .on(
-                                  "click",
-                                  TransactionsMessage.ClickedEdit({
+                            h.td.class(sx(pecuniaUiStyles.tableCell)).children(
+                              h.select
+                                .attr("aria-label", `Category for ${title}`)
+                                .class(sx(pecuniaUiStyles.profileSelect))
+                                .value(currentCategoryId)
+                                .on("change", ({ value }) =>
+                                  TransactionsMessage.ChangedCategory({
+                                    categoryId: value,
                                     lineId: line.id,
-                                    note: line.note,
                                   })
                                 )
-                                .children("Edit note"),
-                              reviewed
-                                ? null
-                                : h.button
+                                .children(
+                                  h.option
+                                    .attr("value", "")
+                                    .children("Uncategorised"),
+                                  hasCurrentInOptions
+                                    ? null
+                                    : h.option
+                                        .attr("value", currentCategoryId)
+                                        .children("Assigned category"),
+                                  ...categoryOptions.map((option) =>
+                                    h.option
+                                      .key(option.id)
+                                      .attr("value", option.id)
+                                      .children(option.name)
+                                  )
+                                )
+                            ),
+                            h.td
+                              .class(sx(pecuniaUiStyles.tableCell))
+                              .children(
+                                h.span
+                                  .class(sx(pecuniaUiStyles.badge))
+                                  .children(reviewed ? "Reviewed" : "Awaiting")
+                              ),
+                            h.td
+                              .class(
+                                sx(
+                                  pecuniaUiStyles.tableCell,
+                                  pecuniaUiStyles.tableCellRight
+                                )
+                              )
+                              .children(
+                                `${line.direction === "out" ? "-" : ""}${formatMinor(line.amount.minor, line.amount.currency)}`
+                              ),
+                            h.td.class(sx(pecuniaUiStyles.tableCell)).children(
+                              h.div
+                                .class(sx(pecuniaUiStyles.actionRow))
+                                .children(
+                                  h.button
                                     .attr("type", "button")
                                     .class(sx(pecuniaUiStyles.button))
                                     .on(
                                       "click",
-                                      TransactionsMessage.ClickedReview({
+                                      TransactionsMessage.ClickedEdit({
                                         lineId: line.id,
+                                        note: line.note,
                                       })
                                     )
-                                    .children("Confirm")
+                                    .children("Edit note"),
+                                  reviewed
+                                    ? null
+                                    : h.button
+                                        .attr("type", "button")
+                                        .class(sx(pecuniaUiStyles.button))
+                                        .on(
+                                          "click",
+                                          TransactionsMessage.ClickedReview({
+                                            lineId: line.id,
+                                          })
+                                        )
+                                        .children("Confirm")
+                                )
                             )
-                          )
-                        );
-                      })
+                          );
+                        })
+                      )
                     )
-                  )
-                ),
-        })
+                  ),
+          })
+        )
       );
   },
 });

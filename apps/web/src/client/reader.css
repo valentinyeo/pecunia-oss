@@ -26,13 +26,7 @@
     max-width: none;
     width: 100%;
     min-height: 100vh;
-    font-family:
-      ui-sans-serif,
-      system-ui,
-      -apple-system,
-      "Segoe UI",
-      Roboto,
-      sans-serif;
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
     line-height: 1.45;
     overflow-wrap: break-word;
   }

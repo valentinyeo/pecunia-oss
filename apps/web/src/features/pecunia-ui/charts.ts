@@ -63,6 +63,23 @@ const chartCaption = <Msg>(h: Html.H<Msg>, label: string, meta?: string) =>
         : h.span.class(sx(pecuniaUiStyles.panelMeta)).children(meta)
     );
 
+const tickPlacement = (
+  index: number,
+  count: number,
+  center: number,
+  width: number
+) => {
+  if (index === 0) {
+    return { anchor: "start", x: 2 };
+  }
+
+  if (index === count - 1) {
+    return { anchor: "end", x: width - 2 };
+  }
+
+  return { anchor: "middle", x: center };
+};
+
 export const dailyBarChart = <Msg>(
   h: Html.H<Msg>,
   points: readonly DailySpend[],
@@ -143,6 +160,13 @@ export const dailyBarChart = <Msg>(
             index === displayed.length - 1 ||
             index === Math.floor(displayed.length / 2);
 
+          const tick = tickPlacement(
+            index,
+            displayed.length,
+            Math.round(x + barWidth / 2),
+            viewWidth
+          );
+
           return h
             .el("g")
             .key(point.date)
@@ -168,8 +192,8 @@ export const dailyBarChart = <Msg>(
                     .attr("fill", "currentColor")
                     .attr("fill-opacity", "0.65")
                     .attr("font-size", "10")
-                    .attr("text-anchor", "middle")
-                    .attr("x", String(Math.round(x + barWidth / 2)))
+                    .attr("text-anchor", tick.anchor)
+                    .attr("x", String(tick.x))
                     .attr("y", String(viewHeight - 8))
                     .children(point.date.slice(5))
                 : null

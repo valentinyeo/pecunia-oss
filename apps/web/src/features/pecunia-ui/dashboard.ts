@@ -322,15 +322,17 @@ export const DashboardPage = Html.component({
             const paymentsPanel = h.div
               .class(sx(pecuniaUiStyles.panel))
               .children(
-                h.div.class(sx(pecuniaUiStyles.panelHead)).children(
-                  h.h2
-                    .class(sx(pecuniaUiStyles.panelTitle))
-                    .children("Recent payments"),
-                  h.a
-                    .attr("href", transactionsHref)
-                    .class(sx(pecuniaUiStyles.headLink, styles.focus))
-                    .children("All transactions")
-                ),
+                h.div
+                  .class(sx(pecuniaUiStyles.panelHead))
+                  .children(
+                    h.h2
+                      .class(sx(pecuniaUiStyles.panelTitle))
+                      .children("Recent payments"),
+                    h.a
+                      .attr("href", transactionsHref)
+                      .class(sx(pecuniaUiStyles.headLink, styles.focus))
+                      .children("All transactions")
+                  ),
                 h.div
                   .class(sx(pecuniaUiStyles.panelBody))
                   .children(

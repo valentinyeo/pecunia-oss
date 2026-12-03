@@ -34,7 +34,6 @@ export const navItems: readonly NavItem[] = [
     route: PecuniaRoute.Transactions(),
     section: "Money",
   },
-  { label: "Review", route: PecuniaRoute.Review(), section: "Money" },
   {
     label: "Subscriptions",
     route: PecuniaRoute.Subscriptions(),
