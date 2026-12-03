@@ -68,13 +68,16 @@ export const dailyBarChart = <Msg>(
   points: readonly DailySpend[],
   currency: string,
   label: string,
-  meta?: string
+  meta?: string,
+  embedded = false
 ) => {
   const active = points.filter((point) => point.spendMinor > 0);
 
+  const figureStyle = embedded ? styles.figureEmbedded : styles.figure;
+
   if (points.length === 0 || active.length === 0) {
     return h.figure
-      .class(sx(styles.figure))
+      .class(sx(figureStyle))
       .children(
         chartCaption(h, label, meta),
         h.p
@@ -86,12 +89,26 @@ export const dailyBarChart = <Msg>(
   const displayed = points.length > 31 ? points.slice(-31) : points;
   const maxMinor = Math.max(...displayed.map((point) => point.spendMinor), 1);
   const viewWidth = 600;
-  const viewHeight = 140;
-  const plotHeight = 104;
+  const viewHeight = 150;
+  const plotHeight = 114;
   const step = viewWidth / displayed.length;
   const barWidth = Math.max(4, Math.min(26, step - 4));
 
-  return h.figure.class(sx(styles.figure)).children(
+  const gridlines = [0.5, 1].map((fraction) => {
+    const y = String(Math.round(plotHeight + 4 - fraction * plotHeight));
+
+    return h
+      .el("line")
+      .key(`grid-${fraction}`)
+      .attr("stroke", "currentColor")
+      .attr("stroke-opacity", "0.08")
+      .attr("x1", "0")
+      .attr("x2", String(viewWidth))
+      .attr("y1", y)
+      .attr("y2", y);
+  });
+
+  return h.figure.class(sx(figureStyle)).children(
     chartCaption(h, label, meta),
     h
       .el("svg")
@@ -100,6 +117,7 @@ export const dailyBarChart = <Msg>(
       .attr("role", "img")
       .attr("viewBox", `0 0 ${viewWidth} ${viewHeight}`)
       .children(
+        ...gridlines,
         h
           .el("line")
           .attr("stroke", "currentColor")

@@ -189,7 +189,7 @@ export const IncomePage = Html.component({
                 "#2a9d8f"
               ),
               h.div.class(sx(styles.card)).children(
-                h.div.class(sx(pecuniaUiStyles.panelHead)).children(
+                h.div.class(sx(pecuniaUiStyles.cardHead)).children(
                   h.h2
                     .class(sx(styles.sectionTitle))
                     .children("Income by client"),

@@ -1,49 +1,98 @@
-#root {
-  display: contents;
-}
+@import "../../../site/src/rat.css" layer(rat-base);
 
-pre.prompt {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+@layer rat-base {
+  #root {
+    display: contents;
+  }
 
-main > .reader-snippet:has(+ .copy-actions) > pre {
-  margin-bottom: 0;
-}
+  pre.prompt {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 
-body:has(> [data-pecunia-ui-root]) {
-  margin: 0;
-  padding: 0;
-  overflow-x: clip;
-}
+  main > .reader-snippet:has(+ .copy-actions) > pre {
+    margin-bottom: 0;
+  }
 
-body > [data-pecunia-ui-root],
-[data-pecunia-ui-root] {
-  margin: 0;
-  max-width: none;
-  width: 100%;
-  min-height: 100vh;
-  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
-  line-height: 1.45;
-  overflow-wrap: break-word;
-}
+  body:has(> [data-pecunia-ui-root]) {
+    margin: 0;
+    padding: 0;
+    overflow-x: clip;
+  }
 
-[data-pecunia-ui-root][data-pecunia-ui-root] :not(svg, svg *) {
-  all: revert-layer;
-  box-sizing: border-box;
-}
+  body > [data-pecunia-ui-root],
+  [data-pecunia-ui-root] {
+    margin: 0;
+    max-width: none;
+    width: 100%;
+    min-height: 100vh;
+    font-family:
+      ui-sans-serif,
+      system-ui,
+      -apple-system,
+      "Segoe UI",
+      Roboto,
+      sans-serif;
+    line-height: 1.45;
+    overflow-wrap: break-word;
+  }
 
-[data-pecunia-ui-root] main {
-  display: block;
-  grid-template-columns: none;
-}
+  [data-pecunia-ui-root] *,
+  [data-pecunia-ui-root] *::before,
+  [data-pecunia-ui-root] *::after {
+    box-sizing: border-box;
+  }
 
-[data-pecunia-ui-root] main > * {
-  grid-column: auto;
-}
+  [data-pecunia-ui-root] main {
+    display: block;
+    grid-template-columns: none;
+  }
 
-[data-pecunia-ui-root] *,
-[data-pecunia-ui-root] *::before,
-[data-pecunia-ui-root] *::after {
-  box-sizing: border-box;
+  [data-pecunia-ui-root] main > * {
+    grid-column: auto;
+  }
+
+  [data-pecunia-ui-root] table {
+    display: table;
+    width: 100%;
+    min-width: 0;
+    border-collapse: collapse;
+  }
+
+  [data-pecunia-ui-root] thead {
+    clip-path: none;
+    height: auto;
+    overflow: visible;
+    position: static;
+    white-space: normal;
+    width: auto;
+  }
+
+  [data-pecunia-ui-root] tbody {
+    display: table-row-group;
+  }
+
+  [data-pecunia-ui-root] tr {
+    display: table-row;
+    border: 0;
+    margin-bottom: 0;
+  }
+
+  [data-pecunia-ui-root] th,
+  [data-pecunia-ui-root] td {
+    display: table-cell;
+    border: 0;
+    padding: 0;
+  }
+
+  [data-pecunia-ui-root] td + td {
+    border-top: 0;
+  }
+
+  [data-pecunia-ui-root] input[type="email"],
+  [data-pecunia-ui-root] input[type="text"],
+  [data-pecunia-ui-root] button {
+    width: auto;
+    padding: 0;
+  }
 }

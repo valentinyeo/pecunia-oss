@@ -3,43 +3,49 @@ import * as stylex from "@stylexjs/stylex";
 import { pecunia } from "../pecunia/tokens.stylex.js";
 
 export const workstation = stylex.defineVars({
-  navActive: "#ffffff",
-  navHover: "#ededeb",
+  borderStrong: "#d4d4d0",
+  navActive: "#ebebea",
+  navHover: "#f0f0ee",
   panel: "#ffffff",
+  panelShadow: "0 1px 2px rgba(16, 24, 40, 0.04)",
   warning: "#b45309",
+  warningBg: "rgba(180, 83, 9, 0.10)",
 });
 
 export const workstationDark = stylex.createTheme(workstation, {
-  navActive: "#1e1e24",
-  navHover: "#1a1a1f",
-  panel: "#131317",
+  borderStrong: "#363642",
+  navActive: "#23232a",
+  navHover: "#1c1c22",
+  panel: "#15151a",
+  panelShadow: "0 1px 2px rgba(0, 0, 0, 0.35)",
   warning: "#fbbf24",
+  warningBg: "rgba(251, 191, 36, 0.13)",
 });
 
-export const mercuryLight = stylex.createTheme(pecunia, {
+export const stripeLight = stylex.createTheme(pecunia, {
   accent: "#ff1493",
   accentText: "#c8006e",
-  background: "#f7f7f6",
-  chartBar: "#3f3f46",
-  chartTrack: "#ededeb",
-  ink: "#18181b",
-  inkMuted: "#6b6b74",
-  negative: "#b42318",
-  positive: "#047857",
-  rule: "#e6e6e3",
+  background: "#f5f6f8",
+  chartBar: "#18181b",
+  chartTrack: "#ececea",
+  ink: "#111113",
+  inkMuted: "#52525b",
+  negative: "#b91c1c",
+  positive: "#0f766e",
+  rule: "#e5e5e3",
   surface: "#ffffff",
 });
 
-export const mercuryDark = stylex.createTheme(pecunia, {
+export const stripeDark = stylex.createTheme(pecunia, {
   accent: "#ff5fae",
   accentText: "#ff9fca",
-  background: "#141418",
-  chartBar: "#d4d4d8",
-  chartTrack: "#24242a",
-  ink: "#ededf0",
-  inkMuted: "#9d9da6",
+  background: "#0b0c0f",
+  chartBar: "#e4e4e7",
+  chartTrack: "#22222a",
+  ink: "#f4f4f6",
+  inkMuted: "#a1a1aa",
   negative: "#f87171",
   positive: "#34d399",
-  rule: "#27272d",
-  surface: "#0e0e11",
+  rule: "#26262e",
+  surface: "#15151a",
 });

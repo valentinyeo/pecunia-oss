@@ -289,7 +289,7 @@ export const SpendingPage = Html.component({
                 ? null
                 : h.div.class(sx(pecuniaUiStyles.tableCard)).children(
                     h.div
-                      .class(sx(pecuniaUiStyles.panelHead))
+                      .class(sx(pecuniaUiStyles.cardHead))
                       .children(
                         h.h2
                           .class(sx(styles.sectionTitle))

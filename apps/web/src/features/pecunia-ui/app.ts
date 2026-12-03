@@ -23,10 +23,10 @@ import { SettingsPage } from "./settings.js";
 import { SpendingPage } from "./spending.js";
 import {
   layout,
-  mercuryDark,
-  mercuryLight,
   pecuniaUiStyles,
   shell,
+  stripeDark,
+  stripeLight,
   styles,
   sx,
   workstationDark,
@@ -236,7 +236,7 @@ export const PecuniaApp = Html.component({
       .class(
         sx(
           shell.frame,
-          dark ? mercuryDark : mercuryLight,
+          dark ? stripeDark : stripeLight,
           dark && workstationDark,
           dark ? layout.darkScheme : layout.lightScheme
         )

@@ -7,8 +7,8 @@ import { workstation } from "./workstation.stylex.js";
 export { layout } from "../pecunia/pecunia.stylex.js";
 
 export {
-  mercuryDark,
-  mercuryLight,
+  stripeDark,
+  stripeLight,
   workstationDark,
 } from "./workstation.stylex.js";
 
@@ -66,6 +66,7 @@ const workstationOverrides = stylex.create({
     borderRadius: "10px",
     borderStyle: "solid",
     borderWidth: "1px",
+    boxShadow: workstation.panelShadow,
     minWidth: 0,
     paddingBlock: "0.9rem",
     paddingInline: "1rem",
@@ -76,6 +77,7 @@ const workstationOverrides = stylex.create({
     borderRadius: "10px",
     borderStyle: "solid",
     borderWidth: "1px",
+    boxShadow: workstation.panelShadow,
     display: "grid",
     gridTemplateColumns: "repeat(auto-fit, minmax(10.5rem, 1fr))",
     listStyle: "none",
@@ -118,10 +120,15 @@ const workstationOverrides = stylex.create({
     borderRadius: "10px",
     borderStyle: "solid",
     borderWidth: "1px",
+    boxShadow: workstation.panelShadow,
     margin: 0,
     minWidth: 0,
     paddingBlock: "0.9rem",
     paddingInline: "1rem",
+  },
+  figureEmbedded: {
+    margin: 0,
+    minWidth: 0,
   },
   holdingCell: {
     borderBottomColor: pecunia.rule,
@@ -156,6 +163,7 @@ const workstationOverrides = stylex.create({
     borderRadius: "10px",
     borderStyle: "solid",
     borderWidth: "1px",
+    boxShadow: workstation.panelShadow,
     color: pecunia.inkMuted,
     margin: 0,
     padding: "1.25rem",
@@ -212,12 +220,12 @@ export const shell = stylex.create({
     width: "1.25rem",
   },
   frame: {
-    backgroundColor: pecunia.surface,
+    backgroundColor: pecunia.background,
     color: pecunia.ink,
     display: "grid",
     fontFamily: fonts.sans,
     gridTemplateColumns: {
-      default: "232px minmax(0, 1fr)",
+      default: "236px minmax(0, 1fr)",
       "@media (max-width: 840px)": "minmax(0, 1fr)",
     },
     lineHeight: 1.45,
@@ -225,11 +233,18 @@ export const shell = stylex.create({
     width: "100%",
   },
   main: {
-    backgroundColor: pecunia.surface,
+    backgroundColor: pecunia.background,
     minWidth: 0,
-    paddingBlockEnd: "2.5rem",
+    paddingBlockEnd: {
+      default: "2.5rem",
+      "@media (max-width: 840px)": "2rem",
+    },
+    paddingBlockStart: {
+      default: "1.25rem",
+      "@media (max-width: 840px)": "0.85rem",
+    },
     paddingInline: {
-      default: "1.5rem",
+      default: "1.75rem",
       "@media (max-width: 840px)": "1rem",
     },
   },
@@ -290,7 +305,6 @@ export const shell = stylex.create({
   },
   navLinkActive: {
     backgroundColor: workstation.navActive,
-    borderColor: pecunia.rule,
     color: pecunia.ink,
     fontWeight: 600,
   },
@@ -347,7 +361,7 @@ export const shell = stylex.create({
       "@media (max-width: 840px)": "center",
     },
     alignSelf: "start",
-    backgroundColor: pecunia.background,
+    backgroundColor: pecunia.surface,
     borderBlockEndColor: pecunia.rule,
     borderBlockEndStyle: "solid",
     borderBlockEndWidth: {
@@ -383,10 +397,10 @@ export const shell = stylex.create({
       "@media (max-width: 840px)": "visible",
     },
     paddingBlock: {
-      default: "0.9rem",
+      default: "14px",
       "@media (max-width: 840px)": "0.6rem",
     },
-    paddingInline: "0.75rem",
+    paddingInline: "12px",
     position: {
       default: "sticky",
       "@media (max-width: 840px)": "static",
@@ -409,8 +423,9 @@ export const shell = stylex.create({
     paddingInline: "0.65rem",
   },
   themeButtonActive: {
-    backgroundColor: workstation.navActive,
+    backgroundColor: pecunia.surface,
     borderColor: pecunia.rule,
+    boxShadow: workstation.panelShadow,
     color: pecunia.ink,
   },
   themeGroup: {
@@ -478,8 +493,16 @@ export const pecuniaUiStyles = stylex.create({
     borderColor: pecunia.accentText,
     color: "#ffffff",
   },
+  cardHead: {
+    alignItems: "baseline",
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "0.25rem 1rem",
+    justifyContent: "space-between",
+  },
   chartSvg: {
     display: "block",
+    fontVariantNumeric: "tabular-nums",
     height: "auto",
     width: "100%",
   },
@@ -509,21 +532,6 @@ export const pecuniaUiStyles = stylex.create({
     listStyle: "none",
     margin: 0,
     padding: 0,
-  },
-  column: {
-    display: "flex",
-    flexDirection: "column",
-    gap: "1rem",
-    minWidth: 0,
-  },
-  dashboardGrid: {
-    alignItems: "start",
-    display: "grid",
-    gap: "1rem",
-    gridTemplateColumns: {
-      default: "minmax(0, 1.75fr) minmax(280px, 1fr)",
-      "@media (max-width: 1100px)": "minmax(0, 1fr)",
-    },
   },
   donutLayout: {
     alignItems: "center",
@@ -559,11 +567,67 @@ export const pecuniaUiStyles = stylex.create({
     fontSize: "0.75rem",
     fontWeight: 500,
   },
+  figureNote: {
+    color: pecunia.inkMuted,
+    fontSize: "0.8125rem",
+    marginBlock: "0.35rem 0",
+    marginInline: 0,
+  },
   formGrid: {
     display: "grid",
     gap: "0.9rem",
     gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 12rem), 1fr))",
     marginBlock: "0.75rem",
+  },
+  headLink: {
+    backgroundColor: {
+      default: pecunia.surface,
+      ":hover": pecunia.background,
+    },
+    borderColor: pecunia.rule,
+    borderRadius: "7px",
+    borderStyle: "solid",
+    borderWidth: "1px",
+    color: pecunia.ink,
+    fontSize: "0.8125rem",
+    fontWeight: 500,
+    paddingBlock: "0.2rem",
+    paddingInline: "0.6rem",
+    textDecoration: "none",
+    whiteSpace: "nowrap",
+  },
+  heroLabel: {
+    color: pecunia.inkMuted,
+    display: "block",
+    fontSize: "12px",
+    fontWeight: 500,
+  },
+  heroMetric: {
+    minWidth: 0,
+  },
+  heroMetrics: {
+    borderBottomColor: pecunia.rule,
+    borderBottomStyle: "solid",
+    borderBottomWidth: "1px",
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "1.25rem 1.75rem",
+    listStyle: "none",
+    marginBlock: "0 0.9rem",
+    marginInline: 0,
+    paddingBlockEnd: "0.9rem",
+    paddingBlockStart: 0,
+    paddingInline: 0,
+  },
+  heroValue: {
+    display: "block",
+    fontSize: "24px",
+    fontVariantNumeric: "tabular-nums",
+    fontWeight: 700,
+    letterSpacing: "-0.02em",
+    marginBlock: "0.2rem 0",
+    marginInline: 0,
+    whiteSpace: "nowrap",
   },
   input: {
     backgroundColor: pecunia.surface,
@@ -592,18 +656,6 @@ export const pecuniaUiStyles = stylex.create({
     minWidth: 0,
     paddingBlock: "0.85rem",
     paddingInline: "1rem",
-  },
-  kpiFive: {
-    gridTemplateColumns: {
-      default: "repeat(5, minmax(0, 1fr))",
-      "@media (max-width: 1100px)": "repeat(2, minmax(0, 1fr))",
-    },
-  },
-  kpiSpan: {
-    gridColumn: {
-      default: "auto",
-      "@media (max-width: 1100px)": "1 / -1",
-    },
   },
   legendItem: {
     alignItems: "center",
@@ -654,6 +706,7 @@ export const pecuniaUiStyles = stylex.create({
   },
   pageHeader: {
     alignItems: "center",
+    backgroundColor: pecunia.surface,
     borderBottomColor: pecunia.rule,
     borderBottomStyle: "solid",
     borderBottomWidth: "1px",
@@ -664,23 +717,48 @@ export const pecuniaUiStyles = stylex.create({
     },
     gap: "0.75rem 1rem",
     justifyContent: "space-between",
+    marginBlockStart: {
+      default: "-1.25rem",
+      "@media (max-width: 840px)": "-0.85rem",
+    },
     marginInline: {
-      default: "-1.5rem",
+      default: "-1.75rem",
       "@media (max-width: 840px)": "-1rem",
     },
     minHeight: "3.25rem",
-    paddingBlock: "0.75rem",
+    paddingBlock: "0.85rem",
     paddingInline: {
-      default: "1.5rem",
+      default: "1.75rem",
       "@media (max-width: 840px)": "1rem",
     },
+    position: "sticky",
+    top: 0,
+    zIndex: 2,
+  },
+  panel: {
+    backgroundColor: workstation.panel,
+    borderColor: pecunia.rule,
+    borderRadius: "10px",
+    borderStyle: "solid",
+    borderWidth: "1px",
+    boxShadow: workstation.panelShadow,
+    minWidth: 0,
+  },
+  panelBody: {
+    paddingBlock: "0.9rem",
+    paddingInline: "1rem",
   },
   panelHead: {
-    alignItems: "baseline",
+    alignItems: "center",
+    borderBottomColor: pecunia.rule,
+    borderBottomStyle: "solid",
+    borderBottomWidth: "1px",
     display: "flex",
     flexWrap: "wrap",
-    gap: "0.25rem 1rem",
+    gap: "0.75rem",
     justifyContent: "space-between",
+    paddingBlock: "0.75rem",
+    paddingInline: "1rem",
   },
   panelMeta: {
     color: pecunia.inkMuted,
@@ -688,18 +766,21 @@ export const pecuniaUiStyles = stylex.create({
     fontVariantNumeric: "tabular-nums",
     fontWeight: 400,
   },
-  pill: {
-    backgroundColor: pecunia.chartTrack,
+  panelTitle: {
+    fontSize: "0.875rem",
+    fontWeight: 600,
+    letterSpacing: 0,
+    margin: 0,
+  },
+  pillWarn: {
+    backgroundColor: workstation.warningBg,
     borderRadius: "999px",
-    color: pecunia.ink,
+    color: workstation.warning,
     display: "inline-block",
     fontSize: "0.75rem",
-    fontWeight: 500,
-    maxWidth: "100%",
-    overflow: "hidden",
+    fontWeight: 600,
     paddingBlock: "0.1rem",
     paddingInline: "0.5rem",
-    textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
   positive: {
@@ -722,6 +803,13 @@ export const pecuniaUiStyles = stylex.create({
     color: pecunia.inkMuted,
     display: "block",
     fontSize: "0.78rem",
+  },
+  rowTitle: {
+    display: "block",
+    fontWeight: 600,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
   },
   searchInput: {
     flexBasis: "14rem",
@@ -747,8 +835,9 @@ export const pecuniaUiStyles = stylex.create({
     whiteSpace: "nowrap",
   },
   segmentOn: {
-    backgroundColor: workstation.navActive,
+    backgroundColor: pecunia.surface,
     borderColor: pecunia.rule,
+    boxShadow: workstation.panelShadow,
     color: pecunia.ink,
   },
   segmented: {
@@ -761,11 +850,42 @@ export const pecuniaUiStyles = stylex.create({
     overflowX: "auto",
     padding: "2px",
   },
+  splitBot: {
+    alignItems: "start",
+    display: "grid",
+    gap: "1rem",
+    gridTemplateColumns: {
+      default: "minmax(0, 1.35fr) minmax(280px, 1fr)",
+      "@media (max-width: 960px)": "minmax(0, 1fr)",
+    },
+  },
+  splitTop: {
+    alignItems: "stretch",
+    display: "grid",
+    gap: "1rem",
+    gridTemplateColumns: {
+      default: "minmax(0, 1.65fr) minmax(280px, 1fr)",
+      "@media (max-width: 960px)": "minmax(0, 1fr)",
+    },
+  },
   stack: {
     display: "flex",
     flexDirection: "column",
     gap: "1.25rem",
     minWidth: 0,
+  },
+  stackCol: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "1rem",
+    minWidth: 0,
+  },
+  subsection: {
+    borderTopColor: pecunia.rule,
+    borderTopStyle: "solid",
+    borderTopWidth: "1px",
+    marginBlockStart: "0.9rem",
+    paddingBlockStart: "0.9rem",
   },
   table: {
     borderCollapse: "collapse",
@@ -778,6 +898,7 @@ export const pecuniaUiStyles = stylex.create({
     borderRadius: "10px",
     borderStyle: "solid",
     borderWidth: "1px",
+    boxShadow: workstation.panelShadow,
     maxWidth: "100%",
     minWidth: 0,
     overflowX: "auto",
@@ -815,6 +936,15 @@ export const pecuniaUiStyles = stylex.create({
     maxWidth: "100%",
     overflowX: "auto",
     width: "100%",
+  },
+  taxFigure: {
+    display: "block",
+    fontSize: "26px",
+    fontVariantNumeric: "tabular-nums",
+    fontWeight: 700,
+    letterSpacing: "-0.02em",
+    margin: 0,
+    whiteSpace: "nowrap",
   },
   textarea: {
     backgroundColor: pecunia.surface,

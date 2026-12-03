@@ -12,7 +12,6 @@ import { Model, ReaderFlags } from "./reader/model.js";
 import { subscriptions } from "./reader/subscriptions.js";
 import { update } from "./reader/update.js";
 
-import "../../../site/src/rat.css";
 import "./reader.css";
 
 const appRoot = document.querySelector<HTMLElement>("[data-pecunia-ui-root]");

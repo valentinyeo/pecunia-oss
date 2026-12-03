@@ -8,6 +8,7 @@ import {
   ReadCategoriesQuery,
   ReadDashboardQuery,
 } from "../../client/pecunia-ui/queries.js";
+import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { dailyBarChart, horizontalShareBar, paletteColor } from "./charts.js";
@@ -40,6 +41,21 @@ const formatForecast = (forecast: Forecast, currency: string): string =>
 
 const signTone = (minor: number) =>
   minor < 0 ? pecuniaUiStyles.negative : minor > 0 && pecuniaUiStyles.positive;
+
+const heroMetric = <Msg>(
+  h: Html.H<Msg>,
+  label: string,
+  value: string,
+  tone: ReturnType<typeof signTone>
+) =>
+  h.li
+    .class(sx(pecuniaUiStyles.heroMetric))
+    .children(
+      h.span.class(sx(pecuniaUiStyles.heroLabel)).children(label),
+      h.p.class(sx(pecuniaUiStyles.heroValue, tone)).children(value)
+    );
+
+const transactionsHref = PecuniaRoute.print(PecuniaRoute.Transactions());
 
 export const DashboardMessage = UiSchema.TaggedEnum({
   ClickedPeriod: { preset: PeriodPresetSchema },
@@ -127,224 +143,216 @@ export const DashboardPage = Html.component({
           onSuccess: ({ value: data }) => {
             const balanceTone = signTone(data.balance.totalMinor);
 
-            const moneyInTone = signTone(data.totals.moneyInMinor);
+            const taxDue = data.taxOwed.minor > 0;
 
-            const netTone = signTone(data.totals.netMinor);
+            const taxTone = taxDue && pecuniaUiStyles.warning;
 
-            const taxTone = data.taxOwed.minor > 0 && pecuniaUiStyles.warning;
+            const taxPill = taxDue
+              ? h.span.class(sx(pecuniaUiStyles.pillWarn)).children("Due")
+              : h.span.class(sx(pecuniaUiStyles.badge)).children("Clear");
+
+            const taxCaption = taxDue
+              ? "Self Assessment dues recorded for this profile"
+              : "No unpaid tax obligations recorded";
+
+            const heroMetrics = h.ul
+              .class(sx(pecuniaUiStyles.heroMetrics))
+              .children(
+                heroMetric(
+                  h,
+                  "Net balance",
+                  formatMinor(data.balance.totalMinor, data.balance.currency),
+                  balanceTone
+                ),
+                heroMetric(
+                  h,
+                  "Money in",
+                  formatMinor(data.totals.moneyInMinor, data.totals.currency),
+                  signTone(data.totals.moneyInMinor)
+                ),
+                heroMetric(
+                  h,
+                  "Posted spend",
+                  formatMinor(data.totals.spendMinor, data.totals.currency),
+                  false
+                ),
+                heroMetric(
+                  h,
+                  "Net",
+                  formatMinor(data.totals.netMinor, data.totals.currency),
+                  signTone(data.totals.netMinor)
+                )
+              );
+
+            const cashflowPanel = h.div
+              .class(sx(pecuniaUiStyles.panel))
+              .children(
+                h.div
+                  .class(sx(pecuniaUiStyles.panelHead))
+                  .children(
+                    h.h2
+                      .class(sx(pecuniaUiStyles.panelTitle))
+                      .children("Cashflow overview"),
+                    h.span
+                      .class(sx(pecuniaUiStyles.panelMeta))
+                      .children(
+                        formatForecast(data.forecast, data.totals.currency)
+                      )
+                  ),
+                h.div
+                  .class(sx(pecuniaUiStyles.panelBody))
+                  .children(
+                    heroMetrics,
+                    dailyBarChart(
+                      h,
+                      data.dailySpend,
+                      data.totals.currency,
+                      "Daily spend",
+                      undefined,
+                      true
+                    )
+                  )
+              );
+
+            const accountsPanel = h.div
+              .class(sx(pecuniaUiStyles.panel))
+              .children(
+                h.div
+                  .class(sx(pecuniaUiStyles.panelHead))
+                  .children(
+                    h.h2
+                      .class(sx(pecuniaUiStyles.panelTitle))
+                      .children("Accounts"),
+                    h.span
+                      .class(sx(pecuniaUiStyles.panelMeta, balanceTone))
+                      .children(
+                        formatMinor(
+                          data.balance.totalMinor,
+                          data.balance.currency
+                        )
+                      )
+                  ),
+                h.div.class(sx(pecuniaUiStyles.panelBody)).children(
+                  data.balance.accounts.length === 0
+                    ? h.p
+                        .class(sx(pecuniaUiStyles.muted))
+                        .children("No accounts recorded for this profile yet.")
+                    : h.ul.class(sx(styles.accountList)).children(
+                        data.balance.accounts.map((account) =>
+                          h.li
+                            .key(account.accountId)
+                            .class(sx(styles.accountRow))
+                            .children(
+                              h.span
+                                .class(sx(styles.accountName))
+                                .children(account.name),
+                              h.span
+                                .class(
+                                  sx(
+                                    styles.accountValue,
+                                    signTone(account.amount.minor)
+                                  )
+                                )
+                                .children(
+                                  formatMinor(
+                                    account.amount.minor,
+                                    account.amount.currency
+                                  )
+                                )
+                            )
+                        )
+                      )
+                )
+              );
+
+            const taxPanel = h.div
+              .class(sx(pecuniaUiStyles.panel))
+              .children(
+                h.div
+                  .class(sx(pecuniaUiStyles.panelHead))
+                  .children(
+                    h.h2
+                      .class(sx(pecuniaUiStyles.panelTitle))
+                      .children("Tax owed"),
+                    taxPill
+                  ),
+                h.div
+                  .class(sx(pecuniaUiStyles.panelBody))
+                  .children(
+                    h.p
+                      .class(sx(pecuniaUiStyles.taxFigure, taxTone))
+                      .children(
+                        formatMinor(data.taxOwed.minor, data.taxOwed.currency)
+                      ),
+                    h.p
+                      .class(sx(pecuniaUiStyles.figureNote))
+                      .children(taxCaption)
+                  )
+              );
 
             const paymentRows = data.recentPayments.map((payment) =>
-              h.tr
+              h.li
                 .key(payment.id)
+                .class(sx(styles.accountRow))
                 .children(
-                  h.td
-                    .class(sx(pecuniaUiStyles.tableCell))
-                    .children(formatDay(payment.occurredAt.slice(0, 10))),
-                  h.td
-                    .class(sx(pecuniaUiStyles.tableCell))
-                    .children(
-                      payment.merchant.length > 0
-                        ? payment.merchant
-                        : payment.reference
-                    ),
-                  h.td
-                    .class(sx(pecuniaUiStyles.tableCell))
+                  h.span
+                    .class(sx(styles.accountName))
                     .children(
                       h.span
-                        .class(sx(pecuniaUiStyles.pill))
-                        .children(categoryLabelOf(payment.category))
+                        .class(sx(pecuniaUiStyles.rowTitle))
+                        .children(
+                          payment.merchant.length > 0
+                            ? payment.merchant
+                            : payment.reference
+                        ),
+                      h.span
+                        .class(sx(pecuniaUiStyles.rowMeta))
+                        .children(
+                          `${formatDay(payment.occurredAt.slice(0, 10))} · ${categoryLabelOf(payment.category)}`
+                        )
                     ),
-                  h.td
-                    .class(
-                      sx(
-                        pecuniaUiStyles.tableCell,
-                        pecuniaUiStyles.tableCellRight
-                      )
-                    )
+                  h.span
+                    .class(sx(styles.accountValue))
                     .children(
                       formatMinor(payment.amount.minor, payment.amount.currency)
                     )
                 )
             );
 
-            const recentPanel = h.div
-              .class(sx(pecuniaUiStyles.tableCard))
+            const paymentsPanel = h.div
+              .class(sx(pecuniaUiStyles.panel))
+              .children(
+                h.div.class(sx(pecuniaUiStyles.panelHead)).children(
+                  h.h2
+                    .class(sx(pecuniaUiStyles.panelTitle))
+                    .children("Recent payments"),
+                  h.a
+                    .attr("href", transactionsHref)
+                    .class(sx(pecuniaUiStyles.headLink, styles.focus))
+                    .children("All transactions")
+                ),
+                h.div
+                  .class(sx(pecuniaUiStyles.panelBody))
+                  .children(
+                    data.recentPayments.length === 0
+                      ? h.p
+                          .class(sx(pecuniaUiStyles.muted))
+                          .children("No counted payments in this period.")
+                      : h.ul.class(sx(styles.accountList)).children(paymentRows)
+                  )
+              );
+
+            const categoriesPanel = h.div
+              .class(sx(pecuniaUiStyles.panel))
               .children(
                 h.div
                   .class(sx(pecuniaUiStyles.panelHead))
                   .children(
                     h.h2
-                      .class(sx(styles.sectionTitle))
-                      .children("Recent payments"),
-                    h.span
-                      .class(sx(pecuniaUiStyles.panelMeta))
-                      .children(`${data.recentPayments.length} latest`)
+                      .class(sx(pecuniaUiStyles.panelTitle))
+                      .children("Spend by category")
                   ),
-                data.recentPayments.length === 0
-                  ? h.p
-                      .class(sx(pecuniaUiStyles.muted))
-                      .children("No counted payments in this period.")
-                  : h.table
-                      .class(sx(pecuniaUiStyles.table))
-                      .children(
-                        h.thead.children(
-                          h.tr.children(
-                            h.th
-                              .class(sx(pecuniaUiStyles.tableHeader))
-                              .children("Date"),
-                            h.th
-                              .class(sx(pecuniaUiStyles.tableHeader))
-                              .children("Description"),
-                            h.th
-                              .class(sx(pecuniaUiStyles.tableHeader))
-                              .children("Category"),
-                            h.th
-                              .class(
-                                sx(
-                                  pecuniaUiStyles.tableHeader,
-                                  pecuniaUiStyles.tableCellRight
-                                )
-                              )
-                              .children("Amount")
-                          )
-                        ),
-                        h.tbody.children(paymentRows)
-                      )
-              );
-
-            return h.div.class(sx(pecuniaUiStyles.stack)).children(
-              h.ul
-                .class(sx(styles.cardGrid, pecuniaUiStyles.kpiFive))
-                .children(
-                  h.li
-                    .class(sx(pecuniaUiStyles.kpi))
-                    .children(
-                      h.span
-                        .class(sx(styles.cardLabel))
-                        .children("Net balance"),
-                      h.p
-                        .class(sx(styles.cardValue, balanceTone))
-                        .children(
-                          formatMinor(
-                            data.balance.totalMinor,
-                            data.balance.currency
-                          )
-                        )
-                    ),
-                  h.li
-                    .class(sx(pecuniaUiStyles.kpi))
-                    .children(
-                      h.span.class(sx(styles.cardLabel)).children("Money in"),
-                      h.p
-                        .class(sx(styles.cardValue, moneyInTone))
-                        .children(
-                          formatMinor(
-                            data.totals.moneyInMinor,
-                            data.totals.currency
-                          )
-                        )
-                    ),
-                  h.li
-                    .class(sx(pecuniaUiStyles.kpi))
-                    .children(
-                      h.span
-                        .class(sx(styles.cardLabel))
-                        .children("Posted spend"),
-                      h.p
-                        .class(sx(styles.cardValue))
-                        .children(
-                          formatMinor(
-                            data.totals.spendMinor,
-                            data.totals.currency
-                          )
-                        )
-                    ),
-                  h.li
-                    .class(sx(pecuniaUiStyles.kpi))
-                    .children(
-                      h.span.class(sx(styles.cardLabel)).children("Net"),
-                      h.p
-                        .class(sx(styles.cardValue, netTone))
-                        .children(
-                          formatMinor(
-                            data.totals.netMinor,
-                            data.totals.currency
-                          )
-                        )
-                    ),
-                  h.li
-                    .class(sx(pecuniaUiStyles.kpi, pecuniaUiStyles.kpiSpan))
-                    .children(
-                      h.span.class(sx(styles.cardLabel)).children("Tax owed"),
-                      h.p
-                        .class(sx(styles.cardValue, taxTone))
-                        .children(
-                          formatMinor(data.taxOwed.minor, data.taxOwed.currency)
-                        )
-                    )
-                ),
-              h.div.class(sx(pecuniaUiStyles.dashboardGrid)).children(
-                h.div
-                  .class(sx(pecuniaUiStyles.column))
-                  .children(
-                    dailyBarChart(
-                      h,
-                      data.dailySpend,
-                      data.totals.currency,
-                      "Daily spend",
-                      formatForecast(data.forecast, data.totals.currency)
-                    ),
-                    recentPanel
-                  ),
-                h.div.class(sx(pecuniaUiStyles.column)).children(
-                  h.div.class(sx(styles.card)).children(
-                    h.div
-                      .class(sx(pecuniaUiStyles.panelHead))
-                      .children(
-                        h.h2
-                          .class(sx(styles.sectionTitle))
-                          .children("Accounts"),
-                        h.span
-                          .class(sx(pecuniaUiStyles.panelMeta, balanceTone))
-                          .children(
-                            formatMinor(
-                              data.balance.totalMinor,
-                              data.balance.currency
-                            )
-                          )
-                      ),
-                    data.balance.accounts.length === 0
-                      ? h.p
-                          .class(sx(pecuniaUiStyles.muted))
-                          .children(
-                            "No accounts recorded for this profile yet."
-                          )
-                      : h.ul.class(sx(styles.accountList)).children(
-                          data.balance.accounts.map((account) =>
-                            h.li
-                              .key(account.accountId)
-                              .class(sx(styles.accountRow))
-                              .children(
-                                h.span
-                                  .class(sx(styles.accountName))
-                                  .children(account.name),
-                                h.span
-                                  .class(
-                                    sx(
-                                      styles.accountValue,
-                                      signTone(account.amount.minor)
-                                    )
-                                  )
-                                  .children(
-                                    formatMinor(
-                                      account.amount.minor,
-                                      account.amount.currency
-                                    )
-                                  )
-                              )
-                          )
-                        )
-                  ),
+                h.div.class(sx(pecuniaUiStyles.panelBody)).children(
                   AsyncResult.match(h.queries.categories, {
                     onFailure: () =>
                       h.p
@@ -355,42 +363,37 @@ export const DashboardPage = Html.component({
                         .class(sx(pecuniaUiStyles.muted))
                         .children("Loading category breakdown…"),
                     onSuccess: ({ value: report }) =>
-                      h.div.class(sx(styles.card)).children(
-                        h.h2
-                          .class(sx(styles.sectionTitle))
-                          .children("Spend by category"),
-                        report.categories.length === 0
-                          ? h.p
-                              .class(sx(pecuniaUiStyles.muted))
-                              .children("No posted spend in this period.")
-                          : h.ul.class(sx(styles.barList)).children(
-                              report.categories.map((row, index) => {
-                                const label = categoryLabelOf(row.category);
+                      report.categories.length === 0
+                        ? h.p
+                            .class(sx(pecuniaUiStyles.muted))
+                            .children("No posted spend in this period.")
+                        : h.ul.class(sx(styles.barList)).children(
+                            report.categories.map((row, index) => {
+                              const label = categoryLabelOf(row.category);
 
-                                return h.li
-                                  .key(label)
-                                  .class(sx(styles.barRow))
-                                  .children(
-                                    h.span
-                                      .class(sx(styles.barLabel))
-                                      .children(label),
-                                    horizontalShareBar(
-                                      h,
-                                      row.shareBasisPoints,
-                                      paletteColor(index)
-                                    ),
-                                    h.span
-                                      .class(sx(styles.barAmount))
-                                      .children(
-                                        `${formatMinor(row.spendMinor, report.totals.currency)} (${sharePercentOf(row.shareBasisPoints)})`
-                                      )
-                                  );
-                              })
-                            )
-                      ),
+                              return h.li
+                                .key(label)
+                                .class(sx(styles.barRow))
+                                .children(
+                                  h.span
+                                    .class(sx(styles.barLabel))
+                                    .children(label),
+                                  horizontalShareBar(
+                                    h,
+                                    row.shareBasisPoints,
+                                    paletteColor(index)
+                                  ),
+                                  h.span
+                                    .class(sx(styles.barAmount))
+                                    .children(
+                                      `${formatMinor(row.spendMinor, report.totals.currency)} (${sharePercentOf(row.shareBasisPoints)})`
+                                    )
+                                );
+                            })
+                          ),
                   }),
-                  h.div.class(sx(styles.card)).children(
-                    h.h2
+                  h.div.class(sx(pecuniaUiStyles.subsection)).children(
+                    h.h3
                       .class(sx(styles.sectionTitle))
                       .children("Spend by currency"),
                     data.spendByCurrency.length === 0
@@ -419,8 +422,23 @@ export const DashboardPage = Html.component({
                         )
                   )
                 )
-              )
-            );
+              );
+
+            return h.div
+              .class(sx(pecuniaUiStyles.stackCol))
+              .children(
+                h.div
+                  .class(sx(pecuniaUiStyles.splitTop))
+                  .children(
+                    cashflowPanel,
+                    h.div
+                      .class(sx(pecuniaUiStyles.stackCol))
+                      .children(accountsPanel, taxPanel)
+                  ),
+                h.div
+                  .class(sx(pecuniaUiStyles.splitBot))
+                  .children(paymentsPanel, categoriesPanel)
+              );
           },
         })
       ),
