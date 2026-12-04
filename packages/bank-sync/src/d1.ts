@@ -678,7 +678,7 @@ const storeWiseRate = (
       );
     }
 
-    yield* execute(
+    return yield* execute(
       "INSERT INTO exchange_rates (base_currency, quote_currency, as_of, rate, fetched_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (base_currency, quote_currency, as_of) DO UPDATE SET rate = excluded.rate, fetched_at = excluded.fetched_at",
       [pair.source, pair.target, rateAsOf(quoted.time, now), rate.value, now]
     );

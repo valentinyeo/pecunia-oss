@@ -157,7 +157,7 @@ const rateTime = "2026-12-04T16:46:32+0000";
 const routeOf = (url: URL): string =>
   `${url.pathname}#${url.searchParams.get("nextCursor") ?? ""}`;
 
-const rateAnswerOf = (url: URL): unknown => {
+const rateResponseOf = (url: URL): Response => {
   const source = url.searchParams.get("source") ?? "";
 
   const target = url.searchParams.get("target") ?? "";
@@ -165,24 +165,22 @@ const rateAnswerOf = (url: URL): unknown => {
   const rate = wiseRates.get(`${source}->${target}`);
 
   if (rate === undefined) {
-    return null;
+    return Response.json(null);
   }
 
-  return [{ rate, source, target, time: rateTime }];
+  return Response.json([{ rate, source, target, time: rateTime }]);
 };
 
-const answerOf = (url: URL): unknown => {
+const responseOf = (url: URL): Response => {
   if (url.pathname === "/v1/rates") {
-    return rateAnswerOf(url);
+    return rateResponseOf(url);
   }
 
-  return wiseResponses.get(routeOf(url)) ?? null;
+  return Response.json(wiseResponses.get(routeOf(url)) ?? null);
 };
 
 const fakeWise = HttpClient.make((request, url) =>
-  Effect.succeed(
-    HttpClientResponse.fromWeb(request, Response.json(answerOf(url)))
-  )
+  Effect.succeed(HttpClientResponse.fromWeb(request, responseOf(url)))
 );
 
 const withWiseAndD1 = <A, E>(
