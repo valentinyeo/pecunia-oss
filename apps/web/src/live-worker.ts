@@ -10,6 +10,7 @@ import type { FreeAgentD1SyncSummary } from "@pecunia/tax/d1";
 import {
   Effect,
   Layer,
+  Match,
   Option,
   Predicate,
   Redacted,
@@ -319,10 +320,10 @@ const syncFreeAgentResponse = (
       return jsonResponse(
         {
           error: synced.failure._tag,
-          reason:
-            synced.failure._tag === "FreeAgentLiveError"
-              ? synced.failure.reason
-              : "StoreUnavailable",
+          reason: Match.value(synced.failure).pipe(
+            Match.tag("FreeAgentLiveError", (failure) => failure.reason),
+            Match.orElse(() => "StoreUnavailable")
+          ),
         },
         502
       );

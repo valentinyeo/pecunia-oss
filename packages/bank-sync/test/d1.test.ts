@@ -122,15 +122,41 @@ const wiseResponses = new Map<string, unknown>([
   ["/v1/profiles/202/activities#loop", { activities: [], cursor: "loop" }],
 ]);
 
+const wiseRates = new Map<string, number>([
+  ["GBP->EUR", 1.19947],
+  ["USD->EUR", 0.8573162049871234],
+]);
+
+const rateTime = "2026-12-04T16:46:32+0000";
+
 const routeOf = (url: URL): string =>
   `${url.pathname}#${url.searchParams.get("nextCursor") ?? ""}`;
 
+const rateAnswerOf = (url: URL): unknown => {
+  const source = url.searchParams.get("source") ?? "";
+
+  const target = url.searchParams.get("target") ?? "";
+
+  const rate = wiseRates.get(`${source}->${target}`);
+
+  if (rate === undefined) {
+    return null;
+  }
+
+  return [{ rate, source, target, time: rateTime }];
+};
+
+const answerOf = (url: URL): unknown => {
+  if (url.pathname === "/v1/rates") {
+    return rateAnswerOf(url);
+  }
+
+  return wiseResponses.get(routeOf(url)) ?? null;
+};
+
 const fakeWise = HttpClient.make((request, url) =>
   Effect.succeed(
-    HttpClientResponse.fromWeb(
-      request,
-      Response.json(wiseResponses.get(routeOf(url)) ?? null)
-    )
+    HttpClientResponse.fromWeb(request, Response.json(answerOf(url)))
   )
 );
 
@@ -188,6 +214,15 @@ const LedgerRowSchema = Schema.Struct({
   total: Schema.Int,
 });
 
+const RateRowSchema = Schema.Struct({
+  as_of: Schema.String,
+  base_currency: Schema.String,
+  quote_currency: Schema.String,
+  rate: Schema.Number,
+});
+
+const rateTextPattern = /^\d+(?:\.\d{1,12})?$/u;
+
 const isUuidV7 = Schema.is(Schema.String.check(Schema.isUUID(7)));
 
 const allUuidV7AndDistinct = (ids: readonly string[]): boolean =>
@@ -213,6 +248,16 @@ const ledgerOf = Effect.gen(function* readLedger() {
     "SELECT COUNT(*) AS row_count, COALESCE(SUM(base_minor), 0) AS total FROM transactions",
     [],
     LedgerRowSchema
+  );
+});
+
+const ratesOf = Effect.gen(function* readRates() {
+  const client = yield* SqliteClient;
+
+  return yield* client.query(
+    "SELECT base_currency, quote_currency, as_of, rate FROM exchange_rates ORDER BY base_currency, quote_currency, as_of",
+    [],
+    RateRowSchema
   );
 });
 
@@ -471,6 +516,43 @@ describe("@pecunia/bank-sync/d1", () => {
             [businessId, "owner@example.com", "owner"],
             [businessId, "partner@example.com", "owner"],
           ]);
+        })
+      )
+  );
+
+  it.effect(
+    "stores one Wise rate per foreign currency into the profile base currency so overviews convert GBP tax and USD balances",
+    () =>
+      withWiseAndD1(
+        Effect.gen(function* rateSync() {
+          yield* syncWiseToD1(options);
+
+          const first = yield* ratesOf;
+
+          expect(first).toEqual([
+            {
+              as_of: "2026-12-04",
+              base_currency: "GBP",
+              quote_currency: "EUR",
+              rate: 1.19947,
+            },
+            {
+              as_of: "2026-12-04",
+              base_currency: "USD",
+              quote_currency: "EUR",
+              rate: 0.857316204987,
+            },
+          ]);
+
+          const readableAsRate = first.every(
+            (row) => row.rate > 0 && rateTextPattern.test(String(row.rate))
+          );
+
+          expect(readableAsRate).toBe(true);
+
+          yield* syncWiseToD1(options);
+
+          expect(yield* ratesOf).toEqual(first);
         })
       )
   );

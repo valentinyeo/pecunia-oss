@@ -4,16 +4,17 @@ import type {
   SqliteRunResult,
   SqlValue,
 } from "@pecunia/database/sqlite-client";
-import { Clock, DateTime, Effect, Option, Schema } from "effect";
-import type { HttpClient } from "effect/http";
+import { Clock, DateTime, Effect, Option, Redacted, Schema } from "effect";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import type { ProviderUnavailable } from "./provider-unavailable.js";
+import { ProviderUnavailable } from "./provider-unavailable.js";
 import { StoreUnavailable } from "./store-unavailable.js";
 import {
   decimalToMinorUnits,
   fetchWiseActivitiesPage,
   fetchWiseBalances,
   fetchWiseProfiles,
+  wiseApiBaseUrl,
   WiseProfileKindSchema,
 } from "./wise-live.js";
 import type {
@@ -77,6 +78,23 @@ const ProfileRowSchema = Schema.Struct({
 
 const IdRowSchema = Schema.Struct({ id: Schema.String });
 
+const WiseRatesSchema = Schema.Array(
+  Schema.Struct({
+    rate: Schema.Number,
+    source: Schema.NonEmptyString,
+    target: Schema.NonEmptyString,
+    time: Schema.optionalKey(Schema.String),
+  })
+);
+
+const decodeWiseRates = HttpClientResponse.schemaBodyJson(WiseRatesSchema);
+
+const RATE_LIMIT = 1e300;
+
+const dateOnlyPattern = /^\d{4}-\d{2}-\d{2}$/u;
+
+const trailingSlashes = /\/+$/u;
+
 interface StoredProfile {
   readonly baseCurrency: string;
   readonly name: string;
@@ -93,6 +111,16 @@ interface AccountSpec {
 interface StoredAccount {
   readonly currency: string | null;
   readonly id: string;
+}
+
+interface RatePair {
+  readonly source: string;
+  readonly target: string;
+}
+
+interface SyncedProfile {
+  readonly ratePairs: readonly RatePair[];
+  readonly summary: WiseD1SyncProfileSummary;
 }
 
 interface Booking {
@@ -509,12 +537,141 @@ const record = (tally: Tally, outcome: ActivityOutcome): void => {
   }
 };
 
+const rateCurrenciesAlwaysKept = ["GBP", "EUR"];
+
+const ratePairsOf = (
+  baseCurrency: string,
+  accounts: readonly StoredAccount[]
+): readonly RatePair[] => {
+  const held = accounts.flatMap((account) =>
+    account.currency === null ? [] : [account.currency]
+  );
+
+  const currencies = new Set([...held, ...rateCurrenciesAlwaysKept]);
+
+  return [...currencies].flatMap((currency) =>
+    currency === baseCurrency
+      ? []
+      : [{ source: currency, target: baseCurrency }]
+  );
+};
+
+const rateUrlOf = (config: WiseLiveConfig, pair: RatePair): string => {
+  const base = (config.baseUrl ?? wiseApiBaseUrl).replace(trailingSlashes, "");
+
+  const url = new URL(`${base}/v1/rates`);
+
+  url.searchParams.set("source", pair.source);
+
+  url.searchParams.set("target", pair.target);
+
+  return url.toString();
+};
+
+const utcDateOf = (millis: number): string =>
+  DateTime.formatIso(DateTime.makeUnsafe(millis)).slice(0, 10);
+
+const rateAsOf = (time: string | undefined, now: number): string => {
+  const day = (time ?? "").slice(0, 10);
+
+  return dateOnlyPattern.test(day) ? day : utcDateOf(now);
+};
+
+const roundedRateOf = (rate: number): Option.Option<number> => {
+  if (!Number.isFinite(rate) || rate <= 0) {
+    return Option.none();
+  }
+
+  const rounded = Number(rate.toFixed(RATE_DECIMALS));
+
+  return rounded > 0 && rounded < RATE_LIMIT
+    ? Option.some(rounded)
+    : Option.none();
+};
+
+const rateUnavailable = (
+  pair: RatePair,
+  detail: string
+): ProviderUnavailable =>
+  new ProviderUnavailable({
+    reason: `Wise rate ${pair.source}->${pair.target}: ${detail}`,
+  });
+
+const fetchWiseRate = (
+  config: WiseLiveConfig,
+  pair: RatePair
+): Effect.Effect<
+  typeof WiseRatesSchema.Type,
+  ProviderUnavailable,
+  HttpClient.HttpClient
+> =>
+  Effect.gen(function* requestWiseRate() {
+    const http = yield* HttpClient.HttpClient;
+
+    const request = HttpClientRequest.get(rateUrlOf(config, pair)).pipe(
+      HttpClientRequest.bearerToken(Redacted.value(config.token)),
+      HttpClientRequest.setHeader("Accept", "application/json")
+    );
+
+    const response = yield* Effect.mapError(http.execute(request), () =>
+      rateUnavailable(pair, "Wise could not be reached")
+    );
+
+    if (response.status < 200 || response.status > 299) {
+      return yield* rateUnavailable(
+        pair,
+        `Wise answered with an error (HTTP ${response.status})`
+      );
+    }
+
+    return yield* Effect.mapError(decodeWiseRates(response), () =>
+      rateUnavailable(pair, "response does not match the expected schema")
+    );
+  });
+
+const storeWiseRate = (
+  config: WiseLiveConfig,
+  pair: RatePair,
+  now: number
+): Effect.Effect<
+  void,
+  ProviderUnavailable | StoreUnavailable,
+  HttpClient.HttpClient | SqliteClient
+> =>
+  Effect.gen(function* storeRate() {
+    const rates = yield* fetchWiseRate(config, pair);
+
+    const quoted = rates.find(
+      (quote) =>
+        quote.source.toUpperCase() === pair.source &&
+        quote.target.toUpperCase() === pair.target
+    );
+
+    if (quoted === undefined) {
+      return yield* rateUnavailable(pair, "Wise returned no rate for the pair");
+    }
+
+    const rate = roundedRateOf(quoted.rate);
+
+    if (Option.isNone(rate)) {
+      return yield* rateUnavailable(
+        pair,
+        "Wise returned no positive finite rate"
+      );
+    }
+
+    yield* execute(
+      "INSERT INTO exchange_rates (base_currency, quote_currency, as_of, rate, fetched_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (base_currency, quote_currency, as_of) DO UPDATE SET rate = excluded.rate, fetched_at = excluded.fetched_at",
+      [pair.source, pair.target, rateAsOf(quoted.time, now), rate.value, now]
+    );
+  });
+
 const syncProfile = (
   options: WiseD1SyncOptions,
   profile: WiseProfile,
   now: number
 ): Effect.Effect<
-  WiseD1SyncProfileSummary,
+  SyncedProfile,
   ProviderUnavailable | StoreUnavailable,
   HttpClient.HttpClient | SqliteClient
 > =>
@@ -605,15 +762,18 @@ const syncProfile = (
     }
 
     return {
-      accountsSynced: accounts.length,
-      duplicates: tally.duplicates,
-      inserted: tally.inserted,
-      kind: profile.kind,
-      name: stored.name,
-      pagesFetched,
-      profileId: stored.profileId,
-      skipped: tally.skipped,
-      wiseProfileId: profile.id,
+      ratePairs: ratePairsOf(stored.baseCurrency, accounts),
+      summary: {
+        accountsSynced: accounts.length,
+        duplicates: tally.duplicates,
+        inserted: tally.inserted,
+        kind: profile.kind,
+        name: stored.name,
+        pagesFetched,
+        profileId: stored.profileId,
+        skipped: tally.skipped,
+        wiseProfileId: profile.id,
+      },
     };
   });
 
@@ -640,8 +800,16 @@ export const syncWiseToD1 = (
 
     const totals: Tally = { duplicates: 0, inserted: 0, skipped: 0 };
 
+    const ratePairs = new Map<string, RatePair>();
+
     for (const profile of profiles) {
-      const summary = yield* syncProfile(options, profile, now);
+      const synced = yield* syncProfile(options, profile, now);
+
+      for (const pair of synced.ratePairs) {
+        ratePairs.set(`${pair.source}->${pair.target}`, pair);
+      }
+
+      const { summary } = synced;
 
       summaries.push(summary);
 
@@ -652,6 +820,10 @@ export const syncWiseToD1 = (
       totals.inserted += summary.inserted;
 
       totals.skipped += summary.skipped;
+    }
+
+    for (const pair of ratePairs.values()) {
+      yield* storeWiseRate(options.config, pair, now);
     }
 
     return {

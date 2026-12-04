@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { fetchLiveFreeAgentDues } from "../src/freeagent-live.js";
+import { TaxObligationStatusSchema } from "../src/model.js";
 import {
   balancingPayment,
   companyRoute,
@@ -68,7 +69,9 @@ describe("@pecunia/tax FreeAgent live source", () => {
               kind: "SelfAssessment",
               label: "Payment on Account",
               periodEndsOn: "2027-04-05",
-              status: { _tag: "Estimated", booksStatus: "unpaid" },
+              status: TaxObligationStatusSchema.cases.Estimated.make({
+                booksStatus: "unpaid",
+              }),
             },
             {
               amount: { currency: "GBP", minor: 123_456 },
@@ -76,10 +79,9 @@ describe("@pecunia/tax FreeAgent live source", () => {
               kind: "SelfAssessment",
               label: "Payment on Account",
               periodEndsOn: "2027-04-05",
-              status: {
-                _tag: "WrittenOff",
+              status: TaxObligationStatusSchema.cases.WrittenOff.make({
                 reason: "Marked as paid in FreeAgent",
-              },
+              }),
             },
             {
               amount: { currency: "GBP", minor: 0 },
@@ -87,7 +89,9 @@ describe("@pecunia/tax FreeAgent live source", () => {
               kind: "SelfAssessment",
               label: "Balancing Payment",
               periodEndsOn: "2027-04-05",
-              status: { _tag: "Estimated", booksStatus: "estimated" },
+              status: TaxObligationStatusSchema.cases.Estimated.make({
+                booksStatus: "estimated",
+              }),
             },
             {
               amount: { currency: "GBP", minor: 25_010 },
@@ -95,7 +99,9 @@ describe("@pecunia/tax FreeAgent live source", () => {
               kind: "SelfAssessment",
               label: "Self Assessment",
               periodEndsOn: "2026-04-05",
-              status: { _tag: "Estimated", booksStatus: "estimated" },
+              status: TaxObligationStatusSchema.cases.Estimated.make({
+                booksStatus: "estimated",
+              }),
             },
           ],
           jurisdiction: "UK",

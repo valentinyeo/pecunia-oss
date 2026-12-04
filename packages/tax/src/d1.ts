@@ -5,7 +5,7 @@ import type {
   SqliteRunResult,
   SqlValue,
 } from "@pecunia/database/sqlite-client";
-import { Clock, Effect, Result, Schema } from "effect";
+import { Clock, Effect, Match, Result, Schema } from "effect";
 import type { HttpClient } from "effect/http";
 
 import { declarationKey } from "./dues.js";
@@ -219,20 +219,31 @@ const ensureTaxProfile = (
   });
 
 const columnsOf = (declaration: DueDeclaration): ObligationColumns =>
-  declaration.status._tag === "WrittenOff"
-    ? {
+  Match.value(declaration.status).pipe(
+    Match.tag(
+      "WrittenOff",
+      (status): ObligationColumns => ({
         booksStatus: "",
         status: "written_off",
-        writeOffReason: declaration.status.reason,
-      }
-    : {
-        booksStatus:
-          declaration.status._tag === "Estimated"
-            ? declaration.status.booksStatus
-            : "",
+        writeOffReason: status.reason,
+      })
+    ),
+    Match.tag(
+      "Estimated",
+      (status): ObligationColumns => ({
+        booksStatus: status.booksStatus,
         status: "estimated",
         writeOffReason: null,
-      };
+      })
+    ),
+    Match.orElse(
+      (): ObligationColumns => ({
+        booksStatus: "",
+        status: "estimated",
+        writeOffReason: null,
+      })
+    )
+  );
 
 const storedKeyOf = (
   row: ObligationRow
@@ -344,10 +355,7 @@ export const syncFreeAgentToD1 = (
   Effect.gen(function* syncFreeAgent() {
     const snapshot = yield* fetchLiveFreeAgentDues(options.config);
 
-    const now =
-      options.nowMs === undefined
-        ? yield* Clock.currentTimeMillis
-        : options.nowMs;
+    const now = options.nowMs ?? (yield* Clock.currentTimeMillis);
 
     const profile = yield* targetProfile(options.profileKind ?? "business");
 
