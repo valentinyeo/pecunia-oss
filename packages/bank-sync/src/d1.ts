@@ -68,6 +68,8 @@ export const wiseD1DefaultMaxPagesPerProfile = 20;
 
 const foreignMinorLimit = 1_000_000_000_000;
 
+const RATE_DECIMALS = 12;
+
 const ProfileRowSchema = Schema.Struct({
   base_currency: Schema.String,
   name: Schema.String,
@@ -400,9 +402,12 @@ const bookingOf = (
     return Option.none();
   }
 
+  const rate =
+    (base.minor * sourceUnit.value) / (source.minor * baseUnit.value);
+
   return Option.some({
     baseMinor: base.minor,
-    rate: (base.minor * sourceUnit.value) / (source.minor * baseUnit.value),
+    rate: Number(rate.toFixed(RATE_DECIMALS)),
     rateAsOf: activity.occurredOn,
   });
 };
