@@ -1,6 +1,7 @@
 ---
 name: formal-verify-pecunia
-description: "Check a change to Pecunia's money parsing, bank sync and import deduplication, report sums and shares, sync and refresh machines, or profile authorization against the invariants those packages promise, using the generated-input and property tests that run on GitHub-hosted CI. Use before shipping any change to the covered files listed in this skill, or when a money total, a duplicate ledger line, or an access refusal looks wrong."
+description: "Check Pecunia's money parsing, sync deduplication, report share totals, lifecycle machines, and profile access invariants with generated-input tests on GitHub CI before shipping money changes."
+plain: "Check Pecunia's five money and access invariants on GitHub CI before shipping."
 ---
 
 # Formal verification for Pecunia money paths
