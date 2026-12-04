@@ -23,8 +23,8 @@ export const workstationDark = stylex.createTheme(workstation, {
 });
 
 export const stripeLight = stylex.createTheme(pecunia, {
-  accent: "#ff1493",
-  accentText: "#c8006e",
+  accent: "#635bff",
+  accentText: "#5447f5",
   background: "#f5f6f8",
   chartBar: "#18181b",
   chartTrack: "#ececea",
@@ -37,8 +37,8 @@ export const stripeLight = stylex.createTheme(pecunia, {
 });
 
 export const stripeDark = stylex.createTheme(pecunia, {
-  accent: "#ff5fae",
-  accentText: "#ff9fca",
+  accent: "#818cf8",
+  accentText: "#4f46e5",
   background: "#0b0c0f",
   chartBar: "#e4e4e7",
   chartTrack: "#22222a",
