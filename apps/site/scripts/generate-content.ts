@@ -768,6 +768,7 @@ const skillGroups = [
       "profile-a-worker",
       "test-behaviour",
       "verify-pecunia",
+      "formal-verify-pecunia",
       "investigate-a-failure",
     ],
     title: "Ship with evidence",
