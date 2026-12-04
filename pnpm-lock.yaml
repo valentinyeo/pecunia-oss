@@ -843,6 +843,9 @@ importers:
 
   packages/bank-sync:
     dependencies:
+      '@pecunia/database':
+        specifier: workspace:*
+        version: link:../database
       effect:
         specifier: 4.1.4
         version: 4.1.4
