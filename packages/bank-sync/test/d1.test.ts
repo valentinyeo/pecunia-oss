@@ -392,4 +392,57 @@ describe("@pecunia/bank-sync/d1", () => {
         })
       )
   );
+
+  it.effect(
+    "gives every configured owner email an owner row on every Wise profile without duplicating it on a repeated sync",
+    () =>
+      withWiseAndD1(
+        Effect.gen(function* multiOwnerSync() {
+          const multiOwner: WiseD1SyncOptions = {
+            ...options,
+            ownerEmails: [
+              " Partner@Example.com ",
+              "",
+              "owner@example.com",
+              "PARTNER@example.com",
+            ],
+          };
+
+          yield* syncWiseToD1(multiOwner);
+
+          yield* syncWiseToD1(multiOwner);
+
+          const client = yield* SqliteClient;
+
+          const members = yield* client.query(
+            "SELECT profile_id, email, role FROM members ORDER BY profile_id, email",
+            [],
+            MemberRowSchema
+          );
+
+          expect(members).toEqual([
+            {
+              email: "owner@example.com",
+              profile_id: "wise-profile-101",
+              role: "owner",
+            },
+            {
+              email: "partner@example.com",
+              profile_id: "wise-profile-101",
+              role: "owner",
+            },
+            {
+              email: "owner@example.com",
+              profile_id: "wise-profile-202",
+              role: "owner",
+            },
+            {
+              email: "partner@example.com",
+              profile_id: "wise-profile-202",
+              role: "owner",
+            },
+          ]);
+        })
+      )
+  );
 });

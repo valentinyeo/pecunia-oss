@@ -1,0 +1,99 @@
+import { describe, expect, it } from "@effect/vitest";
+import type {
+  D1DatabaseLike,
+  D1PreparedLike,
+} from "@pecunia/database/sqlite-client";
+import { Effect } from "effect";
+
+import liveWorker from "../src/live-worker.js";
+
+const emptyStatement: D1PreparedLike = {
+  all: () => Promise.resolve({ results: [] }),
+  bind: () => emptyStatement,
+  run: () => Promise.resolve({ meta: { changes: 0 } }),
+};
+
+const emptyDatabase: D1DatabaseLike = {
+  batch: () => Promise.resolve([]),
+  prepare: () => emptyStatement,
+};
+
+const liveEnv = {
+  ACCESS_AUDIENCE: "demo-pecunia-aud-tag",
+  ACCESS_TEAM_DOMAIN: "https://example.cloudflareaccess.com/",
+  ASSETS: {
+    fetch: () => Promise.resolve(new Response("asset", { status: 200 })),
+  },
+  DB: emptyDatabase,
+  OWNER_EMAILS: "owner@example.com, partner@example.com",
+  WISE_API_TOKEN: "demo-token-not-a-real-credential",
+};
+
+const origin = "https://pecunia-live.test";
+
+const send = (request: Request, env = liveEnv) =>
+  Effect.promise(() => liveWorker.fetch(request, env));
+
+const readJson = (response: Response) =>
+  Effect.promise((): Promise<unknown> => response.json());
+
+describe("live Worker", () => {
+  it.effect("sends the root to the private workspace at /app", () =>
+    Effect.gen(function* redirectRoot() {
+      const response = yield* send(new Request(`${origin}/`));
+
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe(`${origin}/app`);
+    })
+  );
+
+  it.effect(
+    "rejects an RPC call without an Access token even when the caller claims a non-browser surface",
+    () =>
+      Effect.gen(function* rejectRpc() {
+        const response = yield* send(
+          new Request(`${origin}/app/rpc`, {
+            body: "[]",
+            headers: {
+              "Content-Type": "application/json",
+              "x-pecunia-surface": "cli",
+            },
+            method: "POST",
+          })
+        );
+
+        expect(response.status).toBe(401);
+        expect(yield* readJson(response)).toMatchObject({
+          error: "Unauthenticated",
+          reason: "missing",
+        });
+      })
+  );
+
+  it.effect(
+    "refuses to run a Wise sync for a caller without an Access token",
+    () =>
+      Effect.gen(function* rejectSync() {
+        const response = yield* send(
+          new Request(`${origin}/app/sync/wise`, { method: "POST" })
+        );
+
+        expect(response.status).toBe(401);
+        expect(yield* readJson(response)).toEqual({
+          error: "Unauthenticated",
+          reason: "missing",
+        });
+      })
+  );
+
+  it.effect("fails closed when the Access audience binding is missing", () =>
+    Effect.gen(function* missingBindings() {
+      const response = yield* send(new Request(`${origin}/app/rpc`), {
+        ...liveEnv,
+        ACCESS_AUDIENCE: "",
+      });
+
+      expect(response.status).toBe(500);
+    })
+  );
+});

@@ -1,0 +1,213 @@
+name: Deploy live private
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-live-private-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Use Node.js 24.18.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.0
+      - name: Enable corepack pnpm
+        run: corepack enable && corepack prepare pnpm@11.3.0 --activate
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Fetch pinned source objects
+        run: pnpm sources:fetch
+      - name: Build the web app
+        run: pnpm turbo run build --filter=@pecunia/web... --concurrency=2
+      - name: Deploy and verify the private live Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PECUNIA_LIVE_CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.PECUNIA_LIVE_CF_ACCOUNT_ID }}
+          PECUNIA_LIVE_D1_ID: ${{ secrets.PECUNIA_LIVE_D1_ID }}
+          PECUNIA_LIVE_D1_NAME: ${{ secrets.PECUNIA_LIVE_D1_NAME }}
+          PECUNIA_LIVE_WORKER_NAME: ${{ secrets.PECUNIA_LIVE_WORKER_NAME }}
+          PECUNIA_LIVE_URL: ${{ secrets.PECUNIA_LIVE_URL }}
+          PECUNIA_LIVE_ACCESS_TEAM: ${{ secrets.PECUNIA_LIVE_ACCESS_TEAM }}
+          PECUNIA_LIVE_ACCESS_AUD: ${{ secrets.PECUNIA_LIVE_ACCESS_AUD }}
+          PECUNIA_LIVE_WISE_API_TOKEN: ${{ secrets.PECUNIA_LIVE_WISE_API_TOKEN }}
+          PECUNIA_LIVE_OWNER_EMAILS: ${{ secrets.PECUNIA_LIVE_OWNER_EMAILS }}
+          PECUNIA_LIVE_ACCESS_CLIENT_ID: ${{ secrets.PECUNIA_LIVE_ACCESS_CLIENT_ID }}
+          PECUNIA_LIVE_ACCESS_CLIENT_SECRET: ${{ secrets.PECUNIA_LIVE_ACCESS_CLIENT_SECRET }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$PECUNIA_LIVE_WORKER_NAME" ]; then
+            echo "Private live deploy skipped: set the PECUNIA_LIVE_* repository secrets to deploy the private workspace." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          set -euo pipefail
+
+          for name in CLOUDFLARE_ACCOUNT_ID PECUNIA_LIVE_D1_ID PECUNIA_LIVE_D1_NAME PECUNIA_LIVE_URL PECUNIA_LIVE_ACCESS_TEAM PECUNIA_LIVE_ACCESS_AUD PECUNIA_LIVE_ACCESS_CLIENT_ID PECUNIA_LIVE_ACCESS_CLIENT_SECRET; do
+            if [ -z "${!name}" ]; then
+              echo "Repository secret for $name is empty." >&2
+              exit 1
+            fi
+          done
+
+          deploy_config=apps/web/wrangler.live.deploy.json
+          trap 'rm -f apps/web/wrangler.live.deploy.json live-deploy.log live-response.json' EXIT
+          live_url="${PECUNIA_LIVE_URL%/}"
+
+          node -e '
+            const fs = require("fs");
+            const source = fs.readFileSync("apps/web/wrangler.live.jsonc", "utf8");
+            const config = JSON.parse(source.replace(/,(\s*[}\]])/g, "$1"));
+            config.name = process.env.PECUNIA_LIVE_WORKER_NAME;
+            config.d1_databases = [
+              {
+                binding: "DB",
+                database_name: process.env.PECUNIA_LIVE_D1_NAME,
+                database_id: process.env.PECUNIA_LIVE_D1_ID,
+              },
+            ];
+            config.vars = {
+              ACCESS_AUDIENCE: process.env.PECUNIA_LIVE_ACCESS_AUD,
+              ACCESS_TEAM_DOMAIN: process.env.PECUNIA_LIVE_ACCESS_TEAM,
+            };
+            fs.writeFileSync("apps/web/wrangler.live.deploy.json", JSON.stringify(config, null, 2));
+          '
+
+          redact='s#https?://[^[:space:]]+#<redacted-url>#g; s#[[:alnum:]._%+-]+@[[:alnum:]-]+\.[[:alnum:].-]+#<redacted-email>#g'
+
+          quiet() {
+            if ! "$@" > live-deploy.log 2>&1; then
+              echo "Command failed: $1 $2 $3" >&2
+              sed -E "$redact" live-deploy.log >&2
+              exit 1
+            fi
+          }
+
+          d1_rows() {
+            npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --json --command "$1" | node -e '
+              const output = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              const results = Array.isArray(output) ? output[0].results : output.results;
+              process.stdout.write(JSON.stringify(results ?? []));
+            '
+          }
+
+          profiles_table="$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='profiles'")"
+          if [ "$profiles_table" = "[]" ]; then
+            for file in $(ls packages/database/migrations/d1/*/migration.sql | sort); do
+              echo "Applying $file"
+              quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "$file"
+            done
+          fi
+
+          quiet npx wrangler@4 deploy -c "$deploy_config"
+          echo "Worker deployed."
+
+          put_secret() {
+            if ! printf '%s' "$2" | npx wrangler@4 secret put "$1" -c "$deploy_config" > live-deploy.log 2>&1; then
+              echo "Uploading Worker secret $1 failed." >&2
+              sed -E "$redact" live-deploy.log >&2
+              exit 1
+            fi
+          }
+
+          if [ -n "$PECUNIA_LIVE_WISE_API_TOKEN" ]; then
+            put_secret WISE_API_TOKEN "$PECUNIA_LIVE_WISE_API_TOKEN"
+          fi
+          if [ -n "$PECUNIA_LIVE_OWNER_EMAILS" ]; then
+            put_secret OWNER_EMAILS "$PECUNIA_LIVE_OWNER_EMAILS"
+          fi
+          echo "Worker secrets uploaded."
+
+          anonymous_status=000
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            anonymous_status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$live_url/app" || true)"
+            case "$anonymous_status" in
+              302|403) break ;;
+            esac
+            sleep 6
+          done
+          case "$anonymous_status" in
+            302|403) echo "Anonymous /app is blocked by Cloudflare Access (HTTP $anonymous_status)." ;;
+            *)
+              echo "Anonymous /app returned HTTP $anonymous_status; Cloudflare Access must answer 302 or 403." >&2
+              exit 1
+              ;;
+          esac
+
+          access_post() {
+            curl -sS -o live-response.json -w '%{http_code}' --max-time 600 \
+              -X POST \
+              -H "CF-Access-Client-Id: $PECUNIA_LIVE_ACCESS_CLIENT_ID" \
+              -H "CF-Access-Client-Secret: $PECUNIA_LIVE_ACCESS_CLIENT_SECRET" \
+              -H "Content-Type: application/json" \
+              --data "$2" \
+              "$live_url$1"
+          }
+
+          sync_counts() {
+            node -e '
+              const summary = JSON.parse(require("fs").readFileSync("live-response.json", "utf8"));
+              const counts = {
+                profileCount: summary.profileCount,
+                totalAccounts: summary.totalAccounts,
+                totalDuplicates: summary.totalDuplicates,
+                totalInserted: summary.totalInserted,
+                totalSkipped: summary.totalSkipped,
+              };
+              console.log(`Wise sync ${process.argv[1]}: ${JSON.stringify(counts)}`);
+              const failures = [];
+              if (!(summary.profileCount >= 1)) failures.push("profileCount < 1");
+              if (!(summary.totalAccounts >= 1)) failures.push("totalAccounts < 1");
+              if (process.argv[1] === "second" && summary.totalInserted !== 0) {
+                failures.push("second sync inserted rows");
+              }
+              if (failures.length > 0) {
+                console.error(`Wise sync ${process.argv[1]} failed: ${failures.join(", ")}`);
+                process.exit(1);
+              }
+            ' "$1"
+          }
+
+          first_status="$(access_post /app/sync/wise '{}')"
+          if [ "$first_status" != "200" ]; then
+            echo "First Wise sync returned HTTP $first_status." >&2
+            exit 1
+          fi
+          sync_counts first
+
+          second_status="$(access_post /app/sync/wise '{}')"
+          if [ "$second_status" != "200" ]; then
+            echo "Second Wise sync returned HTTP $second_status." >&2
+            exit 1
+          fi
+          sync_counts second
+
+          rpc_status="$(access_post /app/rpc '{"_tag":"Request","id":"1","tag":"readSetup","payload":{},"headers":[]}')"
+          if [ "$rpc_status" != "200" ]; then
+            echo "readSetup over /app/rpc returned HTTP $rpc_status." >&2
+            exit 1
+          fi
+          node -e '
+            const parsed = JSON.parse(require("fs").readFileSync("live-response.json", "utf8"));
+            const messages = Array.isArray(parsed) ? parsed : [parsed];
+            const exit = messages.find((message) => message && message._tag === "Exit");
+            const profiles = exit?.exit?._tag === "Success" ? exit.exit.value?.profiles : undefined;
+            if (!Array.isArray(profiles) || profiles.length < 1) {
+              console.error(`readSetup returned no profiles (exit: ${exit?.exit?._tag ?? "missing"}).`);
+              process.exit(1);
+            }
+            console.log(`readSetup returned ${profiles.length} profile(s).`);
+          '
+
+          echo "Private live Worker deployed: Access blocks anonymous visitors, Wise sync is idempotent, and readSetup returns profiles." >> "$GITHUB_STEP_SUMMARY"

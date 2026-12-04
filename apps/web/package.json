@@ -35,6 +35,7 @@
     "@pecunia/auth": "workspace:*",
     "@pecunia/bank-import": "workspace:*",
     "@pecunia/bank-lines": "workspace:*",
+    "@pecunia/bank-sync": "workspace:*",
     "@pecunia/capability": "workspace:*",
     "@pecunia/categorize": "workspace:*",
     "@pecunia/core": "workspace:*",

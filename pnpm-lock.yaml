@@ -566,6 +566,9 @@ importers:
       '@pecunia/bank-lines':
         specifier: workspace:*
         version: link:../../packages/bank-lines
+      '@pecunia/bank-sync':
+        specifier: workspace:*
+        version: link:../../packages/bank-sync
       '@pecunia/capability':
         specifier: workspace:*
         version: link:../../packages/capability

@@ -31,6 +31,7 @@ export interface WiseD1SyncOptions {
   readonly locale?: string;
   readonly maxPagesPerProfile?: number;
   readonly ownerEmail?: string;
+  readonly ownerEmails?: readonly string[];
   readonly since?: string;
   readonly timezone?: string;
   readonly until?: string;
@@ -206,22 +207,26 @@ const ensureProfile = (
     return { baseCurrency, name, profileId };
   });
 
-const ensureOwner = (
+const ownerEmailsOf = (options: WiseD1SyncOptions): readonly string[] => [
+  ...new Set(
+    [options.ownerEmail ?? "", ...(options.ownerEmails ?? [])]
+      .map((email) => email.trim().toLowerCase())
+      .filter((email) => email !== "")
+  ),
+];
+
+const ensureOwners = (
   profileId: string,
-  ownerEmail: string | undefined,
+  ownerEmails: readonly string[],
   now: number
 ): Effect.Effect<void, StoreUnavailable, SqliteClient> =>
-  Effect.gen(function* ensureOwnerMember() {
-    const email = (ownerEmail ?? "").trim().toLowerCase();
-
-    if (email === "") {
-      return;
+  Effect.gen(function* ensureOwnerMembers() {
+    for (const email of ownerEmails) {
+      yield* execute(
+        "INSERT INTO members (id, profile_id, email, role, created_at) VALUES (?, ?, ?, 'owner', ?) ON CONFLICT DO NOTHING",
+        [`member-${profileId}-${email}`, profileId, email, now]
+      );
     }
-
-    yield* execute(
-      "INSERT INTO members (id, profile_id, email, role, created_at) VALUES (?, ?, ?, 'owner', ?) ON CONFLICT DO NOTHING",
-      [`member-${profileId}-${email}`, profileId, email, now]
-    );
   });
 
 const balanceLabelOf = (balance: WiseBalance): string =>
@@ -448,7 +453,7 @@ const syncProfile = (
       now
     );
 
-    yield* ensureOwner(stored.profileId, options.ownerEmail, now);
+    yield* ensureOwners(stored.profileId, ownerEmailsOf(options), now);
 
     yield* execute(
       "INSERT INTO app_setting (id, locale, timezone, primary_profile_id, updated_at) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
