@@ -411,12 +411,16 @@ const activitiesRequestOf = (
   profileId: number,
   cursor: string | null,
   options: WiseD1SyncOptions
-): WiseActivitiesRequest => ({
-  cursor,
-  profileId,
-  ...(options.since === undefined ? {} : { since: options.since }),
-  ...(options.until === undefined ? {} : { until: options.until }),
-});
+): WiseActivitiesRequest => {
+  const base: WiseActivitiesRequest = { cursor, profileId };
+
+  const withSince =
+    options.since === undefined ? base : { ...base, since: options.since };
+
+  return options.until === undefined
+    ? withSince
+    : { ...withSince, until: options.until };
+};
 
 const record = (tally: Tally, outcome: ActivityOutcome): void => {
   if (outcome === "inserted") {

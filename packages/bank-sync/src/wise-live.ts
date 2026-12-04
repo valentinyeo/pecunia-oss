@@ -1,9 +1,5 @@
 import { DateTime, Effect, Option, Redacted, Schema } from "effect";
-import {
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { CurrencyCodeSchema } from "./model.js";
 import type { RawProviderLine, RawProviderPage } from "./model.js";
@@ -443,7 +439,9 @@ const getWise = <A, E>(
     );
   });
 
-export const fetchWiseProfiles = (config: WiseLiveConfig): Effect.Effect<
+export const fetchWiseProfiles = (
+  config: WiseLiveConfig
+): Effect.Effect<
   readonly WiseProfile[],
   ProviderUnavailable,
   HttpClient.HttpClient

@@ -207,6 +207,7 @@ describe("@pecunia/bank-sync/d1", () => {
           expect(summary.totalInserted).toBe(6);
           expect(summary.totalDuplicates).toBe(0);
           expect(summary.totalSkipped).toBe(2);
+
           const perProfile = summary.profiles.map((profile) => [
             profile.profileId,
             profile.pagesFetched,
@@ -375,6 +376,7 @@ describe("@pecunia/bank-sync/d1", () => {
           expect(second.totalDuplicates).toBe(6);
           expect(second.totalSkipped).toBe(2);
           expect(second.totalAccounts).toBe(4);
+
           const names = second.profiles.map((profile) => [
             profile.profileId,
             profile.name,
