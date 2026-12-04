@@ -59,7 +59,7 @@ Planned: an assistant door in front of `dispatchTool`, with its own token check,
 bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature ai-tools
 ```
 
-The drive is `.claude/skills/verify-pecunia/scripts/drive-ai-tools.mjs`. It builds a made-up in-memory world: two categories, two lines, and two reports for the acting profile, plus a second profile with its own category, line, and report. It then calls all six tools as an owner and again as a viewer, and reads the suggestion store through `SuggestionStore` as the owner. It writes its named observations to `ai-tools-drive.json` next to `proof.json`. No observation compares itself with an expected value; `scripts/verdict.mjs` does that from `scripts/step-table.json`.
+The drive is `.claude/skills/verify-pecunia/scripts/drive-ai-tools.mjs`. It builds a made-up in-memory world: two categories, two lines, and two reports for the acting profile, plus a second profile with its own category, line, and report. It then calls all six tools as an owner and again as a viewer, and reads the suggestion store through `SuggestionStore` as the owner. It writes its named observations to `ai-tools-drive.json` next to `proof.json`. No observation compares itself with an expected value; `.claude/skills/verify-pecunia/scripts/verdict.mjs` does that from `.claude/skills/verify-pecunia/scripts/step-table.json`.
 
 Checks this drive runs, on top of the six cross-cutting checks (the four generic money checks, the feature-map check, and the parity check):
 
