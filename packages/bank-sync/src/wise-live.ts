@@ -443,9 +443,7 @@ const getWise = <A, E>(
     );
   });
 
-export const fetchWiseProfiles = (
-  config: WiseLiveConfig
-): Effect.Effect<
+export const fetchWiseProfiles = (config: WiseLiveConfig): Effect.Effect<
   readonly WiseProfile[],
   ProviderUnavailable,
   HttpClient.HttpClient
