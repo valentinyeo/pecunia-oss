@@ -16,7 +16,7 @@ export const wiseActivitiesPageSize = 100;
 
 export interface WiseLiveConfig {
   readonly baseUrl?: string;
-  readonly token: Redacted.Redacted<string>;
+  readonly token: Redacted.Redacted;
 }
 
 export const WiseProfileKindSchema = Schema.Literals(["personal", "business"]);
@@ -295,7 +295,7 @@ export const parseWiseDisplayAmount = (
 
   return Option.flatMap(magnitudeOf(whole, fraction, code), (magnitude) =>
     Option.flatMap(safeNumber(magnitude), (minor) =>
-      Schema.decodeUnknownOption(WiseParsedAmountSchema)({
+      Schema.decodeOption(WiseParsedAmountSchema)({
         currency: code,
         direction,
         minor,
@@ -322,9 +322,7 @@ export const decimalToMinorUnits = (
   );
 };
 
-const presentText = (
-  text: string | null | undefined
-): Option.Option<string> =>
+const presentText = (text: string | null | undefined): Option.Option<string> =>
   Option.filter(Option.fromNullishOr(text), (value) => value !== "");
 
 const activityIdOf = (raw: WiseRawActivity): string =>
@@ -352,7 +350,7 @@ export const normalizeWiseActivity = (
     (sourceAmount) =>
       Option.flatMap(baseAmountOf(raw.secondaryAmount), (baseAmount) =>
         Option.flatMap(DateTime.make(raw.createdOn), (createdOn) =>
-          Schema.decodeUnknownOption(WiseNormalizedActivitySchema)({
+          Schema.decodeOption(WiseNormalizedActivitySchema)({
             baseAmount,
             description: stripWiseMarkup(raw.description ?? ""),
             id: activityIdOf(raw),
@@ -384,7 +382,7 @@ const normalizeBalance = (raw: WiseRawBalance): Option.Option<WiseBalance> =>
   Option.flatMap(
     decimalToMinorUnits(raw.amount.value, raw.currency),
     (amountMinor) =>
-      Schema.decodeUnknownOption(WiseBalanceSchema)({
+      Schema.decodeOption(WiseBalanceSchema)({
         amountMinor,
         balanceId: raw.id,
         currency: raw.currency,
@@ -462,15 +460,21 @@ export const fetchWiseProfiles = (
       decodeProfiles
     );
 
-    return yield* Effect.forEach(profiles, (profile) =>
-      Option.match(normalizeProfile(profile), {
-        onNone: () =>
-          Effect.fail(
-            unavailable(`${what}: profile type is not personal or business`)
-          ),
-        onSome: (normalized) => Effect.succeed(normalized),
-      })
-    );
+    const normalized: WiseProfile[] = [];
+
+    for (const profile of profiles) {
+      const parsed = normalizeProfile(profile);
+
+      if (Option.isNone(parsed)) {
+        return yield* unavailable(
+          `${what}: profile type is not personal or business`
+        );
+      }
+
+      normalized.push(parsed.value);
+    }
+
+    return normalized;
   });
 
 export const fetchWiseBalances = (
@@ -491,15 +495,21 @@ export const fetchWiseBalances = (
       decodeBalances
     );
 
-    return yield* Effect.forEach(balances, (balance) =>
-      Option.match(normalizeBalance(balance), {
-        onNone: () =>
-          Effect.fail(
-            unavailable(`${what}: a balance amount is not an exact decimal`)
-          ),
-        onSome: (normalized) => Effect.succeed(normalized),
-      })
-    );
+    const normalized: WiseBalance[] = [];
+
+    for (const balance of balances) {
+      const parsed = normalizeBalance(balance);
+
+      if (Option.isNone(parsed)) {
+        return yield* unavailable(
+          `${what}: a balance amount is not an exact decimal`
+        );
+      }
+
+      normalized.push(parsed.value);
+    }
+
+    return normalized;
   });
 
 const activitiesUrl = (
