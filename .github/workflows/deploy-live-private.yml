@@ -210,4 +210,47 @@ jobs:
             console.log(`readSetup returned ${profiles.length} profile(s).`);
           '
 
-          echo "Private live Worker deployed: Access blocks anonymous visitors, Wise sync is idempotent, and readSetup returns profiles." >> "$GITHUB_STEP_SUMMARY"
+          FIRST_PROFILE_ID="$(node -e '
+            const parsed = JSON.parse(require("fs").readFileSync("live-response.json", "utf8"));
+            const messages = Array.isArray(parsed) ? parsed : [parsed];
+            const exit = messages.find((message) => message && message._tag === "Exit");
+            process.stdout.write(String(exit.exit.value.profiles[0].id));
+          ')"
+          dashboard_request="$(FIRST_PROFILE_ID="$FIRST_PROFILE_ID" node -e '
+            process.stdout.write(JSON.stringify({
+              _tag: "Request",
+              id: "2",
+              tag: "readDashboard",
+              payload: { profileId: process.env.FIRST_PROFILE_ID, period: { _tag: "All" } },
+              headers: [],
+            }));
+          ')"
+          dashboard_status="$(access_post /app/rpc "$dashboard_request")"
+          if [ "$dashboard_status" != "200" ]; then
+            echo "readDashboard over /app/rpc returned HTTP $dashboard_status." >&2
+            exit 1
+          fi
+          node -e '
+            const parsed = JSON.parse(require("fs").readFileSync("live-response.json", "utf8"));
+            const messages = Array.isArray(parsed) ? parsed : [parsed];
+            const exit = messages.find((message) => message && message._tag === "Exit");
+            if (exit?.exit?._tag !== "Success") {
+              const causes = Array.isArray(exit?.exit?.cause) ? exit.exit.cause : [];
+              const tags = causes.map((cause) => cause?.error?._tag ?? cause?._tag ?? "unknown");
+              console.error(`readDashboard failed (exit: ${exit?.exit?._tag ?? "missing"}, causes: ${JSON.stringify(tags)}).`);
+              process.exit(1);
+            }
+            const dashboard = exit.exit.value;
+            const counts = {
+              accounts: dashboard?.balance?.accounts?.length,
+              dailySpend: dashboard?.dailySpend?.length,
+              recentPayments: dashboard?.recentPayments?.length,
+            };
+            console.log(`readDashboard counts: ${JSON.stringify(counts)}`);
+            if (!(counts.accounts >= 1)) {
+              console.error("readDashboard returned no accounts for the first profile.");
+              process.exit(1);
+            }
+          '
+
+          echo "Private live Worker deployed: Access blocks anonymous visitors, Wise sync is idempotent, readSetup returns profiles, and readDashboard renders the first profile." >> "$GITHUB_STEP_SUMMARY"

@@ -84,7 +84,7 @@ interface StoredProfile {
 interface AccountSpec {
   readonly currency: string | null;
   readonly externalId: string;
-  readonly id: string;
+  readonly idSeed: string;
   readonly label: string;
 }
 
@@ -144,8 +144,53 @@ const query = <Row>(
     );
   });
 
-const profileIdOf = (profile: WiseProfile): string =>
-  `wise-profile-${profile.id}`;
+const WISE_ENTITY_EPOCH_MS = 1_700_000_000_000;
+
+const UUID_TIMESTAMP_BYTES = 6;
+
+const UUID_SEED_BYTES = 10;
+
+const textEncoder = new TextEncoder();
+
+const hexOf = (bytes: Uint8Array): string =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+const uuidTimestampOf = (millis: number): bigint =>
+  Number.isFinite(millis)
+    ? BigInt(Math.max(0, Math.trunc(millis))) % 2n ** 48n
+    : 0n;
+
+const deterministicUuidV7 = (
+  timestampMillis: number,
+  seed: string
+): Effect.Effect<string> =>
+  Effect.gen(function* makeDeterministicUuidV7() {
+    const digest = yield* Effect.promise(() =>
+      globalThis.crypto.subtle.digest("SHA-256", textEncoder.encode(seed))
+    );
+
+    const bytes = new Uint8Array(16);
+
+    bytes.set(new Uint8Array(digest, 0, UUID_SEED_BYTES), UUID_TIMESTAMP_BYTES);
+
+    const stamp = uuidTimestampOf(timestampMillis);
+
+    for (let index = 0; index < UUID_TIMESTAMP_BYTES; index += 1) {
+      bytes[index] = Number(
+        (stamp / 2n ** BigInt(8 * (UUID_TIMESTAMP_BYTES - 1 - index))) % 256n
+      );
+    }
+
+    bytes[6] = ((bytes[6] ?? 0) % 16) + 0x70;
+    bytes[8] = ((bytes[8] ?? 0) % 64) + 0x80;
+
+    const hex = hexOf(bytes);
+
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  });
+
+const profileIdOf = (profile: WiseProfile): Effect.Effect<string> =>
+  deterministicUuidV7(WISE_ENTITY_EPOCH_MS, `wise-profile:${profile.id}`);
 
 const nameCandidatesOf = (profile: WiseProfile): readonly string[] => {
   const trimmed = profile.name.trim();
@@ -155,13 +200,14 @@ const nameCandidatesOf = (profile: WiseProfile): readonly string[] => {
 };
 
 const freeProfileName = (
-  profile: WiseProfile
+  profile: WiseProfile,
+  profileId: string
 ): Effect.Effect<string, StoreUnavailable, SqliteClient> =>
   Effect.gen(function* freeName() {
     for (const candidate of nameCandidatesOf(profile)) {
       const taken = yield* query(
         "SELECT id FROM profiles WHERE name = ? AND id <> ?",
-        [candidate, profileIdOf(profile)],
+        [candidate, profileId],
         IdRowSchema
       );
 
@@ -181,7 +227,7 @@ const ensureProfile = (
   now: number
 ): Effect.Effect<StoredProfile, StoreUnavailable, SqliteClient> =>
   Effect.gen(function* ensureStoredProfile() {
-    const profileId = profileIdOf(profile);
+    const profileId = yield* profileIdOf(profile);
 
     const [current] = yield* query(
       "SELECT base_currency, name FROM profiles WHERE id = ?",
@@ -197,7 +243,7 @@ const ensureProfile = (
       };
     }
 
-    const name = yield* freeProfileName(profile);
+    const name = yield* freeProfileName(profile, profileId);
 
     yield* execute(
       "INSERT INTO profiles (id, kind, name, base_currency, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
@@ -207,13 +253,17 @@ const ensureProfile = (
     return { baseCurrency, name, profileId };
   });
 
-const ownerEmailsOf = (options: WiseD1SyncOptions): readonly string[] => [
-  ...new Set(
-    [options.ownerEmail ?? "", ...(options.ownerEmails ?? [])]
-      .map((email) => email.trim().toLowerCase())
-      .filter((email) => email !== "")
-  ),
-];
+const ownerEmailsOf = (options: WiseD1SyncOptions): readonly string[] => {
+  const listed = [options.ownerEmail ?? "", ...(options.ownerEmails ?? [])];
+
+  const normalized = listed.flatMap((email) => {
+    const trimmed = email.trim().toLowerCase();
+
+    return trimmed === "" ? [] : [trimmed];
+  });
+
+  return [...new Set(normalized)];
+};
 
 const ensureOwners = (
   profileId: string,
@@ -222,9 +272,14 @@ const ensureOwners = (
 ): Effect.Effect<void, StoreUnavailable, SqliteClient> =>
   Effect.gen(function* ensureOwnerMembers() {
     for (const email of ownerEmails) {
+      const memberId = yield* deterministicUuidV7(
+        WISE_ENTITY_EPOCH_MS,
+        `wise-member:${profileId}:${email}`
+      );
+
       yield* execute(
         "INSERT INTO members (id, profile_id, email, role, created_at) VALUES (?, ?, ?, 'owner', ?) ON CONFLICT DO NOTHING",
-        [`member-${profileId}-${email}`, profileId, email, now]
+        [memberId, profileId, email, now]
       );
     }
   });
@@ -243,14 +298,14 @@ const accountSpecsOf = (
         {
           currency: null,
           externalId: `wise-profile-${profile.id}`,
-          id: `wise-account-${profile.id}-default`,
+          idSeed: `wise-account:${profile.id}:default`,
           label: "Wise",
         },
       ]
     : balances.map((balance) => ({
         currency: balance.currency,
         externalId: `wise-balance-${balance.balanceId}`,
-        id: `wise-account-${profile.id}-${balance.balanceId}`,
+        idSeed: `wise-account:${profile.id}:${balance.balanceId}`,
         label: balanceLabelOf(balance),
       }));
 
@@ -260,9 +315,14 @@ const ensureAccount = (
   now: number
 ): Effect.Effect<StoredAccount, StoreUnavailable, SqliteClient> =>
   Effect.gen(function* ensureStoredAccount() {
+    const accountId = yield* deterministicUuidV7(
+      WISE_ENTITY_EPOCH_MS,
+      spec.idSeed
+    );
+
     yield* execute(
       "INSERT INTO provider_accounts (id, profile_id, provider_id, external_id, kind, label, last_synced_at, created_at) VALUES (?, ?, 'wise', ?, 'bank', ?, ?, ?) ON CONFLICT DO NOTHING",
-      [spec.id, profileId, spec.externalId, spec.label, now, now]
+      [accountId, profileId, spec.externalId, spec.label, now, now]
     );
 
     const [stored] = yield* query(
@@ -377,6 +437,13 @@ const syncActivity = (
     const merchant =
       activity.merchant === "" ? activity.description : activity.merchant;
 
+    const occurredAt = occurredAtOf(activity);
+
+    const transactionId = yield* deterministicUuidV7(
+      occurredAt,
+      `wise-txn:${wiseProfileId}:${activity.id}`
+    );
+
     const outcome = yield* execute(
       `INSERT INTO transactions (
         id, profile_id, provider_account_id, external_id, status, direction,
@@ -387,13 +454,13 @@ const syncActivity = (
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'none', 'none', ?, ?)
       ON CONFLICT DO NOTHING`,
       [
-        `wise-txn-${wiseProfileId}-${activity.id}`,
+        transactionId,
         stored.profileId,
         accountId,
         `wise-activity-${activity.id}`,
         activity.status,
         directionOf(activity),
-        occurredAtOf(activity),
+        occurredAt,
         activity.occurredOn,
         activity.sourceAmount.minor,
         activity.sourceAmount.currency,

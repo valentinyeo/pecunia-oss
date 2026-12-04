@@ -151,6 +151,7 @@ const ProfileRowSchema = Schema.Struct({
 
 const MemberRowSchema = Schema.Struct({
   email: Schema.String,
+  id: Schema.String,
   profile_id: Schema.String,
   role: Schema.String,
 });
@@ -173,6 +174,8 @@ const TransactionRowSchema = Schema.Struct({
   base_minor: Schema.Int,
   direction: Schema.String,
   external_id: Schema.String,
+  id: Schema.String,
+  occurred_at: Schema.Int,
   provider_account_id: Schema.String,
   rate: Schema.NullOr(Schema.Number),
   source_currency: Schema.String,
@@ -183,6 +186,24 @@ const TransactionRowSchema = Schema.Struct({
 const LedgerRowSchema = Schema.Struct({
   row_count: Schema.Int,
   total: Schema.Int,
+});
+
+const isUuidV7 = Schema.is(Schema.String.check(Schema.isUUID(7)));
+
+const allUuidV7AndDistinct = (ids: readonly string[]): boolean =>
+  ids.every((id) => isUuidV7(id)) && new Set(ids).size === ids.length;
+
+const uuidMillisOf = (id: string): number =>
+  Number.parseInt(id.replaceAll("-", "").slice(0, 12), 16);
+
+const membersOf = Effect.gen(function* readMembers() {
+  const client = yield* SqliteClient;
+
+  return yield* client.query(
+    "SELECT m.id AS id, m.profile_id AS profile_id, m.email AS email, m.role AS role FROM members m INNER JOIN profiles p ON p.id = m.profile_id ORDER BY p.name, m.email",
+    [],
+    MemberRowSchema
+  );
 });
 
 const ledgerOf = Effect.gen(function* readLedger() {
@@ -209,21 +230,29 @@ describe("@pecunia/bank-sync/d1", () => {
           expect(summary.totalSkipped).toBe(2);
 
           const perProfile = summary.profiles.map((profile) => [
-            profile.profileId,
+            profile.name,
             profile.pagesFetched,
             profile.inserted,
             profile.skipped,
           ]);
 
           expect(perProfile).toEqual([
-            ["wise-profile-101", 2, 5, 1],
-            ["wise-profile-202", 2, 1, 1],
+            ["Demo Person", 2, 5, 1],
+            ["Demo Person (business)", 2, 1, 1],
           ]);
+
+          const profileIds = summary.profiles.map(
+            (profile) => profile.profileId
+          );
+
+          expect(allUuidV7AndDistinct(profileIds)).toBe(true);
+
+          const [personalId, businessId] = profileIds;
 
           const client = yield* SqliteClient;
 
           const profiles = yield* client.query(
-            "SELECT id, kind, name, base_currency FROM profiles ORDER BY id",
+            "SELECT id, kind, name, base_currency FROM profiles ORDER BY name",
             [],
             ProfileRowSchema
           );
@@ -231,35 +260,33 @@ describe("@pecunia/bank-sync/d1", () => {
           expect(profiles).toEqual([
             {
               base_currency: "EUR",
-              id: "wise-profile-101",
+              id: personalId,
               kind: "personal",
               name: "Demo Person",
             },
             {
               base_currency: "EUR",
-              id: "wise-profile-202",
+              id: businessId,
               kind: "business",
               name: "Demo Person (business)",
             },
           ]);
 
-          const members = yield* client.query(
-            "SELECT profile_id, email, role FROM members ORDER BY profile_id",
-            [],
-            MemberRowSchema
-          );
+          const members = yield* membersOf;
 
-          expect(members).toEqual([
-            {
-              email: "owner@example.com",
-              profile_id: "wise-profile-101",
-              role: "owner",
-            },
-            {
-              email: "owner@example.com",
-              profile_id: "wise-profile-202",
-              role: "owner",
-            },
+          const memberIds = members.map((row) => row.id);
+
+          expect(allUuidV7AndDistinct(memberIds)).toBe(true);
+
+          const memberRows = members.map((row) => [
+            row.profile_id,
+            row.email,
+            row.role,
+          ]);
+
+          expect(memberRows).toEqual([
+            [personalId, "owner@example.com", "owner"],
+            [businessId, "owner@example.com", "owner"],
           ]);
 
           const settings = yield* client.query(
@@ -271,48 +298,55 @@ describe("@pecunia/bank-sync/d1", () => {
           expect(settings).toEqual([
             {
               locale: "en-GB",
-              primary_profile_id: "wise-profile-101",
+              primary_profile_id: personalId,
               timezone: "Europe/London",
             },
           ]);
 
           const accounts = yield* client.query(
-            "SELECT id, profile_id, external_id, label FROM provider_accounts WHERE provider_id = 'wise' ORDER BY id",
+            "SELECT id, profile_id, external_id, label FROM provider_accounts WHERE provider_id = 'wise' ORDER BY external_id",
             [],
             AccountRowSchema
           );
 
-          expect(accounts).toEqual([
-            {
-              external_id: "wise-balance-11",
-              id: "wise-account-101-11",
-              label: "Wise EUR",
-              profile_id: "wise-profile-101",
-            },
-            {
-              external_id: "wise-balance-12",
-              id: "wise-account-101-12",
-              label: "Wise Travel (GBP)",
-              profile_id: "wise-profile-101",
-            },
-            {
-              external_id: "wise-balance-21",
-              id: "wise-account-202-21",
-              label: "Wise EUR",
-              profile_id: "wise-profile-202",
-            },
-            {
-              external_id: "wise-balance-22",
-              id: "wise-account-202-22",
-              label: "Wise USD",
-              profile_id: "wise-profile-202",
-            },
+          const accountIdList = accounts.map((row) => row.id);
+
+          expect(allUuidV7AndDistinct(accountIdList)).toBe(true);
+
+          const accountRows = accounts.map((row) => [
+            row.external_id,
+            row.label,
+            row.profile_id,
           ]);
 
+          expect(accountRows).toEqual([
+            ["wise-balance-11", "Wise EUR", personalId],
+            ["wise-balance-12", "Wise Travel (GBP)", personalId],
+            ["wise-balance-21", "Wise EUR", businessId],
+            ["wise-balance-22", "Wise USD", businessId],
+          ]);
+
+          const accountIds = new Map(
+            accounts.map((row) => [row.external_id, row.id])
+          );
+
           const transactions = yield* client.query(
-            "SELECT external_id, provider_account_id, status, direction, source_minor, source_currency, base_minor, base_currency, rate FROM transactions ORDER BY external_id",
+            "SELECT id, external_id, provider_account_id, status, direction, occurred_at, source_minor, source_currency, base_minor, base_currency, rate FROM transactions ORDER BY external_id",
             [],
             TransactionRowSchema
+          );
+
+          const transactionIds = transactions.map((row) => row.id);
+
+          expect(allUuidV7AndDistinct(transactionIds)).toBe(true);
+
+          const stampedAt = transactions.map((row) => [
+            uuidMillisOf(row.id),
+            row.occurred_at,
+          ]);
+
+          expect(stampedAt).toEqual(
+            transactions.map((row) => [row.occurred_at, row.occurred_at])
           );
 
           expect(transactions.map((row) => row.external_id)).toEqual([
@@ -331,7 +365,7 @@ describe("@pecunia/bank-sync/d1", () => {
           expect(byId.get("wise-activity-p-inflow")).toMatchObject({
             base_minor: 250_000,
             direction: "in",
-            provider_account_id: "wise-account-101-11",
+            provider_account_id: accountIds.get("wise-balance-11"),
             rate: null,
             status: "posted",
           });
@@ -344,7 +378,7 @@ describe("@pecunia/bank-sync/d1", () => {
             base_currency: "EUR",
             base_minor: 1460,
             direction: "out",
-            provider_account_id: "wise-account-101-12",
+            provider_account_id: accountIds.get("wise-balance-12"),
             source_currency: "GBP",
             source_minor: 1250,
           });
@@ -353,7 +387,7 @@ describe("@pecunia/bank-sync/d1", () => {
           expect(byId.get("wise-activity-b-invoice")).toMatchObject({
             base_minor: 100_000,
             direction: "in",
-            provider_account_id: "wise-account-202-21",
+            provider_account_id: accountIds.get("wise-balance-21"),
           });
 
           expect(yield* ledgerOf).toEqual([{ row_count: 6, total: 366_170 }]);
@@ -366,7 +400,7 @@ describe("@pecunia/bank-sync/d1", () => {
     () =>
       withWiseAndD1(
         Effect.gen(function* repeatedSync() {
-          yield* syncWiseToD1(options);
+          const first = yield* syncWiseToD1(options);
 
           const before = yield* ledgerOf;
 
@@ -382,9 +416,12 @@ describe("@pecunia/bank-sync/d1", () => {
             profile.name,
           ]);
 
-          expect(names).toEqual([
-            ["wise-profile-101", "Demo Person"],
-            ["wise-profile-202", "Demo Person (business)"],
+          expect(names).toEqual(
+            first.profiles.map((profile) => [profile.profileId, profile.name])
+          );
+          expect(names.map(([, name]) => name)).toEqual([
+            "Demo Person",
+            "Demo Person (business)",
           ]);
 
           expect(yield* ledgerOf).toEqual(before);
@@ -408,39 +445,31 @@ describe("@pecunia/bank-sync/d1", () => {
             ],
           };
 
-          yield* syncWiseToD1(multiOwner);
+          const synced = yield* syncWiseToD1(multiOwner);
 
           yield* syncWiseToD1(multiOwner);
 
-          const client = yield* SqliteClient;
-
-          const members = yield* client.query(
-            "SELECT profile_id, email, role FROM members ORDER BY profile_id, email",
-            [],
-            MemberRowSchema
+          const [personalId, businessId] = synced.profiles.map(
+            (profile) => profile.profileId
           );
 
-          expect(members).toEqual([
-            {
-              email: "owner@example.com",
-              profile_id: "wise-profile-101",
-              role: "owner",
-            },
-            {
-              email: "partner@example.com",
-              profile_id: "wise-profile-101",
-              role: "owner",
-            },
-            {
-              email: "owner@example.com",
-              profile_id: "wise-profile-202",
-              role: "owner",
-            },
-            {
-              email: "partner@example.com",
-              profile_id: "wise-profile-202",
-              role: "owner",
-            },
+          const members = yield* membersOf;
+
+          const memberIds = members.map((row) => row.id);
+
+          expect(allUuidV7AndDistinct(memberIds)).toBe(true);
+
+          const memberRows = members.map((row) => [
+            row.profile_id,
+            row.email,
+            row.role,
+          ]);
+
+          expect(memberRows).toEqual([
+            [personalId, "owner@example.com", "owner"],
+            [personalId, "partner@example.com", "owner"],
+            [businessId, "owner@example.com", "owner"],
+            [businessId, "partner@example.com", "owner"],
           ]);
         })
       )

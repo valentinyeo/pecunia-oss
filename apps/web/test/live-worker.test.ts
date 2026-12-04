@@ -3,7 +3,7 @@ import type {
   D1DatabaseLike,
   D1PreparedLike,
 } from "@pecunia/database/sqlite-client";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 
 import liveWorker from "../src/live-worker.js";
 
@@ -34,8 +34,17 @@ const origin = "https://pecunia-live.test";
 const send = (request: Request, env = liveEnv) =>
   Effect.promise(() => liveWorker.fetch(request, env));
 
-const readJson = (response: Response) =>
-  Effect.promise((): Promise<unknown> => response.json());
+const ErrorBodySchema = Schema.Struct({
+  error: Schema.String,
+  reason: Schema.optional(Schema.String),
+});
+
+const readErrorBody = (response: Response) =>
+  Effect.promise(() => response.text()).pipe(
+    Effect.flatMap(
+      Schema.decodeUnknownEffect(Schema.fromJsonString(ErrorBodySchema))
+    )
+  );
 
 describe("live Worker", () => {
   it.effect("sends the root to the private workspace at /app", () =>
@@ -63,7 +72,7 @@ describe("live Worker", () => {
         );
 
         expect(response.status).toBe(401);
-        expect(yield* readJson(response)).toMatchObject({
+        expect(yield* readErrorBody(response)).toMatchObject({
           error: "Unauthenticated",
           reason: "missing",
         });
@@ -79,7 +88,7 @@ describe("live Worker", () => {
         );
 
         expect(response.status).toBe(401);
-        expect(yield* readJson(response)).toEqual({
+        expect(yield* readErrorBody(response)).toEqual({
           error: "Unauthenticated",
           reason: "missing",
         });

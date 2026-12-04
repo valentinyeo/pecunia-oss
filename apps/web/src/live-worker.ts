@@ -147,6 +147,15 @@ const sanitizedSummaryOf = (summary: WiseD1SyncSummary) => ({
   totalSkipped: summary.totalSkipped,
 });
 
+type SanitizedWiseSyncSummary = ReturnType<typeof sanitizedSummaryOf>;
+
+interface LiveErrorBody {
+  readonly error: string;
+  readonly reason?: string;
+}
+
+type LiveJsonBody = LiveErrorBody | SanitizedWiseSyncSummary;
+
 const runWiseSync = (bindings: LiveBindings, wiseToken: string) =>
   syncWiseToD1({
     config: { token: Redacted.make(wiseToken) },
@@ -158,7 +167,7 @@ const runWiseSync = (bindings: LiveBindings, wiseToken: string) =>
     )
   );
 
-const jsonResponse = (body: object, status: number): Response =>
+const jsonResponse = (body: LiveJsonBody, status: number): Response =>
   Response.json(body, { status });
 
 const syncWiseResponse = (
@@ -169,10 +178,7 @@ const syncWiseResponse = (
     const accessToken = extractAccessToken(request);
 
     if (accessToken === undefined) {
-      return jsonResponse(
-        { error: "Unauthenticated", reason: "missing" },
-        401
-      );
+      return jsonResponse({ error: "Unauthenticated", reason: "missing" }, 401);
     }
 
     const settings = accessSettingsOf(bindings);
