@@ -71,6 +71,8 @@ const foreignMinorLimit = 1_000_000_000_000;
 
 const RATE_DECIMALS = 12;
 
+const updateProfileNameSql = "UPDATE profiles SET name = ? WHERE id = ?";
+
 const ProfileRowSchema = Schema.Struct({
   base_currency: Schema.String,
   name: Schema.String,
@@ -293,10 +295,7 @@ const ensureProfile = (
 
     const name = yield* freeProfileName(profile, profileId);
 
-    yield* execute("UPDATE profiles SET name = ? WHERE id = ?", [
-      name,
-      profileId,
-    ]);
+    yield* execute(updateProfileNameSql, [name, profileId]);
 
     return { baseCurrency: current.base_currency, name, profileId };
   });
@@ -607,10 +606,7 @@ const roundedRateOf = (rate: number): Option.Option<number> => {
     : Option.none();
 };
 
-const rateUnavailable = (
-  pair: RatePair,
-  detail: string
-): ProviderUnavailable =>
+const rateUnavailable = (pair: RatePair, detail: string): ProviderUnavailable =>
   new ProviderUnavailable({
     reason: `Wise rate ${pair.source}->${pair.target}: ${detail}`,
   });

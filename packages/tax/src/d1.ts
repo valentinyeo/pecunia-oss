@@ -218,31 +218,23 @@ const ensureTaxProfile = (
     return taxProfileId;
   });
 
+const writtenOffColumns = (reason: string): ObligationColumns => ({
+  booksStatus: "",
+  status: "written_off",
+  writeOffReason: reason,
+});
+
+const estimatedColumns = (booksStatus: string): ObligationColumns => ({
+  booksStatus,
+  status: "estimated",
+  writeOffReason: null,
+});
+
 const columnsOf = (declaration: DueDeclaration): ObligationColumns =>
   Match.value(declaration.status).pipe(
-    Match.tag(
-      "WrittenOff",
-      (status): ObligationColumns => ({
-        booksStatus: "",
-        status: "written_off",
-        writeOffReason: status.reason,
-      })
-    ),
-    Match.tag(
-      "Estimated",
-      (status): ObligationColumns => ({
-        booksStatus: status.booksStatus,
-        status: "estimated",
-        writeOffReason: null,
-      })
-    ),
-    Match.orElse(
-      (): ObligationColumns => ({
-        booksStatus: "",
-        status: "estimated",
-        writeOffReason: null,
-      })
-    )
+    Match.tag("WrittenOff", (status) => writtenOffColumns(status.reason)),
+    Match.tag("Estimated", (status) => estimatedColumns(status.booksStatus)),
+    Match.orElse(() => estimatedColumns(""))
   );
 
 const storedKeyOf = (
