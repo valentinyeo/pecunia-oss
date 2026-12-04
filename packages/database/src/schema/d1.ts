@@ -310,6 +310,9 @@ export const ProviderAccounts = sqliteTable(
   "provider_accounts",
   {
     archivedAt: integer("archived_at"),
+    balanceCurrency: text("balance_currency"),
+    balanceMinor: integer("balance_minor"),
+    balanceUpdatedAt: integer("balance_updated_at"),
     createdAt: integer("created_at").notNull(),
     credentialKey: text("credential_key"),
     externalId: text("external_id").notNull(),
@@ -339,9 +342,12 @@ export const ProviderAccounts = sqliteTable(
     index("provider_accounts_profile_idx").on(table.profileId),
     ...integerChecks("provider_accounts", [
       table.archivedAt,
+      table.balanceMinor,
+      table.balanceUpdatedAt,
       table.createdAt,
       table.lastSyncedAt,
     ]),
+    ...currencyCodeChecks("provider_accounts", [table.balanceCurrency]),
     ...dateOnlyChecks("provider_accounts", [table.syncStartDate]),
     check(
       "provider_accounts_kind_check",

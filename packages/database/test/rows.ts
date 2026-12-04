@@ -502,7 +502,13 @@ export const integerCases: readonly IntegerCase[] = [
     table: "profiles",
   },
   {
-    columns: ["archived_at", "created_at", "last_synced_at"],
+    columns: [
+      "archived_at",
+      "balance_minor",
+      "balance_updated_at",
+      "created_at",
+      "last_synced_at",
+    ],
     row: checkAccountRow,
     table: "provider_accounts",
   },
@@ -653,6 +659,11 @@ export const currencyCases: readonly CurrencyCase[] = [
     table: "invoice_documents",
   },
   { columns: ["base_currency"], row: checkProfileRow, table: "profiles" },
+  {
+    columns: ["balance_currency"],
+    row: checkAccountRow,
+    table: "provider_accounts",
+  },
   {
     columns: ["base_currency", "typical_currency"],
     row: subscriptionRow,

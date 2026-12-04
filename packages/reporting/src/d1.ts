@@ -58,8 +58,8 @@ const PayeeRowSchema = Schema.Struct({
 });
 
 const AccountBalanceRowSchema = Schema.Struct({
+  balance_currency: CurrencyCodeSchema,
   balance_minor: Schema.Int,
-  base_currency: CurrencyCodeSchema,
   id: Schema.String,
   kind: Schema.String,
   label: Schema.String,
@@ -383,23 +383,31 @@ export const d1ReportSourceLayer = (
                  pa.id,
                  pa.label,
                  pa.kind,
-                 p.base_currency,
-                 COALESCE(
-                   SUM(
-                     CASE
-                       WHEN t.status = 'posted' AND t.direction = 'in' THEN t.base_minor
-                       WHEN t.status = 'posted' AND t.direction = 'out' THEN -t.base_minor
-                       ELSE 0
-                     END
-                   ),
-                   0
-                 ) AS balance_minor
+                 CASE
+                   WHEN pa.balance_minor IS NOT NULL AND pa.balance_currency IS NOT NULL
+                   THEN pa.balance_currency
+                   ELSE p.base_currency
+                 END AS balance_currency,
+                 CASE
+                   WHEN pa.balance_minor IS NOT NULL AND pa.balance_currency IS NOT NULL
+                   THEN pa.balance_minor
+                   ELSE COALESCE(
+                     SUM(
+                       CASE
+                         WHEN t.status = 'posted' AND t.direction = 'in' THEN t.base_minor
+                         WHEN t.status = 'posted' AND t.direction = 'out' THEN -t.base_minor
+                         ELSE 0
+                       END
+                     ),
+                     0
+                   )
+                 END AS balance_minor
                FROM provider_accounts pa
                INNER JOIN profiles p ON p.id = pa.profile_id
                LEFT JOIN transactions t
                  ON t.provider_account_id = pa.id AND t.profile_id = pa.profile_id
                WHERE pa.profile_id = ? AND pa.archived_at IS NULL
-               GROUP BY pa.id, pa.label, pa.kind, p.base_currency
+               GROUP BY pa.id, pa.label, pa.kind, pa.balance_currency, pa.balance_minor, p.base_currency
                ORDER BY pa.label ASC, pa.id ASC`,
               [profileId],
               AccountBalanceRowSchema
@@ -412,7 +420,7 @@ export const d1ReportSourceLayer = (
               Schema.decodeEffect(AccountBalanceSchema)({
                 accountId: row.id,
                 balance: {
-                  currency: row.base_currency,
+                  currency: row.balance_currency,
                   minor: row.balance_minor,
                 },
                 kind: row.kind === "investment" ? "brokerage" : "current",

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import { openMigratedSqliteLayer } from "@pecunia/database/node-sqlite";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
-import { Effect, Redacted, Schema } from "effect";
+import { Clock, Effect, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { TestClock } from "effect/testing";
 
 import { syncWiseToD1 } from "../src/d1.js";
 import type { WiseD1SyncOptions } from "../src/d1.js";
@@ -28,8 +29,13 @@ const activity = (overrides: Partial<WiseRawActivity>): WiseRawActivity => ({
   ...overrides,
 });
 
-const balance = (id: number, currency: string, name: string | null) => ({
-  amount: { currency, value: "100.00" },
+const balance = (
+  id: number,
+  currency: string,
+  name: string | null,
+  value = "100.00"
+) => ({
+  amount: { currency, value },
   currency,
   id,
   name,
@@ -171,25 +177,58 @@ const rateResponseOf = (url: URL): Response => {
   return Response.json([{ rate, source, target, time: rateTime }]);
 };
 
-const responseOf = (url: URL): Response => {
+const responseOf = (
+  routes: ReadonlyMap<string, unknown>,
+  url: URL
+): Response => {
   if (url.pathname === "/v1/rates") {
     return rateResponseOf(url);
   }
 
-  return Response.json(wiseResponses.get(routeOf(url)) ?? null);
+  return Response.json(routes.get(routeOf(url)) ?? null);
 };
 
-const fakeWise = HttpClient.make((request, url) =>
-  Effect.succeed(HttpClientResponse.fromWeb(request, responseOf(url)))
-);
+const fakeWiseOf = (routes: ReadonlyMap<string, unknown>, seen: URL[] = []) =>
+  HttpClient.make((request, url) =>
+    Effect.sync(() => {
+      seen.push(url);
+
+      return HttpClientResponse.fromWeb(request, responseOf(routes, url));
+    })
+  );
 
 const withWiseAndD1 = <A, E>(
   effect: Effect.Effect<A, E, HttpClient.HttpClient | SqliteClient>
 ): Effect.Effect<A, E> =>
   Effect.provide(
-    Effect.provideService(effect, HttpClient.HttpClient, fakeWise),
+    Effect.provideService(
+      effect,
+      HttpClient.HttpClient,
+      fakeWiseOf(wiseResponses)
+    ),
     openMigratedSqliteLayer()
   );
+
+const withD1 = <A, E>(
+  effect: Effect.Effect<A, E, SqliteClient>
+): Effect.Effect<A, E> => Effect.provide(effect, openMigratedSqliteLayer());
+
+const syncAgainst = (routes: ReadonlyMap<string, unknown>, seen: URL[] = []) =>
+  Effect.provideService(
+    syncWiseToD1(options),
+    HttpClient.HttpClient,
+    fakeWiseOf(routes, seen)
+  );
+
+const personalWise = (
+  balances: readonly ReturnType<typeof balance>[],
+  activities: readonly WiseRawActivity[]
+): ReadonlyMap<string, unknown> =>
+  new Map<string, unknown>([
+    ["/v2/profiles#", [{ fullName: "Demo Person", id: 101, type: "PERSONAL" }]],
+    ["/v4/profiles/101/balances#", balances],
+    ["/v1/profiles/101/activities#", { activities, cursor: null }],
+  ]);
 
 const ProfileRowSchema = Schema.Struct({
   base_currency: Schema.String,
@@ -230,6 +269,25 @@ const TransactionRowSchema = Schema.Struct({
   source_currency: Schema.String,
   source_minor: Schema.Int,
   status: Schema.String,
+});
+
+const BalanceRowSchema = Schema.Struct({
+  balance_currency: Schema.NullOr(Schema.String),
+  balance_minor: Schema.NullOr(Schema.Int),
+  balance_updated_at: Schema.NullOr(Schema.Int),
+  external_id: Schema.String,
+});
+
+const BookedRowSchema = Schema.Struct({
+  base_currency: Schema.String,
+  base_minor: Schema.Int,
+  direction: Schema.String,
+  external_id: Schema.String,
+  provider_account_id: Schema.String,
+  rate: Schema.NullOr(Schema.Number),
+  rate_as_of: Schema.NullOr(Schema.String),
+  source_currency: Schema.String,
+  source_minor: Schema.Int,
 });
 
 const LedgerRowSchema = Schema.Struct({
@@ -274,6 +332,23 @@ const ledgerOf = Effect.gen(function* readLedger() {
   );
 });
 
+const balancesOf = Effect.gen(function* readBalances() {
+  const client = yield* SqliteClient;
+
+  return yield* client.query(
+    "SELECT external_id, balance_minor, balance_currency, balance_updated_at FROM provider_accounts WHERE provider_id = 'wise' ORDER BY external_id",
+    [],
+    BalanceRowSchema
+  );
+});
+
+const activitiesPath = "/v1/profiles/101/activities";
+
+const sinceOf = (seen: readonly URL[]): readonly (string | null)[] =>
+  seen.flatMap((url) =>
+    url.pathname === activitiesPath ? [url.searchParams.get("since")] : []
+  );
+
 const ratesOf = Effect.gen(function* readRates() {
   const client = yield* SqliteClient;
 
@@ -294,9 +369,9 @@ describe("@pecunia/bank-sync/d1", () => {
 
           expect(summary.profiles.length).toBe(3);
           expect(summary.totalAccounts).toBe(5);
-          expect(summary.totalInserted).toBe(7);
+          expect(summary.totalInserted).toBe(8);
           expect(summary.totalDuplicates).toBe(0);
-          expect(summary.totalSkipped).toBe(2);
+          expect(summary.totalSkipped).toBe(1);
 
           const perProfile = summary.profiles.map((profile) => [
             profile.name,
@@ -307,7 +382,7 @@ describe("@pecunia/bank-sync/d1", () => {
 
           expect(perProfile).toEqual([
             ["Demo Person", 2, 5, 1],
-            ["Demo Person (business)", 2, 1, 1],
+            ["Demo Person (business)", 2, 2, 0],
             ["Example Ltd", 1, 1, 0],
           ]);
 
@@ -429,6 +504,7 @@ describe("@pecunia/bank-sync/d1", () => {
 
           expect(transactions.map((row) => row.external_id)).toEqual([
             "wise-activity-b-invoice",
+            "wise-activity-b-usd-only",
             "wise-activity-c-supplier",
             "wise-activity-p-cafe",
             "wise-activity-p-grocer",
@@ -468,13 +544,22 @@ describe("@pecunia/bank-sync/d1", () => {
             direction: "in",
             provider_account_id: accountIds.get("wise-balance-21"),
           });
+          expect(byId.get("wise-activity-b-usd-only")).toMatchObject({
+            base_currency: "EUR",
+            base_minor: 25_719,
+            direction: "in",
+            provider_account_id: accountIds.get("wise-balance-22"),
+            rate: 0.857316204987,
+            source_currency: "USD",
+            source_minor: 30_000,
+          });
           expect(byId.get("wise-activity-c-supplier")).toMatchObject({
             base_minor: 2500,
             direction: "out",
             provider_account_id: accountIds.get("wise-balance-31"),
           });
 
-          expect(yield* ledgerOf).toEqual([{ row_count: 7, total: 368_670 }]);
+          expect(yield* ledgerOf).toEqual([{ row_count: 8, total: 394_389 }]);
         })
       )
   );
@@ -492,8 +577,8 @@ describe("@pecunia/bank-sync/d1", () => {
 
           expect(second.profiles.length).toBe(3);
           expect(second.totalInserted).toBe(0);
-          expect(second.totalDuplicates).toBe(7);
-          expect(second.totalSkipped).toBe(2);
+          expect(second.totalDuplicates).toBe(8);
+          expect(second.totalSkipped).toBe(1);
           expect(second.totalAccounts).toBe(5);
 
           const names = second.profiles.map((profile) => [
@@ -511,7 +596,7 @@ describe("@pecunia/bank-sync/d1", () => {
           ]);
 
           expect(yield* ledgerOf).toEqual(before);
-          expect(before).toEqual([{ row_count: 7, total: 368_670 }]);
+          expect(before).toEqual([{ row_count: 8, total: 394_389 }]);
         })
       )
   );
@@ -647,6 +732,194 @@ describe("@pecunia/bank-sync/d1", () => {
           yield* syncWiseToD1(options);
 
           expect(yield* ratesOf).toEqual(first);
+        })
+      )
+  );
+
+  it.effect(
+    "stores the balance Wise reports on each account and replaces it on the next sync so the overview shows the real amount",
+    () =>
+      withD1(
+        Effect.gen(function* balanceSync() {
+          const firstAt = yield* Clock.currentTimeMillis;
+
+          yield* syncAgainst(
+            personalWise(
+              [
+                balance(11, "EUR", null, "2500.00"),
+                balance(12, "GBP", "Travel", "80.00"),
+              ],
+              []
+            )
+          );
+
+          expect(yield* balancesOf).toEqual([
+            {
+              balance_currency: "EUR",
+              balance_minor: 250_000,
+              balance_updated_at: firstAt,
+              external_id: "wise-balance-11",
+            },
+            {
+              balance_currency: "GBP",
+              balance_minor: 8000,
+              balance_updated_at: firstAt,
+              external_id: "wise-balance-12",
+            },
+          ]);
+
+          yield* TestClock.adjust("1 minute");
+
+          yield* syncAgainst(
+            personalWise(
+              [
+                balance(11, "EUR", null, "2450.00"),
+                balance(12, "GBP", "Travel", "75.50"),
+              ],
+              []
+            )
+          );
+
+          expect(yield* balancesOf).toEqual([
+            {
+              balance_currency: "EUR",
+              balance_minor: 245_000,
+              balance_updated_at: firstAt + 60_000,
+              external_id: "wise-balance-11",
+            },
+            {
+              balance_currency: "GBP",
+              balance_minor: 7550,
+              balance_updated_at: firstAt + 60_000,
+              external_id: "wise-balance-12",
+            },
+          ]);
+        })
+      )
+  );
+
+  it.effect(
+    "books foreign cashback, a split card payment and an unheld currency at the live Wise rate, skipping only a currency Wise cannot price",
+    () =>
+      withD1(
+        Effect.gen(function* foreignSync() {
+          const routes = personalWise(
+            [balance(11, "EUR", null), balance(12, "GBP", "Travel")],
+            [
+              activity({
+                id: "p-cashback",
+                primaryAmount: "<positive>+ 0.04 GBP</positive>",
+                title: "Wise",
+                type: "CARD_CASHBACK",
+              }),
+              activity({
+                id: "p-split",
+                primaryAmount: "5 GBP",
+                secondaryAmount: "GBP, USD, EUR",
+                title: "Demo Shop",
+              }),
+              activity({
+                id: "p-unheld",
+                primaryAmount: "3.00 USD",
+                title: "Demo Kiosk",
+              }),
+              activity({
+                id: "p-unpriced",
+                primaryAmount: "10.00 NOK",
+                title: "Demo Ferry",
+              }),
+            ]
+          );
+
+          const first = yield* syncAgainst(routes);
+
+          expect(first.totalInserted).toBe(3);
+          expect(first.totalSkipped).toBe(1);
+
+          const client = yield* SqliteClient;
+
+          const [eurAccount, gbpAccount] = yield* client.query(
+            "SELECT id FROM provider_accounts WHERE external_id IN ('wise-balance-11', 'wise-balance-12') ORDER BY external_id",
+            [],
+            Schema.Struct({ id: Schema.String })
+          );
+
+          const booked = yield* client.query(
+            "SELECT external_id, provider_account_id, direction, source_minor, source_currency, base_minor, base_currency, rate, rate_as_of FROM transactions ORDER BY external_id",
+            [],
+            BookedRowSchema
+          );
+
+          expect(booked).toEqual([
+            {
+              base_currency: "EUR",
+              base_minor: 5,
+              direction: "in",
+              external_id: "wise-activity-p-cashback",
+              provider_account_id: gbpAccount?.id,
+              rate: 1.19947,
+              rate_as_of: "2026-11-03",
+              source_currency: "GBP",
+              source_minor: 4,
+            },
+            {
+              base_currency: "EUR",
+              base_minor: 600,
+              direction: "out",
+              external_id: "wise-activity-p-split",
+              provider_account_id: gbpAccount?.id,
+              rate: 1.19947,
+              rate_as_of: "2026-11-03",
+              source_currency: "GBP",
+              source_minor: 500,
+            },
+            {
+              base_currency: "EUR",
+              base_minor: 257,
+              direction: "out",
+              external_id: "wise-activity-p-unheld",
+              provider_account_id: eurAccount?.id,
+              rate: 0.857316204987,
+              rate_as_of: "2026-11-03",
+              source_currency: "USD",
+              source_minor: 300,
+            },
+          ]);
+
+          const second = yield* syncAgainst(routes);
+
+          expect(second.totalInserted).toBe(0);
+          expect(second.totalDuplicates).toBe(3);
+          expect(second.totalSkipped).toBe(1);
+          expect(yield* ledgerOf).toEqual([{ row_count: 3, total: 862 }]);
+        })
+      )
+  );
+
+  it.effect(
+    "asks Wise only for activity from the account sync start date so migrated history is not fetched twice",
+    () =>
+      withD1(
+        Effect.gen(function* startDateSync() {
+          const routes = personalWise([balance(11, "EUR", null)], []);
+
+          const firstSeen: URL[] = [];
+
+          yield* syncAgainst(routes, firstSeen);
+
+          const client = yield* SqliteClient;
+
+          yield* client.execute(
+            "UPDATE provider_accounts SET sync_start_date = ? WHERE provider_id = 'wise'",
+            ["2026-12-05"]
+          );
+
+          const secondSeen: URL[] = [];
+
+          yield* syncAgainst(routes, secondSeen);
+
+          expect(sinceOf(firstSeen)).toEqual([null]);
+          expect(sinceOf(secondSeen)).toEqual(["2026-12-05T00:00:00.000Z"]);
         })
       )
   );

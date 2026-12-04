@@ -335,11 +335,10 @@ const kindOf = (wiseType: string): WiseActivityKind =>
 
 const baseAmountOf = (
   secondary: string | null | undefined
-): Option.Option<WiseParsedAmount | null> =>
-  Option.match(presentText(secondary), {
-    onNone: () => Option.some(null),
-    onSome: parseWiseDisplayAmount,
-  });
+): WiseParsedAmount | null =>
+  Option.getOrNull(
+    Option.flatMap(presentText(secondary), parseWiseDisplayAmount)
+  );
 
 export const normalizeWiseActivity = (
   raw: WiseRawActivity
@@ -347,21 +346,19 @@ export const normalizeWiseActivity = (
   Option.flatMap(
     Option.flatMap(presentText(raw.primaryAmount), parseWiseDisplayAmount),
     (sourceAmount) =>
-      Option.flatMap(baseAmountOf(raw.secondaryAmount), (baseAmount) =>
-        Option.flatMap(DateTime.make(raw.createdOn), (createdOn) =>
-          Schema.decodeOption(WiseNormalizedActivitySchema)({
-            baseAmount,
-            description: stripWiseMarkup(raw.description ?? ""),
-            id: activityIdOf(raw),
-            kind: kindOf(raw.type),
-            merchant: stripWiseMarkup(raw.title ?? ""),
-            occurredAt: raw.createdOn,
-            occurredOn: DateTime.formatIsoDateUtc(createdOn),
-            rawType: raw.type,
-            sourceAmount,
-            status: statusOf(raw.status),
-          })
-        )
+      Option.flatMap(DateTime.make(raw.createdOn), (createdOn) =>
+        Schema.decodeOption(WiseNormalizedActivitySchema)({
+          baseAmount: baseAmountOf(raw.secondaryAmount),
+          description: stripWiseMarkup(raw.description ?? ""),
+          id: activityIdOf(raw),
+          kind: kindOf(raw.type),
+          merchant: stripWiseMarkup(raw.title ?? ""),
+          occurredAt: raw.createdOn,
+          occurredOn: DateTime.formatIsoDateUtc(createdOn),
+          rawType: raw.type,
+          sourceAmount,
+          status: statusOf(raw.status),
+        })
       )
   );
 

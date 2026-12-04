@@ -327,12 +327,28 @@ it.effect("books on the UTC date and falls back to the resource id", () =>
   })
 );
 
+it.effect(
+  "keeps a split card payment whose second amount lists several currencies and books it from the paid amount",
+  () =>
+    Effect.sync(() => {
+      const normalized = normalizeWiseActivity(
+        activity({ primaryAmount: "5 GBP", secondaryAmount: "GBP, USD, EUR" })
+      );
+
+      expect(Option.getOrNull(normalized)).toMatchObject({
+        baseAmount: null,
+        kind: "payment",
+        sourceAmount: outflow("GBP", 500),
+        status: "posted",
+      });
+    })
+);
+
 it.effect("refuses an activity whose amount, date, or id cannot be read", () =>
   Effect.sync(() => {
     const unreadable = [
       activity({ primaryAmount: "a lot GBP" }),
       activity({ primaryAmount: null }),
-      activity({ secondaryAmount: "some EUR" }),
       activity({ createdOn: "yesterday" }),
       activity({ id: "", resource: null }),
     ];

@@ -110,6 +110,12 @@ jobs:
             done
           fi
 
+          balance_column="$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='provider_accounts' AND instr(sql, 'balance_updated_at') > 0")"
+          if [ "$balance_column" = "[]" ]; then
+            echo "Applying account balances migration"
+            quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "packages/database/migrations/d1/20261204231500_account_balances/migration.sql"
+          fi
+
           quiet npx wrangler@4 deploy -c "$deploy_config"
           echo "Worker deployed."
 

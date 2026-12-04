@@ -344,41 +344,6 @@ const scheduledWiseSync = (bindings: LiveBindings, wiseToken: string) =>
     Effect.asVoid
   );
 
-const scheduledFreeAgentSync = (
-  bindings: LiveBindings,
-  secrets: FreeAgentSecrets
-) =>
-  runFreeAgentSync(bindings, secrets).pipe(
-    Effect.matchEffect({
-      onFailure: (failure) =>
-        Effect.logWarning("Scheduled FreeAgent sync failed", failure._tag),
-      onSuccess: (summary) =>
-        Effect.logInfo("Scheduled FreeAgent sync finished", {
-          inserted: summary.inserted,
-          removed: summary.removed,
-          unchanged: summary.unchanged,
-          updated: summary.updated,
-        }),
-    }),
-    Effect.exit,
-    Effect.asVoid
-  );
-
-const scheduledSyncs = (bindings: LiveBindings) =>
-  Effect.gen(function* runScheduledSyncs() {
-    const wiseToken = wiseTokenOf(bindings);
-
-    if (wiseToken !== undefined) {
-      yield* scheduledWiseSync(bindings, wiseToken);
-    }
-
-    const secrets = freeAgentSecretsOf(bindings);
-
-    if (secrets !== undefined) {
-      yield* scheduledFreeAgentSync(bindings, secrets);
-    }
-  });
-
 export default {
   // @effect-diagnostics-next-line asyncFunction:off -- Cloudflare Worker fetch boundary returns a Promise.
   async fetch(request: Request, env: LiveEnv): Promise<Response> {
@@ -433,13 +398,12 @@ export default {
 
     const bindings = decoded.value;
 
-    if (
-      wiseTokenOf(bindings) === undefined &&
-      freeAgentSecretsOf(bindings) === undefined
-    ) {
+    const wiseToken = wiseTokenOf(bindings);
+
+    if (wiseToken === undefined) {
       return;
     }
 
-    ctx.waitUntil(Effect.runPromise(scheduledSyncs(bindings)));
+    ctx.waitUntil(Effect.runPromise(scheduledWiseSync(bindings, wiseToken)));
   },
 };
