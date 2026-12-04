@@ -96,3 +96,41 @@ export {
 export type { WiseFixtureInvalid, WiseRecordedPage } from "./wise.js";
 
 export { wiseRecordedPages } from "./wise-recorded.js";
+
+export {
+  decimalToMinorUnits,
+  fetchWiseActivitiesPage,
+  fetchWiseBalances,
+  fetchWiseProfiles,
+  normalizeWiseActivity,
+  parseWiseDisplayAmount,
+  stripWiseMarkup,
+  wiseActivitiesPageSize,
+  wiseActivitiesToRawPage,
+  WiseActivityKindSchema,
+  WiseActivityStatusSchema,
+  wiseApiBaseUrl,
+  WiseBalanceSchema,
+  WiseDirectionSchema,
+  wiseLiveBankProvider,
+  WiseNormalizedActivitySchema,
+  WiseParsedAmountSchema,
+  WiseProfileKindSchema,
+  WiseProfileSchema,
+  WiseRawActivitySchema,
+} from "./wise-live.js";
+
+export type {
+  WiseActivitiesPage,
+  WiseActivitiesRequest,
+  WiseActivityKind,
+  WiseActivityStatus,
+  WiseBalance,
+  WiseDirection,
+  WiseLiveConfig,
+  WiseNormalizedActivity,
+  WiseParsedAmount,
+  WiseProfile,
+  WiseProfileKind,
+  WiseRawActivity,
+} from "./wise-live.js";
