@@ -30,6 +30,19 @@ export {
 
 export type { DueSource } from "./dues.js";
 
+export { FreeAgentLiveError } from "./freeagent-live-error.js";
+
+export {
+  fetchLiveFreeAgentDues,
+  freeAgentApiBaseUrl,
+} from "./freeagent-live.js";
+
+export type {
+  FreeAgentLiveConfig,
+  FreeAgentLiveSnapshot,
+  FreeAgentYearStart,
+} from "./freeagent-live.js";
+
 export {
   freeAgentTaxBooks,
   parseFreeAgentAnswer,

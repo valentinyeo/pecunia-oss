@@ -602,6 +602,9 @@ importers:
       '@pecunia/subscriptions':
         specifier: workspace:*
         version: link:../../packages/subscriptions
+      '@pecunia/tax':
+        specifier: workspace:*
+        version: link:../../packages/tax
       '@stylexjs/stylex':
         specifier: 0.19.2
         version: 0.19.2
@@ -1584,6 +1587,9 @@ importers:
       '@pecunia/core':
         specifier: workspace:*
         version: link:../core
+      '@pecunia/database':
+        specifier: workspace:*
+        version: link:../database
       '@xstate/effect':
         specifier: 1.0.0-beta.0
         version: 1.0.0-beta.0(@oxlint/plugins@1.93.0)(effect@4.1.4)(xstate@6.0.0-beta.1)

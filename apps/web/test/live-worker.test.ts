@@ -95,6 +95,41 @@ describe("live Worker", () => {
       })
   );
 
+  it.effect(
+    "refuses to run a FreeAgent sync for a caller without an Access token",
+    () =>
+      Effect.gen(function* rejectFreeAgentSync() {
+        const response = yield* send(
+          new Request(`${origin}/app/sync/freeagent`, { method: "POST" })
+        );
+
+        expect(response.status).toBe(401);
+        expect(yield* readErrorBody(response)).toEqual({
+          error: "Unauthenticated",
+          reason: "missing",
+        });
+      })
+  );
+
+  it.effect(
+    "checks the Access token before saying whether FreeAgent is configured",
+    () =>
+      Effect.gen(function* rejectForgedToken() {
+        const response = yield* send(
+          new Request(`${origin}/app/sync/freeagent`, {
+            headers: { "cf-access-jwt-assertion": "not-a-signed-token" },
+            method: "POST",
+          })
+        );
+
+        expect(response.status).toBe(401);
+        expect(yield* readErrorBody(response)).toEqual({
+          error: "Unauthenticated",
+          reason: "malformed",
+        });
+      })
+  );
+
   it.effect("fails closed when the Access audience binding is missing", () =>
     Effect.gen(function* missingBindings() {
       const response = yield* send(new Request(`${origin}/app/rpc`), {
