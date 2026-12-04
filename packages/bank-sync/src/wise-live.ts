@@ -85,6 +85,7 @@ export type WiseNormalizedActivity = typeof WiseNormalizedActivitySchema.Type;
 const OptionalTextSchema = Schema.optional(Schema.NullOr(Schema.String));
 
 const WiseRawProfileSchema = Schema.Struct({
+  businessName: OptionalTextSchema,
   details: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
@@ -94,8 +95,10 @@ const WiseRawProfileSchema = Schema.Struct({
       })
     )
   ),
+  firstName: OptionalTextSchema,
   fullName: OptionalTextSchema,
   id: Schema.Int.check(Schema.isGreaterThan(0)),
+  lastName: OptionalTextSchema,
   type: Schema.String,
 });
 
@@ -362,10 +365,42 @@ export const normalizeWiseActivity = (
       )
   );
 
-const profileNameOf = (raw: WiseRawProfile): string =>
-  raw.fullName ??
-  raw.details?.name ??
-  [raw.details?.firstName ?? "", raw.details?.lastName ?? ""].join(" ").trim();
+const firstPresent = (
+  candidates: readonly (string | null | undefined)[]
+): string => {
+  for (const candidate of candidates) {
+    const trimmed = candidate?.trim() ?? "";
+
+    if (trimmed !== "") {
+      return trimmed;
+    }
+  }
+
+  return "";
+};
+
+const profileNameOf = (raw: WiseRawProfile): string => {
+  const combinedName = [
+    raw.firstName ?? raw.details?.firstName ?? "",
+    raw.lastName ?? raw.details?.lastName ?? "",
+  ]
+    .join(" ")
+    .trim();
+
+  return raw.type.toLowerCase() === "business"
+    ? firstPresent([
+        raw.businessName,
+        raw.details?.name,
+        raw.fullName,
+        combinedName,
+      ])
+    : firstPresent([
+        raw.fullName,
+        combinedName,
+        raw.details?.name,
+        raw.businessName,
+      ]);
+};
 
 const normalizeProfile = (raw: WiseRawProfile): Option.Option<WiseProfile> =>
   Schema.decodeUnknownOption(WiseProfileSchema)({
@@ -452,7 +487,7 @@ export const fetchWiseProfiles = (
     const profiles = yield* getWise(
       config,
       what,
-      `${baseUrlOf(config)}/v1/profiles`,
+      `${baseUrlOf(config)}/v2/profiles`,
       decodeProfiles
     );
 

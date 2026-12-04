@@ -44,9 +44,6 @@ jobs:
           PECUNIA_LIVE_ACCESS_TEAM: ${{ secrets.PECUNIA_LIVE_ACCESS_TEAM }}
           PECUNIA_LIVE_ACCESS_AUD: ${{ secrets.PECUNIA_LIVE_ACCESS_AUD }}
           PECUNIA_LIVE_WISE_API_TOKEN: ${{ secrets.PECUNIA_LIVE_WISE_API_TOKEN }}
-          PECUNIA_LIVE_FREEAGENT_CLIENT_ID: ${{ secrets.PECUNIA_LIVE_FREEAGENT_CLIENT_ID }}
-          PECUNIA_LIVE_FREEAGENT_CLIENT_SECRET: ${{ secrets.PECUNIA_LIVE_FREEAGENT_CLIENT_SECRET }}
-          PECUNIA_LIVE_FREEAGENT_REFRESH_TOKEN: ${{ secrets.PECUNIA_LIVE_FREEAGENT_REFRESH_TOKEN }}
           PECUNIA_LIVE_OWNER_EMAILS: ${{ secrets.PECUNIA_LIVE_OWNER_EMAILS }}
           PECUNIA_LIVE_ACCESS_CLIENT_ID: ${{ secrets.PECUNIA_LIVE_ACCESS_CLIENT_ID }}
           PECUNIA_LIVE_ACCESS_CLIENT_SECRET: ${{ secrets.PECUNIA_LIVE_ACCESS_CLIENT_SECRET }}
@@ -130,15 +127,6 @@ jobs:
           if [ -n "$PECUNIA_LIVE_OWNER_EMAILS" ]; then
             put_secret OWNER_EMAILS "$PECUNIA_LIVE_OWNER_EMAILS"
           fi
-          if [ -n "$PECUNIA_LIVE_FREEAGENT_CLIENT_ID" ]; then
-            put_secret FREEAGENT_CLIENT_ID "$PECUNIA_LIVE_FREEAGENT_CLIENT_ID"
-          fi
-          if [ -n "$PECUNIA_LIVE_FREEAGENT_CLIENT_SECRET" ]; then
-            put_secret FREEAGENT_CLIENT_SECRET "$PECUNIA_LIVE_FREEAGENT_CLIENT_SECRET"
-          fi
-          if [ -n "$PECUNIA_LIVE_FREEAGENT_REFRESH_TOKEN" ]; then
-            put_secret FREEAGENT_REFRESH_TOKEN "$PECUNIA_LIVE_FREEAGENT_REFRESH_TOKEN"
-          fi
           echo "Worker secrets uploaded."
 
           anonymous_status=000
@@ -205,67 +193,6 @@ jobs:
           fi
           sync_counts second
 
-          freeagent_configured=0
-          if [ -n "$PECUNIA_LIVE_FREEAGENT_CLIENT_ID" ] && [ -n "$PECUNIA_LIVE_FREEAGENT_CLIENT_SECRET" ] && [ -n "$PECUNIA_LIVE_FREEAGENT_REFRESH_TOKEN" ]; then
-            freeagent_configured=1
-          fi
-
-          error_body() {
-            node -e '
-              let body = {};
-              try {
-                body = JSON.parse(require("fs").readFileSync("live-response.json", "utf8"));
-              } catch {}
-              const error = typeof body?.error === "string" ? body.error : "unknown";
-              const reason = typeof body?.reason === "string" ? body.reason : "none";
-              console.error(`Response error: ${error} (reason: ${reason}).`);
-            '
-          }
-
-          freeagent_counts() {
-            node -e '
-              const summary = JSON.parse(require("fs").readFileSync("live-response.json", "utf8"));
-              const counts = {
-                inserted: summary.inserted,
-                profileKind: summary.profileKind,
-                removed: summary.removed,
-                returnsCount: summary.returnsCount,
-                totalObligations: summary.totalObligations,
-                unchanged: summary.unchanged,
-                updated: summary.updated,
-              };
-              console.log(`FreeAgent sync ${process.argv[1]}: ${JSON.stringify(counts)}`);
-              const failures = [];
-              if (process.argv[1] === "first" && !(summary.totalObligations >= 1)) {
-                failures.push("totalObligations < 1");
-              }
-              if (
-                process.argv[1] === "second" &&
-                (summary.inserted !== 0 || summary.updated !== 0 || summary.removed !== 0)
-              ) {
-                failures.push("second sync changed stored dues");
-              }
-              if (failures.length > 0) {
-                console.error(`FreeAgent sync ${process.argv[1]} failed: ${failures.join(", ")}`);
-                process.exit(1);
-              }
-            ' "$1"
-          }
-
-          if [ "$freeagent_configured" = "1" ]; then
-            for run in first second; do
-              freeagent_status="$(access_post /app/sync/freeagent '{}')"
-              if [ "$freeagent_status" != "200" ]; then
-                echo "The $run FreeAgent sync returned HTTP $freeagent_status." >&2
-                error_body
-                exit 1
-              fi
-              freeagent_counts "$run"
-            done
-          else
-            echo "FreeAgent sync skipped: set the PECUNIA_LIVE_FREEAGENT_* repository secrets to sync Self Assessment dues."
-          fi
-
           rpc_status="$(access_post /app/rpc '{"_tag":"Request","id":"1","tag":"readSetup","payload":{},"headers":[]}')"
           if [ "$rpc_status" != "200" ]; then
             echo "readSetup over /app/rpc returned HTTP $rpc_status." >&2
@@ -292,7 +219,6 @@ jobs:
             }
           ')"
 
-          profiles_with_tax_owed=0
           while read -r -u 3 profile_id profile_kind; do
             dashboard_request="$(PROFILE_ID="$profile_id" node -e '
               process.stdout.write(JSON.stringify({
@@ -308,7 +234,7 @@ jobs:
               echo "readDashboard over /app/rpc returned HTTP $dashboard_status for the $profile_kind profile." >&2
               exit 1
             fi
-            has_tax_owed="$(PROFILE_KIND="$profile_kind" node -e '
+            PROFILE_KIND="$profile_kind" node -e '
               const parsed = JSON.parse(require("fs").readFileSync("live-response.json", "utf8"));
               const messages = Array.isArray(parsed) ? parsed : [parsed];
               const exit = messages.find((message) => message && message._tag === "Exit");
@@ -325,21 +251,13 @@ jobs:
                 accounts: dashboard?.balance?.accounts?.length,
                 dailySpend: dashboard?.dailySpend?.length,
                 recentPayments: dashboard?.recentPayments?.length,
-                hasTaxOwed: Boolean(dashboard?.taxOwed?.minor > 0),
               };
-              console.error(`readDashboard counts: ${JSON.stringify(counts)}`);
+              console.log(`readDashboard counts: ${JSON.stringify(counts)}`);
               if (!(counts.accounts >= 1)) {
                 console.error(`readDashboard returned no accounts for the ${profileKind} profile.`);
                 process.exit(1);
               }
-              process.stdout.write(counts.hasTaxOwed ? "1" : "0");
-            ')"
-            profiles_with_tax_owed=$((profiles_with_tax_owed + has_tax_owed))
+            '
           done 3<<< "$profile_lines"
 
-          if [ "$freeagent_configured" = "1" ] && [ "$profiles_with_tax_owed" -lt 1 ]; then
-            echo "readDashboard shows no tax owed on any profile after the FreeAgent sync." >&2
-            exit 1
-          fi
-
-          echo "Private live Worker deployed: Access blocks anonymous visitors, Wise and FreeAgent syncs are idempotent, readSetup returns profiles, and readDashboard renders every profile." >> "$GITHUB_STEP_SUMMARY"
+          echo "Private live Worker deployed: Access blocks anonymous visitors, Wise sync is idempotent, readSetup returns profiles, and readDashboard renders every profile." >> "$GITHUB_STEP_SUMMARY"

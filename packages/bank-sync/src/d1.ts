@@ -222,9 +222,12 @@ const deterministicUuidV7 = (
 const profileIdOf = (profile: WiseProfile): Effect.Effect<string> =>
   deterministicUuidV7(WISE_ENTITY_EPOCH_MS, `wise-profile:${profile.id}`);
 
+const fallbackProfileNameOf = (profile: WiseProfile): string =>
+  `Wise ${profile.kind} ${profile.id}`;
+
 const nameCandidatesOf = (profile: WiseProfile): readonly string[] => {
   const trimmed = profile.name.trim();
-  const name = trimmed === "" ? `Wise ${profile.kind} ${profile.id}` : trimmed;
+  const name = trimmed === "" ? fallbackProfileNameOf(profile) : trimmed;
 
   return [name, `${name} (${profile.kind})`, `${name} (Wise ${profile.id})`];
 };
@@ -265,7 +268,22 @@ const ensureProfile = (
       ProfileRowSchema
     );
 
-    if (current !== undefined) {
+    if (current === undefined) {
+      const name = yield* freeProfileName(profile, profileId);
+
+      yield* execute(
+        "INSERT INTO profiles (id, kind, name, base_currency, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+        [profileId, profile.kind, name, baseCurrency, now]
+      );
+
+      return { baseCurrency, name, profileId };
+    }
+
+    const keepsName =
+      current.name !== fallbackProfileNameOf(profile) ||
+      profile.name.trim() === "";
+
+    if (keepsName) {
       return {
         baseCurrency: current.base_currency,
         name: current.name,
@@ -275,12 +293,12 @@ const ensureProfile = (
 
     const name = yield* freeProfileName(profile, profileId);
 
-    yield* execute(
-      "INSERT INTO profiles (id, kind, name, base_currency, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
-      [profileId, profile.kind, name, baseCurrency, now]
-    );
+    yield* execute("UPDATE profiles SET name = ? WHERE id = ?", [
+      name,
+      profileId,
+    ]);
 
-    return { baseCurrency, name, profileId };
+    return { baseCurrency: current.base_currency, name, profileId };
   });
 
 const ownerEmailsOf = (options: WiseD1SyncOptions): readonly string[] => {

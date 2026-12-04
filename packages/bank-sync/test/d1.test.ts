@@ -37,10 +37,21 @@ const balance = (id: number, currency: string, name: string | null) => ({
 
 const wiseResponses = new Map<string, unknown>([
   [
-    "/v1/profiles#",
+    "/v2/profiles#",
     [
       { fullName: "Demo Person", id: 101, type: "PERSONAL" },
-      { details: { name: "Demo Person" }, id: 202, type: "BUSINESS" },
+      {
+        businessName: "Demo Person",
+        fullName: "Demo Person",
+        id: 202,
+        type: "BUSINESS",
+      },
+      {
+        businessName: "Example Ltd",
+        fullName: "Demo Person",
+        id: 303,
+        type: "BUSINESS",
+      },
     ],
   ],
   [
@@ -51,6 +62,7 @@ const wiseResponses = new Map<string, unknown>([
     "/v4/profiles/202/balances#",
     [balance(21, "EUR", null), balance(22, "USD", null)],
   ],
+  ["/v4/profiles/303/balances#", [balance(31, "EUR", null)]],
   [
     "/v1/profiles/101/activities#",
     {
@@ -120,6 +132,19 @@ const wiseResponses = new Map<string, unknown>([
     },
   ],
   ["/v1/profiles/202/activities#loop", { activities: [], cursor: "loop" }],
+  [
+    "/v1/profiles/303/activities#",
+    {
+      activities: [
+        activity({
+          id: "c-supplier",
+          primaryAmount: "25.00 EUR",
+          title: "Demo Supplier",
+        }),
+      ],
+      cursor: null,
+    },
+  ],
 ]);
 
 const wiseRates = new Map<string, number>([
@@ -269,8 +294,9 @@ describe("@pecunia/bank-sync/d1", () => {
         Effect.gen(function* firstSync() {
           const summary = yield* syncWiseToD1(options);
 
-          expect(summary.totalAccounts).toBe(4);
-          expect(summary.totalInserted).toBe(6);
+          expect(summary.profiles.length).toBe(3);
+          expect(summary.totalAccounts).toBe(5);
+          expect(summary.totalInserted).toBe(7);
           expect(summary.totalDuplicates).toBe(0);
           expect(summary.totalSkipped).toBe(2);
 
@@ -284,6 +310,7 @@ describe("@pecunia/bank-sync/d1", () => {
           expect(perProfile).toEqual([
             ["Demo Person", 2, 5, 1],
             ["Demo Person (business)", 2, 1, 1],
+            ["Example Ltd", 1, 1, 0],
           ]);
 
           const profileIds = summary.profiles.map(
@@ -292,7 +319,7 @@ describe("@pecunia/bank-sync/d1", () => {
 
           expect(allUuidV7AndDistinct(profileIds)).toBe(true);
 
-          const [personalId, businessId] = profileIds;
+          const [personalId, businessId, companyId] = profileIds;
 
           const client = yield* SqliteClient;
 
@@ -315,6 +342,12 @@ describe("@pecunia/bank-sync/d1", () => {
               kind: "business",
               name: "Demo Person (business)",
             },
+            {
+              base_currency: "EUR",
+              id: companyId,
+              kind: "business",
+              name: "Example Ltd",
+            },
           ]);
 
           const members = yield* membersOf;
@@ -332,6 +365,7 @@ describe("@pecunia/bank-sync/d1", () => {
           expect(memberRows).toEqual([
             [personalId, "owner@example.com", "owner"],
             [businessId, "owner@example.com", "owner"],
+            [companyId, "owner@example.com", "owner"],
           ]);
 
           const settings = yield* client.query(
@@ -369,6 +403,7 @@ describe("@pecunia/bank-sync/d1", () => {
             ["wise-balance-12", "Wise Travel (GBP)", personalId],
             ["wise-balance-21", "Wise EUR", businessId],
             ["wise-balance-22", "Wise USD", businessId],
+            ["wise-balance-31", "Wise EUR", companyId],
           ]);
 
           const accountIds = new Map(
@@ -396,6 +431,7 @@ describe("@pecunia/bank-sync/d1", () => {
 
           expect(transactions.map((row) => row.external_id)).toEqual([
             "wise-activity-b-invoice",
+            "wise-activity-c-supplier",
             "wise-activity-p-cafe",
             "wise-activity-p-grocer",
             "wise-activity-p-inflow",
@@ -434,8 +470,13 @@ describe("@pecunia/bank-sync/d1", () => {
             direction: "in",
             provider_account_id: accountIds.get("wise-balance-21"),
           });
+          expect(byId.get("wise-activity-c-supplier")).toMatchObject({
+            base_minor: 2500,
+            direction: "out",
+            provider_account_id: accountIds.get("wise-balance-31"),
+          });
 
-          expect(yield* ledgerOf).toEqual([{ row_count: 6, total: 366_170 }]);
+          expect(yield* ledgerOf).toEqual([{ row_count: 7, total: 368_670 }]);
         })
       )
   );
@@ -451,10 +492,11 @@ describe("@pecunia/bank-sync/d1", () => {
 
           const second = yield* syncWiseToD1(options);
 
+          expect(second.profiles.length).toBe(3);
           expect(second.totalInserted).toBe(0);
-          expect(second.totalDuplicates).toBe(6);
+          expect(second.totalDuplicates).toBe(7);
           expect(second.totalSkipped).toBe(2);
-          expect(second.totalAccounts).toBe(4);
+          expect(second.totalAccounts).toBe(5);
 
           const names = second.profiles.map((profile) => [
             profile.profileId,
@@ -467,10 +509,62 @@ describe("@pecunia/bank-sync/d1", () => {
           expect(names.map(([, name]) => name)).toEqual([
             "Demo Person",
             "Demo Person (business)",
+            "Example Ltd",
           ]);
 
           expect(yield* ledgerOf).toEqual(before);
-          expect(before).toEqual([{ row_count: 6, total: 366_170 }]);
+          expect(before).toEqual([{ row_count: 7, total: 368_670 }]);
+        })
+      )
+  );
+
+  it.effect(
+    "replaces a generic Wise fallback name with the real profile name but keeps a name the owner chose",
+    () =>
+      withWiseAndD1(
+        Effect.gen(function* renameSync() {
+          const first = yield* syncWiseToD1(options);
+
+          const [personalId, businessId, companyId] = first.profiles.map(
+            (profile) => profile.profileId
+          );
+
+          const client = yield* SqliteClient;
+
+          yield* client.execute("UPDATE profiles SET name = ? WHERE id = ?", [
+            "Wise personal 101",
+            personalId ?? "",
+          ]);
+
+          yield* client.execute("UPDATE profiles SET name = ? WHERE id = ?", [
+            "Demo Holdings",
+            companyId ?? "",
+          ]);
+
+          const second = yield* syncWiseToD1(options);
+
+          const names = second.profiles.map((profile) => [
+            profile.profileId,
+            profile.name,
+          ]);
+
+          expect(names).toEqual([
+            [personalId, "Demo Person"],
+            [businessId, "Demo Person (business)"],
+            [companyId, "Demo Holdings"],
+          ]);
+
+          const stored = yield* client.query(
+            "SELECT id, kind, name, base_currency FROM profiles ORDER BY name",
+            [],
+            ProfileRowSchema
+          );
+
+          expect(stored.map((row) => [row.id, row.name])).toEqual([
+            [companyId, "Demo Holdings"],
+            [personalId, "Demo Person"],
+            [businessId, "Demo Person (business)"],
+          ]);
         })
       )
   );
@@ -494,7 +588,7 @@ describe("@pecunia/bank-sync/d1", () => {
 
           yield* syncWiseToD1(multiOwner);
 
-          const [personalId, businessId] = synced.profiles.map(
+          const [personalId, businessId, companyId] = synced.profiles.map(
             (profile) => profile.profileId
           );
 
@@ -515,6 +609,8 @@ describe("@pecunia/bank-sync/d1", () => {
             [personalId, "partner@example.com", "owner"],
             [businessId, "owner@example.com", "owner"],
             [businessId, "partner@example.com", "owner"],
+            [companyId, "owner@example.com", "owner"],
+            [companyId, "partner@example.com", "owner"],
           ]);
         })
       )

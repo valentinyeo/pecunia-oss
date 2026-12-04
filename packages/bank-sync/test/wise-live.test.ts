@@ -372,8 +372,53 @@ it.effect("fetches profiles with the bearer token and default host", () =>
 
     expect(seen?.authorization).toBe(`Bearer ${demoToken}`);
     expect(seen?.url.origin).toBe("https://api.wise.com");
-    expect(seen?.url.pathname).toBe("/v1/profiles");
+    expect(seen?.url.pathname).toBe("/v2/profiles");
   })
+);
+
+it.effect(
+  "names every v2 profile so a sole trader and a second company both sync",
+  () =>
+    Effect.gen(function* fetchV2Profiles() {
+      const wise = yield* fakeWise(() =>
+        Response.json([
+          {
+            currentState: "VISIBLE",
+            firstName: "Demo",
+            fullName: "Demo Person",
+            id: 101,
+            lastName: "Person",
+            type: "PERSONAL",
+          },
+          {
+            businessName: "Demo Person",
+            currentState: "VISIBLE",
+            fullName: "Demo Person",
+            id: 202,
+            type: "BUSINESS",
+          },
+          {
+            businessName: "Example Ltd",
+            currentState: "VISIBLE",
+            fullName: "Demo Person",
+            id: 303,
+            type: "BUSINESS",
+          },
+        ])
+      );
+
+      const profiles = yield* served(wise, fetchWiseProfiles(config));
+
+      expect(profiles).toEqual([
+        { id: 101, kind: "personal", name: "Demo Person" },
+        { id: 202, kind: "business", name: "Demo Person" },
+        { id: 303, kind: "business", name: "Example Ltd" },
+      ]);
+
+      const [seen] = yield* wise.seen;
+
+      expect(seen?.url.pathname).toBe("/v2/profiles");
+    })
 );
 
 it.effect("fetches standard balances as exact minor units", () =>
