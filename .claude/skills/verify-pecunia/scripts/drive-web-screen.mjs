@@ -30,12 +30,12 @@ const centsOf = (amount) => {
   const digits = amount.replaceAll(/[^0-9.]/gu, "");
 
   if (digits === "") {
-    return undefined;
+    return Number.NaN;
   }
 
   const cents = Math.round(Number(digits) * 100);
 
-  return amount.trim().startsWith("-") ? -cents : cents;
+  return String(amount).trim().startsWith("-") ? -cents : cents;
 };
 
 const settle = (page) => page.waitForTimeout(400);
@@ -204,10 +204,7 @@ const reconciles = ({ accountRows, accountsTotal, netWorth, worthNote }) => {
 
   const cash = centsOf(split.groups.cash);
 
-  const rows = accountRows.reduce(
-    (sum, amount) => sum + (centsOf(amount) ?? Number.NaN),
-    0
-  );
+  const rows = accountRows.reduce((sum, amount) => sum + centsOf(amount), 0);
 
   return (
     centsOf(netWorth) === cash + centsOf(split.groups.invested) &&
@@ -226,7 +223,9 @@ const screens = {
         .slice(1)
         .filter((cells) => cells[1] !== "No aliases yet");
 
-      const kinds = [...new Set(aliases.map((cells) => cells[1]))].toSorted();
+      const kinds = [...new Set(aliases.map((cells) => cells[1]))].toSorted(
+        (left, right) => left.localeCompare(right)
+      );
 
       const form = await openForm(page, "New alias");
 

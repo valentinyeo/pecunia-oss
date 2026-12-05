@@ -227,11 +227,7 @@ export const DashboardPage = Html.component({
           onSuccess: ({ value: room }) =>
             h.div
               .class(sx(pecuniaUiStyles.stackCol))
-              .children(
-                inboxBanner(h, room),
-                controlRoomStrip(h, room),
-                weeklyPulse(h, room)
-              ),
+              .children(inboxBanner(h, room), controlRoomStrip(h, room)),
         }),
         AsyncResult.match(h.queries.dashboard, {
           onFailure: ({ cause }) =>
@@ -544,9 +540,14 @@ export const DashboardPage = Html.component({
                   onFailure: () => null,
                   onInitial: () => null,
                   onSuccess: ({ value: room }) =>
-                    controlRoomGrid(h, room, (profileId) =>
-                      DashboardMessage.ClickedScope({ profileId })
-                    ),
+                    h.div
+                      .class(sx(pecuniaUiStyles.stackCol))
+                      .children(
+                        weeklyPulse(h, room),
+                        controlRoomGrid(h, room, (profileId) =>
+                          DashboardMessage.ClickedScope({ profileId })
+                        )
+                      ),
                 }),
                 h.div
                   .class(sx(pecuniaUiStyles.splitBot))

@@ -545,4 +545,5 @@ export const d1InvestmentsLayer = Layer.mergeAll(
 );
 
 export { refreshLivePricesInD1 } from "./live-prices.js";
+
 export type { LivePriceRefreshSummary } from "./live-prices.js";

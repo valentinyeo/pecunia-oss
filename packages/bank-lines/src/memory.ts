@@ -171,6 +171,7 @@ const updateLine = (
   }
 
   const [nextLine, nextState] = change(line, stateOf(book, line));
+
   const states = new Map<BankLineId, MemoryLineState>([
     ...book.states,
     [lineId, nextState],
