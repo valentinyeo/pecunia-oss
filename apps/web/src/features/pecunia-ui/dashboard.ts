@@ -525,34 +525,30 @@ export const DashboardPage = Html.component({
                 )
               );
 
-            return h.div
-              .class(sx(pecuniaUiStyles.stackCol))
-              .children(
-                h.div
-                  .class(sx(pecuniaUiStyles.splitTop))
-                  .children(
-                    cashflowPanel,
-                    h.div
-                      .class(sx(pecuniaUiStyles.stackCol))
-                      .children(accountsPanel, taxPanel)
+            return h.div.class(sx(pecuniaUiStyles.stackCol)).children(
+              h.div
+                .class(sx(pecuniaUiStyles.splitTop))
+                .children(
+                  cashflowPanel,
+                  h.div
+                    .class(sx(pecuniaUiStyles.stackCol))
+                    .children(accountsPanel, taxPanel)
+                ),
+              AsyncResult.match(h.queries.controlRoom, {
+                onFailure: () => null,
+                onInitial: () => null,
+                onSuccess: ({ value: room }) =>
+                  h.div.class(sx(pecuniaUiStyles.stackCol)).children(
+                    weeklyPulse(h, room),
+                    controlRoomGrid(h, room, (profileId) =>
+                      DashboardMessage.ClickedScope({ profileId })
+                    )
                   ),
-                AsyncResult.match(h.queries.controlRoom, {
-                  onFailure: () => null,
-                  onInitial: () => null,
-                  onSuccess: ({ value: room }) =>
-                    h.div
-                      .class(sx(pecuniaUiStyles.stackCol))
-                      .children(
-                        weeklyPulse(h, room),
-                        controlRoomGrid(h, room, (profileId) =>
-                          DashboardMessage.ClickedScope({ profileId })
-                        )
-                      ),
-                }),
-                h.div
-                  .class(sx(pecuniaUiStyles.splitBot))
-                  .children(paymentsPanel, categoriesPanel)
-              );
+              }),
+              h.div
+                .class(sx(pecuniaUiStyles.splitBot))
+                .children(paymentsPanel, categoriesPanel)
+            );
           },
         })
       ),

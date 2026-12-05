@@ -75,25 +75,23 @@ export const CategoriesMessage = UiSchema.TaggedEnum({
 type CategoriesHtml = Html.H<typeof CategoriesMessage.Type>;
 
 const categoryRow = (h: CategoriesHtml, category: CategoryItem) =>
-  h.tr
-    .key(category.id)
-    .children(
-      h.td.class(sx(pecuniaUiStyles.tableCell)).children(category.name),
-      h.td.class(sx(pecuniaUiStyles.tableCell)).children(category.spendingType),
-      h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-        h.button
-          .attr("type", "button")
-          .attr("aria-pressed", String(category.archived))
-          .class(
-            sx(
-              pecuniaUiStyles.button,
-              category.archived && pecuniaUiStyles.buttonActive
-            )
+  h.tr.key(category.id).children(
+    h.td.class(sx(pecuniaUiStyles.tableCell)).children(category.name),
+    h.td.class(sx(pecuniaUiStyles.tableCell)).children(category.spendingType),
+    h.td.class(sx(pecuniaUiStyles.tableCell)).children(
+      h.button
+        .attr("type", "button")
+        .attr("aria-pressed", String(category.archived))
+        .class(
+          sx(
+            pecuniaUiStyles.button,
+            category.archived && pecuniaUiStyles.buttonActive
           )
-          .on("click", CategoriesMessage.ClickedArchive({ category }))
-          .children(category.archived ? "Archived" : "Archive")
-      )
-    );
+        )
+        .on("click", CategoriesMessage.ClickedArchive({ category }))
+        .children(category.archived ? "Archived" : "Archive")
+    )
+  );
 
 export const CategoriesPage = Html.component({
   message: CategoriesMessage,
@@ -367,19 +365,21 @@ export const CategoriesPage = Html.component({
               .children("Loading category management…"),
           onSuccess: ({ value: studio }) =>
             h.div.class(sx(pecuniaUiStyles.tableCard)).children(
-              h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-                h.h2
-                  .class(sx(styles.sectionTitle))
-                  .children("Manage categories"),
-                h.button
-                  .attr("type", "button")
-                  .attr("aria-expanded", String(model.formOpen))
-                  .class(
-                    sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary)
-                  )
-                  .on("click", CategoriesMessage.ClickedNewCategory())
-                  .children("New category")
-              ),
+              h.div
+                .class(sx(pecuniaUiStyles.actionRow))
+                .children(
+                  h.h2
+                    .class(sx(styles.sectionTitle))
+                    .children("Manage categories"),
+                  h.button
+                    .attr("type", "button")
+                    .attr("aria-expanded", String(model.formOpen))
+                    .class(
+                      sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary)
+                    )
+                    .on("click", CategoriesMessage.ClickedNewCategory())
+                    .children("New category")
+                ),
               model.formOpen
                 ? h.form
                     .attr("aria-label", "New category")
@@ -429,24 +429,28 @@ export const CategoriesPage = Html.component({
                         .children("Save category")
                     )
                 : null,
-              h.table.class(sx(pecuniaUiStyles.table)).children(
-                h.thead.children(
-                  h.tr.children(
-                    h.th
-                      .class(sx(pecuniaUiStyles.tableHeader))
-                      .children("Name"),
-                    h.th
-                      .class(sx(pecuniaUiStyles.tableHeader))
-                      .children("Spending type"),
-                    h.th
-                      .class(sx(pecuniaUiStyles.tableHeader))
-                      .children("Archive")
+              h.table
+                .class(sx(pecuniaUiStyles.table))
+                .children(
+                  h.thead.children(
+                    h.tr.children(
+                      h.th
+                        .class(sx(pecuniaUiStyles.tableHeader))
+                        .children("Name"),
+                      h.th
+                        .class(sx(pecuniaUiStyles.tableHeader))
+                        .children("Spending type"),
+                      h.th
+                        .class(sx(pecuniaUiStyles.tableHeader))
+                        .children("Archive")
+                    )
+                  ),
+                  h.tbody.children(
+                    studio.categories.map((category) =>
+                      categoryRow(h, category)
+                    )
                   )
-                ),
-                h.tbody.children(
-                  studio.categories.map((category) => categoryRow(h, category))
                 )
-              )
             ),
         })
       ),

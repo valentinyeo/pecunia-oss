@@ -172,11 +172,10 @@ const requestQuote = <E>(
 
     const fetched = yield* http.execute(request).pipe(
       Effect.timeout(REQUEST_TIMEOUT),
-      Effect.flatMap(
-        (response): Effect.Effect<Option.Option<Quote>, E> =>
-          response.status >= 200 && response.status <= 299
-            ? decode(response)
-            : Effect.succeed(Option.none<Quote>())
+      Effect.flatMap((response): Effect.Effect<Option.Option<Quote>, E> =>
+        response.status >= 200 && response.status <= 299
+          ? decode(response)
+          : Effect.succeed(Option.none<Quote>())
       ),
       Effect.result
     );
@@ -290,9 +289,7 @@ const resolveCrypto = (
 
     const geckoId = COINGECKO_IDS.get(base);
 
-    const quote = Option.isSome(yahoo)
-      ? yahoo
-      : yield* geckoFallback(geckoId);
+    const quote = Option.isSome(yahoo) ? yahoo : yield* geckoFallback(geckoId);
 
     return quote.pipe(
       Option.match({

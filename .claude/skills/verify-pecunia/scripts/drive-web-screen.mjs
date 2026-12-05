@@ -332,8 +332,7 @@ const screens = {
       const rows = tables.flat();
 
       const bitcoin =
-        rows.find((cells) => cells[0]?.includes("Demo Bitcoin") === true) ??
-        [];
+        rows.find((cells) => cells[0]?.includes("Demo Bitcoin") === true) ?? [];
 
       const texts = rows.flat();
       const priceless = texts.filter((cell) => cell === "Unpriced").length;

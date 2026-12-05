@@ -144,40 +144,38 @@ const ruleRow = (
   rule: RuleItem,
   categories: readonly CategoryItem[]
 ) =>
-  h.tr
-    .key(rule.id)
-    .children(
-      h.td.class(sx(pecuniaUiStyles.tableCell)).children(rule.pattern),
-      h.td
-        .class(sx(pecuniaUiStyles.tableCell))
-        .children(`${rule.matchField} · ${rule.matchType}`),
-      h.td
-        .class(sx(pecuniaUiStyles.tableCell))
-        .children(actionLabelOf(rule, categories)),
-      h.td
-        .class(sx(pecuniaUiStyles.tableCell, pecuniaUiStyles.tableCellRight))
-        .children(String(rule.priority)),
-      h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-        h.button
-          .attr("type", "button")
-          .attr("aria-pressed", String(rule.enabled))
-          .class(
-            sx(
-              pecuniaUiStyles.button,
-              rule.enabled && pecuniaUiStyles.buttonActive
-            )
+  h.tr.key(rule.id).children(
+    h.td.class(sx(pecuniaUiStyles.tableCell)).children(rule.pattern),
+    h.td
+      .class(sx(pecuniaUiStyles.tableCell))
+      .children(`${rule.matchField} · ${rule.matchType}`),
+    h.td
+      .class(sx(pecuniaUiStyles.tableCell))
+      .children(actionLabelOf(rule, categories)),
+    h.td
+      .class(sx(pecuniaUiStyles.tableCell, pecuniaUiStyles.tableCellRight))
+      .children(String(rule.priority)),
+    h.td.class(sx(pecuniaUiStyles.tableCell)).children(
+      h.button
+        .attr("type", "button")
+        .attr("aria-pressed", String(rule.enabled))
+        .class(
+          sx(
+            pecuniaUiStyles.button,
+            rule.enabled && pecuniaUiStyles.buttonActive
           )
-          .on("click", RulesMessage.ClickedToggle({ rule }))
-          .children(rule.enabled ? "Enabled" : "Disabled")
-      ),
-      h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-        h.button
-          .attr("type", "button")
-          .class(sx(pecuniaUiStyles.button))
-          .on("click", RulesMessage.ClickedDelete({ ruleId: rule.id }))
-          .children("Delete")
-      )
-    );
+        )
+        .on("click", RulesMessage.ClickedToggle({ rule }))
+        .children(rule.enabled ? "Enabled" : "Disabled")
+    ),
+    h.td.class(sx(pecuniaUiStyles.tableCell)).children(
+      h.button
+        .attr("type", "button")
+        .class(sx(pecuniaUiStyles.button))
+        .on("click", RulesMessage.ClickedDelete({ ruleId: rule.id }))
+        .children("Delete")
+    )
+  );
 
 export const RulesPage = Html.component({
   message: RulesMessage,
@@ -347,29 +345,36 @@ export const RulesPage = Html.component({
       .attr("aria-label", "Rules")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
-        h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
-          h.h1.class(sx(styles.pageTitle)).children("Rules"),
-          studio === null
-            ? null
-            : h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-                h.span
-                  .class(sx(pecuniaUiStyles.badge))
-                  .children(`${studio.rules.length} rules`),
-                h.button
-                  .attr("type", "button")
-                  .class(sx(pecuniaUiStyles.button))
-                  .on("click", RulesMessage.ClickedReapply())
-                  .children("Re-apply rules"),
-                h.button
-                  .attr("type", "button")
-                  .attr("aria-expanded", String(model.formOpen))
-                  .class(
-                    sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary)
+        h.div
+          .class(sx(pecuniaUiStyles.pageHeader))
+          .children(
+            h.h1.class(sx(styles.pageTitle)).children("Rules"),
+            studio === null
+              ? null
+              : h.div
+                  .class(sx(pecuniaUiStyles.actionRow))
+                  .children(
+                    h.span
+                      .class(sx(pecuniaUiStyles.badge))
+                      .children(`${studio.rules.length} rules`),
+                    h.button
+                      .attr("type", "button")
+                      .class(sx(pecuniaUiStyles.button))
+                      .on("click", RulesMessage.ClickedReapply())
+                      .children("Re-apply rules"),
+                    h.button
+                      .attr("type", "button")
+                      .attr("aria-expanded", String(model.formOpen))
+                      .class(
+                        sx(
+                          pecuniaUiStyles.button,
+                          pecuniaUiStyles.buttonPrimary
+                        )
+                      )
+                      .on("click", RulesMessage.ClickedNewRule())
+                      .children("New rule")
                   )
-                  .on("click", RulesMessage.ClickedNewRule())
-                  .children("New rule")
-              )
-        ),
+          ),
         model.feedback === null
           ? null
           : h.p
@@ -497,51 +502,59 @@ export const RulesPage = Html.component({
           onInitial: () =>
             h.p.class(sx(pecuniaUiStyles.muted)).children("Loading rules…"),
           onSuccess: ({ value }) =>
-            h.div.class(sx(pecuniaUiStyles.tableCard)).children(
-              h.div.class(sx(pecuniaUiStyles.tableWrap)).children(
-                h.table.class(sx(pecuniaUiStyles.table)).children(
-                  h.thead.children(
-                    h.tr.children(
-                      h.th
-                        .class(sx(pecuniaUiStyles.tableHeader))
-                        .children("Pattern"),
-                      h.th
-                        .class(sx(pecuniaUiStyles.tableHeader))
-                        .children("Match"),
-                      h.th
-                        .class(sx(pecuniaUiStyles.tableHeader))
-                        .children("Action"),
-                      h.th
-                        .class(
-                          sx(
-                            pecuniaUiStyles.tableHeader,
-                            pecuniaUiStyles.tableCellRight
+            h.div
+              .class(sx(pecuniaUiStyles.tableCard))
+              .children(
+                h.div
+                  .class(sx(pecuniaUiStyles.tableWrap))
+                  .children(
+                    h.table
+                      .class(sx(pecuniaUiStyles.table))
+                      .children(
+                        h.thead.children(
+                          h.tr.children(
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Pattern"),
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Match"),
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Action"),
+                            h.th
+                              .class(
+                                sx(
+                                  pecuniaUiStyles.tableHeader,
+                                  pecuniaUiStyles.tableCellRight
+                                )
+                              )
+                              .children("Priority"),
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Enabled"),
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Actions")
                           )
+                        ),
+                        h.tbody.children(
+                          value.rules.length === 0
+                            ? h.tr.children(
+                                h.td
+                                  .attr("colspan", "6")
+                                  .class(sx(pecuniaUiStyles.tableCell))
+                                  .children("No rules yet")
+                              )
+                            : value.rules
+                                .toSorted(byPriority)
+                                .map((rule) =>
+                                  ruleRow(h, rule, value.categories)
+                                )
                         )
-                        .children("Priority"),
-                      h.th
-                        .class(sx(pecuniaUiStyles.tableHeader))
-                        .children("Enabled"),
-                      h.th
-                        .class(sx(pecuniaUiStyles.tableHeader))
-                        .children("Actions")
-                    )
-                  ),
-                  h.tbody.children(
-                    value.rules.length === 0
-                      ? h.tr.children(
-                          h.td
-                            .attr("colspan", "6")
-                            .class(sx(pecuniaUiStyles.tableCell))
-                            .children("No rules yet")
-                        )
-                      : value.rules
-                          .toSorted(byPriority)
-                          .map((rule) => ruleRow(h, rule, value.categories))
+                      )
                   )
-                )
-              )
-            ),
+              ),
         })
       );
   },

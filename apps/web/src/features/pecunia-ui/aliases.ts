@@ -36,20 +36,18 @@ export const AliasesMessage = UiSchema.TaggedEnum({
 type AliasesHtml = Html.H<typeof AliasesMessage.Type>;
 
 const aliasRow = (h: AliasesHtml, alias: AliasItem) =>
-  h.tr
-    .key(alias.id)
-    .children(
-      h.td.class(sx(pecuniaUiStyles.tableCell)).children(alias.pattern),
-      h.td.class(sx(pecuniaUiStyles.tableCell)).children(alias.matchType),
-      h.td.class(sx(pecuniaUiStyles.tableCell)).children(alias.payeeName),
-      h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-        h.button
-          .attr("type", "button")
-          .class(sx(pecuniaUiStyles.button))
-          .on("click", AliasesMessage.ClickedDelete({ aliasId: alias.id }))
-          .children("Delete")
-      )
-    );
+  h.tr.key(alias.id).children(
+    h.td.class(sx(pecuniaUiStyles.tableCell)).children(alias.pattern),
+    h.td.class(sx(pecuniaUiStyles.tableCell)).children(alias.matchType),
+    h.td.class(sx(pecuniaUiStyles.tableCell)).children(alias.payeeName),
+    h.td.class(sx(pecuniaUiStyles.tableCell)).children(
+      h.button
+        .attr("type", "button")
+        .class(sx(pecuniaUiStyles.button))
+        .on("click", AliasesMessage.ClickedDelete({ aliasId: alias.id }))
+        .children("Delete")
+    )
+  );
 
 const emptyRow = (h: AliasesHtml) =>
   h.tr.children(
@@ -156,19 +154,21 @@ export const AliasesPage = Html.component({
       .attr("aria-label", "Aliases")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
-        h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
-          h.h1.class(sx(styles.pageTitle)).children("Merchant Aliases"),
-          loaded
-            ? h.button
-                .attr("type", "button")
-                .attr("aria-expanded", String(model.formOpen))
-                .class(
-                  sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary)
-                )
-                .on("click", AliasesMessage.ClickedNewAlias())
-                .children("New alias")
-            : null
-        ),
+        h.div
+          .class(sx(pecuniaUiStyles.pageHeader))
+          .children(
+            h.h1.class(sx(styles.pageTitle)).children("Merchant Aliases"),
+            loaded
+              ? h.button
+                  .attr("type", "button")
+                  .attr("aria-expanded", String(model.formOpen))
+                  .class(
+                    sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary)
+                  )
+                  .on("click", AliasesMessage.ClickedNewAlias())
+                  .children("New alias")
+              : null
+          ),
         model.feedback === null
           ? null
           : h.p
@@ -243,33 +243,39 @@ export const AliasesPage = Html.component({
           onInitial: () =>
             h.p.class(sx(pecuniaUiStyles.muted)).children("Loading aliases…"),
           onSuccess: ({ value }) =>
-            h.div.class(sx(pecuniaUiStyles.tableCard)).children(
-              h.div.class(sx(pecuniaUiStyles.tableWrap)).children(
-                h.table.class(sx(pecuniaUiStyles.table)).children(
-                  h.thead.children(
-                    h.tr.children(
-                      h.th
-                        .class(sx(pecuniaUiStyles.tableHeader))
-                        .children("Text on the statement"),
-                      h.th
-                        .class(sx(pecuniaUiStyles.tableHeader))
-                        .children("Match kind"),
-                      h.th
-                        .class(sx(pecuniaUiStyles.tableHeader))
-                        .children("Payee"),
-                      h.th
-                        .class(sx(pecuniaUiStyles.tableHeader))
-                        .children("Delete")
-                    )
-                  ),
-                  h.tbody.children(
-                    value.aliases.length === 0
-                      ? emptyRow(h)
-                      : value.aliases.map((alias) => aliasRow(h, alias))
+            h.div
+              .class(sx(pecuniaUiStyles.tableCard))
+              .children(
+                h.div
+                  .class(sx(pecuniaUiStyles.tableWrap))
+                  .children(
+                    h.table
+                      .class(sx(pecuniaUiStyles.table))
+                      .children(
+                        h.thead.children(
+                          h.tr.children(
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Text on the statement"),
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Match kind"),
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Payee"),
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Delete")
+                          )
+                        ),
+                        h.tbody.children(
+                          value.aliases.length === 0
+                            ? emptyRow(h)
+                            : value.aliases.map((alias) => aliasRow(h, alias))
+                        )
+                      )
                   )
-                )
-              )
-            ),
+              ),
         })
       );
   },

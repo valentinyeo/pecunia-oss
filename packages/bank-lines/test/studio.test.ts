@@ -33,11 +33,7 @@ import {
   RuleIdSchema,
   SearchTextSchema,
 } from "../src/model.js";
-import type {
-  BankLine,
-  BankLineId,
-  SaveRuleRequest,
-} from "../src/model.js";
+import type { BankLine, BankLineId, SaveRuleRequest } from "../src/model.js";
 import { BankLineService } from "../src/service.js";
 
 type RuleBase = Omit<SaveRuleRequest, "categoryId" | "kind" | "pattern">;
@@ -293,27 +289,25 @@ describe("categorization studio over the migrated demo D1 book", () => {
       )
   );
 
-  it.effect(
-    "accepting all suggestions confirms each suggested line once",
-    () =>
-      Effect.gen(function* acceptSuggestions() {
-        const first = yield* acceptAllSuggestions.handler({
-          profileId: demoProfileId,
-        });
+  it.effect("accepting all suggestions confirms each suggested line once", () =>
+    Effect.gen(function* acceptSuggestions() {
+      const first = yield* acceptAllSuggestions.handler({
+        profileId: demoProfileId,
+      });
 
-        const second = yield* acceptAllSuggestions.handler({
-          profileId: demoProfileId,
-        });
+      const second = yield* acceptAllSuggestions.handler({
+        profileId: demoProfileId,
+      });
 
-        expect(first.acceptedCount).toBe(1);
-        expect(second.acceptedCount).toBe(0);
+      expect(first.acceptedCount).toBe(1);
+      expect(second.acceptedCount).toBe(0);
 
-        const state = yield* lineStateOf(suggestedCoffee);
+      const state = yield* lineStateOf(suggestedCoffee);
 
-        expect(state?.categorization).toBe("confirmed");
-        expect(state?.category_id).toBe(meals);
-        expect((yield* readStudio).inbox).toHaveLength(0);
-      }).pipe(Effect.provide(demoStudioLayer()))
+      expect(state?.categorization).toBe("confirmed");
+      expect(state?.category_id).toBe(meals);
+      expect((yield* readStudio).inbox).toHaveLength(0);
+    }).pipe(Effect.provide(demoStudioLayer()))
   );
 
   it.effect(
@@ -472,62 +466,60 @@ describe("categorization studio over the migrated demo D1 book", () => {
       }).pipe(Effect.provide(demoStudioLayer()))
   );
 
-  it.effect(
-    "saving categories refuses a taken name and a parent loop",
-    () =>
-      Effect.gen(function* saveCategories() {
-        const groceries = yield* saveCategory.handler({
+  it.effect("saving categories refuses a taken name and a parent loop", () =>
+    Effect.gen(function* saveCategories() {
+      const groceries = yield* saveCategory.handler({
+        archived: false,
+        categoryId: null,
+        color: null,
+        name: "Groceries",
+        parentId: null,
+        profileId: demoProfileId,
+        spendingType: "personal",
+      });
+
+      expect(groceries.color).toBe("ink");
+
+      const taken = yield* saveCategory
+        .handler({
           archived: false,
           categoryId: null,
           color: null,
-          name: "Groceries",
+          name: "groceries",
           parentId: null,
           profileId: demoProfileId,
           spendingType: "personal",
-        });
+        })
+        .pipe(Effect.flip);
 
-        expect(groceries.color).toBe("ink");
-
-        const taken = yield* saveCategory
-          .handler({
-            archived: false,
-            categoryId: null,
-            color: null,
-            name: "groceries",
-            parentId: null,
-            profileId: demoProfileId,
-            spendingType: "personal",
-          })
-          .pipe(Effect.flip);
-
-        const loop = yield* saveCategory
-          .handler({
-            archived: false,
-            categoryId: software,
-            color: null,
-            name: "Software",
-            parentId: cloud,
-            profileId: demoProfileId,
-            spendingType: "business",
-          })
-          .pipe(Effect.flip);
-
-        expect(Predicate.isTagged(taken, "StudioInputRejected")).toBe(true);
-        expect(Predicate.isTagged(loop, "StudioInputRejected")).toBe(true);
-
-        const archived = yield* saveCategory.handler({
-          archived: true,
-          categoryId: groceries.id,
+      const loop = yield* saveCategory
+        .handler({
+          archived: false,
+          categoryId: software,
           color: null,
-          name: "Groceries",
-          parentId: null,
+          name: "Software",
+          parentId: cloud,
           profileId: demoProfileId,
-          spendingType: "mixed",
-        });
+          spendingType: "business",
+        })
+        .pipe(Effect.flip);
 
-        expect(archived.archived).toBe(true);
-        expect(archived.spendingType).toBe("mixed");
-      }).pipe(Effect.provide(demoStudioLayer()))
+      expect(Predicate.isTagged(taken, "StudioInputRejected")).toBe(true);
+      expect(Predicate.isTagged(loop, "StudioInputRejected")).toBe(true);
+
+      const archived = yield* saveCategory.handler({
+        archived: true,
+        categoryId: groceries.id,
+        color: null,
+        name: "Groceries",
+        parentId: null,
+        profileId: demoProfileId,
+        spendingType: "mixed",
+      });
+
+      expect(archived.archived).toBe(true);
+      expect(archived.spendingType).toBe("mixed");
+    }).pipe(Effect.provide(demoStudioLayer()))
   );
 
   it.effect(
@@ -570,9 +562,8 @@ describe("categorization studio over the migrated demo D1 book", () => {
           profileId: demoProfileId,
         });
 
-        const missingAliasId = yield* Schema.decodeEffect(AliasIdSchema)(
-          "alias-missing"
-        );
+        const missingAliasId =
+          yield* Schema.decodeEffect(AliasIdSchema)("alias-missing");
 
         const missing = yield* deleteAlias.handler({
           aliasId: missingAliasId,

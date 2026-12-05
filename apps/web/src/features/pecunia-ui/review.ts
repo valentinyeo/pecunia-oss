@@ -103,20 +103,18 @@ const inboxRow = (
     ),
     h.td.class(sx(pecuniaUiStyles.tableCell)).children(
       h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-        h.label
-          .class(sx(pecuniaUiStyles.actionRow))
-          .children(
-            h.input
-              .attr("type", "checkbox")
-              .checked(remember)
-              .on("change", ({ checked }) =>
-                ReviewMessage.ToggledRemember({
-                  lineId: item.id,
-                  remember: checked,
-                })
-              ),
-            "Always remember (create rule)"
-          ),
+        h.label.class(sx(pecuniaUiStyles.actionRow)).children(
+          h.input
+            .attr("type", "checkbox")
+            .checked(remember)
+            .on("change", ({ checked }) =>
+              ReviewMessage.ToggledRemember({
+                lineId: item.id,
+                remember: checked,
+              })
+            ),
+          "Always remember (create rule)"
+        ),
         h.button
           .attr("type", "button")
           .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary))
@@ -241,43 +239,49 @@ export const ReviewPage = Html.component({
       .attr("aria-label", "Inbox")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
-        h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
-          h.h1.class(sx(styles.pageTitle)).children("Inbox"),
-          studio === null
-            ? null
-            : h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-                h.span
-                  .class(sx(pecuniaUiStyles.badge))
+        h.div
+          .class(sx(pecuniaUiStyles.pageHeader))
+          .children(
+            h.h1.class(sx(styles.pageTitle)).children("Inbox"),
+            studio === null
+              ? null
+              : h.div
+                  .class(sx(pecuniaUiStyles.actionRow))
                   .children(
-                    `Needs action ${studio.inboxCounts.totalNeedsAction}`
-                  ),
-                h.span
-                  .class(sx(pecuniaUiStyles.badge))
-                  .children(`Suggested ${studio.inboxCounts.suggestedCount}`),
-                h.span
-                  .class(sx(pecuniaUiStyles.badge))
-                  .children(
-                    `Uncategorized ${studio.inboxCounts.uncategorizedCount}`
-                  ),
-                studio.inboxCounts.suggestedCount > 0
-                  ? h.button
+                    h.span
+                      .class(sx(pecuniaUiStyles.badge))
+                      .children(
+                        `Needs action ${studio.inboxCounts.totalNeedsAction}`
+                      ),
+                    h.span
+                      .class(sx(pecuniaUiStyles.badge))
+                      .children(
+                        `Suggested ${studio.inboxCounts.suggestedCount}`
+                      ),
+                    h.span
+                      .class(sx(pecuniaUiStyles.badge))
+                      .children(
+                        `Uncategorized ${studio.inboxCounts.uncategorizedCount}`
+                      ),
+                    studio.inboxCounts.suggestedCount > 0
+                      ? h.button
+                          .attr("type", "button")
+                          .class(
+                            sx(
+                              pecuniaUiStyles.button,
+                              pecuniaUiStyles.buttonPrimary
+                            )
+                          )
+                          .on("click", ReviewMessage.ClickedAcceptAll())
+                          .children("Accept all suggestions")
+                      : null,
+                    h.button
                       .attr("type", "button")
-                      .class(
-                        sx(
-                          pecuniaUiStyles.button,
-                          pecuniaUiStyles.buttonPrimary
-                        )
-                      )
-                      .on("click", ReviewMessage.ClickedAcceptAll())
-                      .children("Accept all suggestions")
-                  : null,
-                h.button
-                  .attr("type", "button")
-                  .class(sx(pecuniaUiStyles.button))
-                  .on("click", ReviewMessage.ClickedReapply())
-                  .children("Re-apply rules")
-              )
-        ),
+                      .class(sx(pecuniaUiStyles.button))
+                      .on("click", ReviewMessage.ClickedReapply())
+                      .children("Re-apply rules")
+                  )
+          ),
         model.feedback === null
           ? null
           : h.p
@@ -297,27 +301,33 @@ export const ReviewPage = Html.component({
               ? h.p
                   .class(sx(pecuniaUiStyles.muted))
                   .children("Inbox zero. Nothing needs a category.")
-              : h.div.class(sx(pecuniaUiStyles.tableCard)).children(
-                  h.div.class(sx(pecuniaUiStyles.tableWrap)).children(
-                    h.table.class(sx(pecuniaUiStyles.table)).children(
-                      h.thead.children(
-                        h.tr.children(
-                          headerCell(h, "Date", false),
-                          headerCell(h, "Merchant", false),
-                          headerCell(h, "Amount", true),
-                          headerCell(h, "Suggested", false),
-                          headerCell(h, "Category", false),
-                          headerCell(h, "Action", false)
-                        )
-                      ),
-                      h.tbody.children(
-                        value.inbox.map((item) =>
-                          inboxRow(h, item, categories, model)
-                        )
+              : h.div
+                  .class(sx(pecuniaUiStyles.tableCard))
+                  .children(
+                    h.div
+                      .class(sx(pecuniaUiStyles.tableWrap))
+                      .children(
+                        h.table
+                          .class(sx(pecuniaUiStyles.table))
+                          .children(
+                            h.thead.children(
+                              h.tr.children(
+                                headerCell(h, "Date", false),
+                                headerCell(h, "Merchant", false),
+                                headerCell(h, "Amount", true),
+                                headerCell(h, "Suggested", false),
+                                headerCell(h, "Category", false),
+                                headerCell(h, "Action", false)
+                              )
+                            ),
+                            h.tbody.children(
+                              value.inbox.map((item) =>
+                                inboxRow(h, item, categories, model)
+                              )
+                            )
+                          )
                       )
-                    )
-                  )
-                ),
+                  ),
         })
       );
   },
