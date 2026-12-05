@@ -87,7 +87,7 @@ const kpiCard = <Msg>(
   label: string,
   value: string,
   note: string,
-  tone: Parameters<typeof sx>[number]
+  tone: ReturnType<typeof toneOf> | typeof pecuniaUiStyles.warning
 ) =>
   h.li
     .key(label)
