@@ -8,6 +8,7 @@ import {
   Schema,
 } from "effect";
 import type { Option } from "effect";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import type { BankLineStoreError } from "./bank-line-store-error.js";
 import type { CursorFilterMismatch } from "./cursor-filter-mismatch.js";
@@ -141,28 +142,6 @@ const nowStamp = Clock.currentTimeMillis.pipe(
   Effect.orDie
 );
 
-const freshText = Effect.sync(() => globalThis.crypto.randomUUID());
-
-const freshRuleId = freshText.pipe(
-  Effect.flatMap(Schema.decodeEffect(RuleIdSchema)),
-  Effect.orDie
-);
-
-const freshAliasId = freshText.pipe(
-  Effect.flatMap(Schema.decodeEffect(AliasIdSchema)),
-  Effect.orDie
-);
-
-const freshPayeeId = freshText.pipe(
-  Effect.flatMap(Schema.decodeEffect(PayeeIdSchema)),
-  Effect.orDie
-);
-
-const freshCategoryId = freshText.pipe(
-  Effect.flatMap(Schema.decodeEffect(CategoryIdSchema)),
-  Effect.orDie
-);
-
 const rejected = (scope: WriteScope, message: string, repair: string) =>
   new StudioInputRejected({ message, profileId: scope.profileId, repair });
 
@@ -188,6 +167,7 @@ const unknownRuleOf = (scope: WriteScope, ruleId: RuleId) =>
     message: `Rule ${ruleId} is not in profile ${scope.profileId}.`,
     profileId: scope.profileId,
     repair: "Pick a rule id `readCategorizationStudio` lists, or pass null to create one.",
+    ruleId,
   });
 
 const unknownAliasOf = (scope: WriteScope, aliasId: AliasId) =>
@@ -353,6 +333,29 @@ export class BankLineService extends Context.Service<
 >()("@pecunia/bank-lines/BankLineService", {
   make: Effect.gen(function* makeBankLineService() {
     const store = yield* BankLineStore;
+    const random = yield* SecureRandom.SecureRandom;
+
+    const uuid = random.uuidV7();
+
+    const freshRuleId = uuid.pipe(
+      Effect.flatMap(Schema.decodeEffect(RuleIdSchema)),
+      Effect.orDie
+    );
+
+    const freshAliasId = uuid.pipe(
+      Effect.flatMap(Schema.decodeEffect(AliasIdSchema)),
+      Effect.orDie
+    );
+
+    const freshPayeeId = uuid.pipe(
+      Effect.flatMap(Schema.decodeEffect(PayeeIdSchema)),
+      Effect.orDie
+    );
+
+    const freshCategoryId = uuid.pipe(
+      Effect.flatMap(Schema.decodeEffect(CategoryIdSchema)),
+      Effect.orDie
+    );
 
     const list = Effect.fn("BankLineService.list")(function* list(
       scope: ReadScope,
@@ -797,5 +800,7 @@ export class BankLineService extends Context.Service<
     } as const;
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make);
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(SecureRandom.layerWebCrypto)
+  );
 }
