@@ -571,9 +571,11 @@ const bookingOf = (
       target: baseCurrency,
     });
 
-    return Option.flatMap(known, (rate) =>
-      convertedBookingOf(activity, baseCurrency, rate)
-    );
+    if (Option.isNone(known)) {
+      return Option.none();
+    }
+
+    return convertedBookingOf(activity, baseCurrency, known.value);
   });
 
 const occurredAtOf = (activity: WiseNormalizedActivity): number =>
