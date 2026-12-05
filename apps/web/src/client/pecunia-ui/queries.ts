@@ -36,6 +36,7 @@ import {
 import {
   CategoryPaymentsSchema,
   CategoryReportSchema,
+  ControlRoomSchema,
   DashboardSchema,
   IncomeReportSchema,
   MonthListSchema,
@@ -71,6 +72,8 @@ import { PecuniaApi } from "./api.js";
 export const SetupTag = Query.Tag("pecunia/Setup");
 
 export const DashboardTag = Query.Tag("pecunia/Dashboard");
+
+export const ControlRoomTag = Query.Tag("pecunia/ControlRoom");
 
 export const CategoriesTag = Query.Tag("pecunia/Categories");
 
@@ -140,6 +143,38 @@ export class ReadDashboardQuery extends Query.Service<ReadDashboardQuery>()(
       return ({ period, profileId }) =>
         Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
           Effect.flatMap((id) => api.readDashboard({ period, profileId: id })),
+          Effect.mapError(toUiError)
+        );
+    })
+  );
+}
+
+const decodeProfileIds = Schema.decodeEffect(
+  Schema.Array(ReportProfileIdSchema)
+);
+
+export class ReadControlRoomQuery extends Query.Service<ReadControlRoomQuery>()(
+  "pecunia/ReadControlRoom",
+  {
+    args: {
+      period: PeriodChoiceSchema,
+      profileIds: Schema.String,
+    },
+    error: PecuniaUiError,
+    staleTime: "15 seconds",
+    success: ControlRoomSchema,
+    tags: [ControlRoomTag, DashboardTag],
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeReadControlRoom() {
+      const api = yield* PecuniaApi;
+
+      return ({ period, profileIds }) =>
+        decodeProfileIds(profileIds.split(",")).pipe(
+          Effect.flatMap((ids) =>
+            api.readControlRoom({ period, profileIds: ids })
+          ),
           Effect.mapError(toUiError)
         );
     })
@@ -1001,6 +1036,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   ReadSetupQuery.layer,
   ReadSavedProfileQuery.layer,
   ReadDashboardQuery.layer,
+  ReadControlRoomQuery.layer,
   ReadCategoriesQuery.layer,
   ReadSpendingQuery.layer,
   ReadCategoryPaymentsQuery.layer,
@@ -1027,6 +1063,7 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   ReadSetupQuery.toLayer(() => Effect.never),
   ReadSavedProfileQuery.toLayer(() => Effect.succeed(null)),
   ReadDashboardQuery.toLayer(() => Effect.never),
+  ReadControlRoomQuery.toLayer(() => Effect.never),
   ReadCategoriesQuery.toLayer(() => Effect.never),
   ReadSpendingQuery.toLayer(() => Effect.never),
   ReadCategoryPaymentsQuery.toLayer(() => Effect.never),

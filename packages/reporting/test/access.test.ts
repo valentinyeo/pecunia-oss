@@ -8,6 +8,7 @@ import {
   monthlyTotals,
   readCategories,
   readCategoryPayments,
+  readControlRoom,
   readDashboard,
   readIncome,
   readMonth,
@@ -89,6 +90,14 @@ const rows: readonly Row[] = [
     (profileId) => ({ period: march, profileId }),
     (report) => {
       expect(report.totals.spendMinor).toBe(90_945);
+    }
+  ),
+  rowOf(
+    readControlRoom,
+    (profileId) => ({ period: march, profileIds: [profileId] }),
+    (report) => {
+      expect(report.spendMinor).toBe(90_945);
+      expect(report.cashMinor).toBe(422_000);
     }
   ),
   rowOf(

@@ -21,7 +21,7 @@ export type BalanceFailure =
   | RateMissing
   | ReportOverflow;
 
-const convertedOf = (
+export const convertedOf = (
   amount: Money,
   currency: CurrencyCode,
   rates: RateLookup

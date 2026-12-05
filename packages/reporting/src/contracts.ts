@@ -6,6 +6,8 @@ import {
   CategoryReportSchema,
   CategoryRequestSchema,
   ClientRequestSchema,
+  ControlRoomRequestSchema,
+  ControlRoomSchema,
   DashboardSchema,
   IncomeReportSchema,
   IncomeSummarySchema,
@@ -29,6 +31,15 @@ export const readDashboardContract = defineContract("readDashboard", {
   failure: ReportContractFailureSchema,
   input: PeriodRequestSchema,
   output: DashboardSchema,
+});
+
+export const readControlRoomContract = defineContract("readControlRoom", {
+  annotations: readOnly,
+  description:
+    "The savings view across one or more profiles the caller can read, in the first profile's base currency. Net worth is every account balance plus the value of open holdings (quantity times last price, or cost basis when no price is stored, counted as unpriced). Income, spend, net saved and the savings rate in basis points follow the chosen period; the savings rate is null when there is no income. The baseline averages the three full calendar months before today, the pace projects this month's spend to month end against that average, and the top spend movers are root categories whose spend this month already exceeds their three-month average. Recurring cost counts confirmed and detected subscriptions only. The inbox counts posted spend lines with no category or only a suggested one. Every amount is integer minor units, and one entity card per profile carries the same figures.",
+  failure: ReportContractFailureSchema,
+  input: ControlRoomRequestSchema,
+  output: ControlRoomSchema,
 });
 
 export const readCategoriesContract = defineContract("readCategories", {
@@ -117,6 +128,7 @@ export const monthlyTotalsContract = defineContract("monthlyTotals", {
 
 export const reportContracts = [
   readDashboardContract,
+  readControlRoomContract,
   readCategoriesContract,
   readSpendingContract,
   readCategoryPaymentsContract,

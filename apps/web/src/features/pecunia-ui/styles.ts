@@ -657,6 +657,10 @@ export const pecuniaUiStyles = stylex.create({
     paddingBlock: "0.85rem",
     paddingInline: "1rem",
   },
+  kpiValue: {
+    overflowWrap: "anywhere",
+    whiteSpace: "normal",
+  },
   legendItem: {
     alignItems: "center",
     display: "grid",

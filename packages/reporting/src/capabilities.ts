@@ -8,6 +8,7 @@ import {
   monthlyTotalsContract,
   readCategoriesContract,
   readCategoryPaymentsContract,
+  readControlRoomContract,
   readDashboardContract,
   readIncomeContract,
   readMonthContract,
@@ -15,6 +16,7 @@ import {
   spendingSummaryContract,
 } from "./contracts.js";
 import { readScopeOf } from "./scope.js";
+import type { ReadScope } from "./scope.js";
 import { ReportService } from "./service.js";
 
 export const readDashboard = implement(
@@ -26,6 +28,22 @@ export const readDashboard = implement(
       const service = yield* ReportService;
 
       return yield* service.dashboard(scope, period);
+    })
+);
+
+export const readControlRoom = implement(
+  readControlRoomContract,
+  ({ period, profileIds }) =>
+    Effect.gen(function* readProfilesControlRoom() {
+      const person = yield* CurrentPerson;
+      const service = yield* ReportService;
+      const scopes: ReadScope[] = [];
+
+      for (const profileId of new Set(profileIds)) {
+        scopes.push(yield* readScopeOf(person, profileId));
+      }
+
+      return yield* service.controlRoom(scopes, period);
     })
 );
 
@@ -135,6 +153,7 @@ export const monthlyTotals = implement(
 
 export const reportCapabilities = [
   readDashboard,
+  readControlRoom,
   readCategories,
   readSpending,
   readCategoryPayments,

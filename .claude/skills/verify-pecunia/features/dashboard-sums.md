@@ -14,6 +14,7 @@ Status: partly built. The read capabilities and their package tests exist on `ma
 ## Capabilities
 
 - `readDashboard` (`packages/reporting/src/capabilities.ts`) returns money in, money out and the net for one period, spend split by the currency paid, a daily spend series, the most recent payments, the total balance, tax owed from the book's obligations, and the month's projected spend.
+- `readControlRoom` (`packages/reporting/src/capabilities.ts`) returns the savings view across one or more profiles the caller can read, in the first profile's base currency: net worth as account balances plus open holdings, income, spend, net saved and the savings rate in basis points for the period, a three-month baseline, this month's projected spend against it, the root categories already above their average, the yearly and monthly cost of confirmed and detected subscriptions, the spend lines still waiting for a category, and one card per profile. It refuses `Forbidden` when the caller cannot read any one of the profiles.
 - `readCategories` (`packages/reporting/src/capabilities.ts`) returns spend per category for one period, each root category's share in basis points, the live category count, and the uncategorised spend.
 - `readSpending` (`packages/reporting/src/capabilities.ts`) returns personal, business and mixed spend with their shares, the same spend by category, and a stacked month-by-month series.
 - `readCategoryPayments` (`packages/reporting/src/capabilities.ts`) returns one category's spend payments for a period, newest first, with a parent category carrying its children's payments.
@@ -61,9 +62,10 @@ Checks this drive runs, on top of the six cross-cutting checks (the four generic
 - `dashboard-category`: posted `Cloud` is 299000.
 - `dashboard-parent-category`: `Software` includes its `Cloud` child and is also 299000.
 
-The same drive also calls all ten reporting capability handlers against `packages/reporting/src/demo.ts`. These checks use its March 2024 book, not the SQLite totals above:
+The same drive also calls all eleven reporting capability handlers against `packages/reporting/src/demo.ts`. These checks use its March 2024 book, not the SQLite totals above:
 
 - `reporting-dashboard-totals`: spend is 90945, income 205200, refunds 2500, balance 422000, and tax owed 120000.
+- `reporting-control-room`: one entity in view; cash 422000 and nothing invested, so net worth is 422000; spend 90945 against income 205200 saves 114255, a savings rate of 5568 basis points.
 - `reporting-category-totals`: Living is 29945, Rent 45000, Software 12000, and Transport 4000.
 - `reporting-spending-split`: business spend is 12000 and personal spend 78945, with shares totaling 10000 basis points.
 - `reporting-parent-payments`: Living carries four child payments totaling 29945, newest first.

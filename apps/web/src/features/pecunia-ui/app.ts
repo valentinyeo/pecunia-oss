@@ -140,6 +140,16 @@ export const PecuniaApp = Html.component({
       setup?.profiles[0]?.id ??
       "";
 
+    const scopeProfileIds =
+      setup === null
+        ? activeProfileId
+        : [
+            activeProfileId,
+            ...setup.profiles
+              .map((profile) => profile.id)
+              .filter((id) => id !== activeProfileId),
+          ].join(",");
+
     const currentPath = PecuniaRoute.printPath(model.route);
 
     const activeScreen = PecuniaRoute.match(model.route, {
@@ -153,7 +163,10 @@ export const PecuniaApp = Html.component({
       Dashboard: () =>
         DashboardPage(h, {
           key: `dashboard:${activeProfileId}`,
-          props: { profileId: activeProfileId },
+          props: {
+            profileId: activeProfileId,
+            profileIds: scopeProfileIds,
+          },
         }),
       Income: () =>
         IncomePage(h, {

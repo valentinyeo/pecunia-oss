@@ -25,12 +25,18 @@ import type {
   AccountBalance,
   CurrencyCode,
   DateOnly,
+  EntityProfile,
+  HoldingPosition,
   ProfileId,
+  RecurringCharge,
 } from "./model.js";
 import {
   AccountBalanceSchema,
   CurrencyCodeSchema,
   DateOnlySchema,
+  EntityProfileSchema,
+  HoldingPositionSchema,
+  RecurringChargeSchema,
 } from "./model.js";
 import { ReportSource } from "./source.js";
 
@@ -119,6 +125,29 @@ const TransactionRowSchema = Schema.Struct({
   value_date: Schema.String,
 });
 
+const ProfileRowSchema = Schema.Struct({
+  kind: Schema.String,
+  name: Schema.String,
+});
+
+const HoldingRowSchema = Schema.Struct({
+  cost_basis_currency: Schema.NullOr(Schema.String),
+  cost_basis_minor: Schema.NullOr(Schema.Int),
+  id: Schema.String,
+  last_price_currency: Schema.NullOr(Schema.String),
+  last_price_minor: Schema.NullOr(Schema.Int),
+  quantity_micros: Schema.Int,
+  state: Schema.String,
+});
+
+const SubscriptionRowSchema = Schema.Struct({
+  base_currency: Schema.String,
+  frequency: Schema.String,
+  id: Schema.String,
+  status: Schema.String,
+  typical_base_minor: Schema.Int,
+});
+
 const ExchangeRateRowSchema = Schema.Struct({
   base_currency: Schema.String,
   quote_currency: Schema.String,
@@ -128,6 +157,24 @@ const ExchangeRateRowSchema = Schema.Struct({
 type ObligationRow = typeof ObligationRowSchema.Type;
 
 type TransactionRow = typeof TransactionRowSchema.Type;
+
+type HoldingRow = typeof HoldingRowSchema.Type;
+
+const moneyWireOf = (currency: string | null, minor: number | null) =>
+  currency === null || minor === null ? null : { currency, minor };
+
+const decodeProfile = Schema.decodeUnknownEffect(EntityProfileSchema);
+
+const decodeHolding = Schema.decodeUnknownEffect(HoldingPositionSchema);
+
+const decodeCharge = Schema.decodeUnknownEffect(RecurringChargeSchema);
+
+const holdingWireOf = (row: HoldingRow) => ({
+  costBasis: moneyWireOf(row.cost_basis_currency, row.cost_basis_minor),
+  lastPrice: moneyWireOf(row.last_price_currency, row.last_price_minor),
+  quantityMicros: row.quantity_micros,
+  state: row.state,
+});
 
 const sourceFailed =
   (action: string) =>
@@ -665,14 +712,100 @@ export const d1ReportSourceLayer = (
             )
           );
 
+      const profile = (
+        profileId: ProfileId
+      ): Effect.Effect<EntityProfile, ReportSourceError> =>
+        sqlite
+          .query(
+            "SELECT name, kind FROM profiles WHERE id = ? LIMIT 1",
+            [profileId],
+            ProfileRowSchema
+          )
+          .pipe(
+            Effect.mapError(sourceFailed("read profile name")),
+            Effect.flatMap((rows) => {
+              const [row] = rows;
+
+              if (row === undefined) {
+                return Effect.fail(
+                  new ReportSourceError({
+                    message: `Profile ${profileId} does not exist in D1.`,
+                    repair:
+                      "Choose a profile returned by `readSetup`, or create the profile before reading reports.",
+                  })
+                );
+              }
+
+              return decodeProfile(row).pipe(
+                Effect.mapError(decodeFailed(`profile ${profileId}`))
+              );
+            })
+          );
+
+      const holdings = (
+        profileId: ProfileId
+      ): Effect.Effect<readonly HoldingPosition[], ReportSourceError> =>
+        sqlite
+          .query(
+            "SELECT id, state, quantity_micros, last_price_minor, last_price_currency, cost_basis_minor, cost_basis_currency FROM holdings WHERE profile_id = ? AND state <> 'closed' ORDER BY id ASC",
+            [profileId],
+            HoldingRowSchema
+          )
+          .pipe(
+            Effect.mapError(sourceFailed("read holdings")),
+            Effect.flatMap((rows) =>
+              pipe(
+                rows,
+                Effect.forEach((row) =>
+                  decodeHolding(holdingWireOf(row)).pipe(
+                    Effect.mapError(decodeFailed(`holding ${row.id}`))
+                  )
+                )
+              )
+            )
+          );
+
+      const recurring = (
+        profileId: ProfileId
+      ): Effect.Effect<readonly RecurringCharge[], ReportSourceError> =>
+        sqlite
+          .query(
+            "SELECT id, status, frequency, typical_base_minor, base_currency FROM subscriptions WHERE profile_id = ? AND status IN ('confirmed', 'detected') ORDER BY id ASC",
+            [profileId],
+            SubscriptionRowSchema
+          )
+          .pipe(
+            Effect.mapError(sourceFailed("read subscriptions")),
+            Effect.flatMap((rows) =>
+              pipe(
+                rows,
+                Effect.forEach((row) =>
+                  decodeCharge({
+                    frequency: row.frequency,
+                    status: row.status,
+                    typicalBase: {
+                      currency: row.base_currency,
+                      minor: row.typical_base_minor,
+                    },
+                  }).pipe(
+                    Effect.mapError(decodeFailed(`subscription ${row.id}`))
+                  )
+                )
+              )
+            )
+          );
+
       return {
         accounts,
         baseCurrency,
         categories,
+        holdings,
         obligations,
         payees,
+        profile,
         rates: () => (query) =>
           Option.fromNullishOr(rateCache.get(rateKey(query.from, query.to))),
+        recurring,
         today: todayOf(options),
         transactions,
       };

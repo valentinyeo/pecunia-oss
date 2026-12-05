@@ -605,6 +605,7 @@
       "artifacts": ["dashboard-sums-drive.json"],
       "capabilities": [
         "readDashboard",
+        "readControlRoom",
         "readCategories",
         "readSpending",
         "readCategoryPayments",
@@ -652,6 +653,11 @@
           "id": "reporting-dashboard-totals",
           "equals": "spend=90945 income=205200 refund=2500 balance=422000 tax=120000",
           "capability": "readDashboard"
+        },
+        {
+          "id": "reporting-control-room",
+          "equals": "entities=1 cash=422000 invested=0 worth=422000 spend=90945 income=205200 saved=114255 rate=5568",
+          "capability": "readControlRoom"
         },
         {
           "id": "reporting-category-totals",

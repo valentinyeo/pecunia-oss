@@ -11,7 +11,10 @@ import type {
   AccountBalance,
   CurrencyCode,
   DateOnly,
+  EntityKind,
+  HoldingPosition,
   ProfileId,
+  RecurringCharge,
 } from "./model.js";
 import { ReportSource } from "./source.js";
 
@@ -25,10 +28,14 @@ export interface MemoryReportBook {
   readonly accounts: readonly AccountBalance[];
   readonly baseCurrency: CurrencyCode;
   readonly categories: readonly Category[];
+  readonly holdings?: readonly HoldingPosition[];
   readonly obligations: readonly TaxObligation[];
   readonly payees: readonly Payee[];
   readonly profileId: ProfileId;
+  readonly profileKind?: EntityKind;
+  readonly profileName?: string;
   readonly rates: readonly MemoryRate[];
+  readonly recurring?: readonly RecurringCharge[];
   readonly today: DateOnly;
   readonly transactions: readonly Transaction[];
 }
@@ -66,14 +73,22 @@ export const memoryReportSourceLayer = (seed: MemoryReportSeed) => {
     accounts: (profileId) => Effect.succeed(bookOf(profileId).accounts),
     baseCurrency: (profileId) => Effect.succeed(bookOf(profileId).baseCurrency),
     categories: (profileId) => Effect.succeed(bookOf(profileId).categories),
+    holdings: (profileId) => Effect.succeed(bookOf(profileId).holdings ?? []),
     obligations: (profileId) => Effect.succeed(bookOf(profileId).obligations),
     payees: (profileId) => Effect.succeed(bookOf(profileId).payees),
+    profile: (profileId) =>
+      Effect.succeed({
+        kind: bookOf(profileId).profileKind ?? "personal",
+        name: bookOf(profileId).profileName ?? profileId,
+      }),
     rates: (profileId) => (query) =>
       Option.fromNullishOr(
         bookOf(profileId).rates.find(
           (rate) => rate.from === query.from && rate.to === query.to
         )?.rate
       ),
+    recurring: (profileId) =>
+      Effect.succeed(bookOf(profileId).recurring ?? []),
     today: (profileId) => Effect.succeed(bookOf(profileId).today),
     transactions: (profileId) => Effect.succeed(bookOf(profileId).transactions),
   });

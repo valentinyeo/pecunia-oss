@@ -144,23 +144,34 @@ export interface LineSeed {
   readonly minor: number;
   readonly payeeId?: string;
   readonly status?: "pending" | "posted" | "reversed";
+  readonly suggested?: boolean;
   readonly valueDate: string;
 }
+
+const categorizationOf = (seed: LineSeed, at: string) => {
+  const { categoryId } = seed;
+
+  if (categoryId === undefined) {
+    return { _tag: "None" };
+  }
+
+  if (seed.suggested === true) {
+    return { _tag: "Suggested", at, categoryId, model: "demo-suggester" };
+  }
+
+  return { _tag: "Confirmed", at, categoryId };
+};
 
 export const transactionOf = (seed: LineSeed): Transaction => {
   const currency = seed.currency ?? "EUR";
   const occurredAt = `${seed.valueDate}T10:00:00.000Z`;
-  const { categoryId } = seed;
 
   return parse(codecs.transaction, {
     amounts: {
       _tag: "SameCurrency",
       amount: { currency, minor: seed.minor },
     },
-    categorization:
-      categoryId === undefined
-        ? { _tag: "None" }
-        : { _tag: "Confirmed", at: occurredAt, categoryId },
+    categorization: categorizationOf(seed, occurredAt),
     classification: classificationOf(
       seed.classification ?? "None",
       seed.clientPayeeId

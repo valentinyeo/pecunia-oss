@@ -8,6 +8,7 @@ import {
   monthlyTotals,
   readCategories,
   readCategoryPayments,
+  readControlRoom,
   readDashboard,
   readIncome,
   readMonth,
@@ -63,6 +64,12 @@ const observations = await Effect.runPromise(
   Effect.gen(function* driveReports() {
     const dashboard = yield* readDashboard.handler(request);
     const categories = yield* readCategories.handler(request);
+
+    const room = yield* readControlRoom.handler({
+      period,
+      profileIds: [demoProfileId],
+    });
+
     const spending = yield* readSpending.handler(request);
 
     const payments = yield* readCategoryPayments.handler({
@@ -89,6 +96,10 @@ const observations = await Effect.runPromise(
       observe({
         id: "reporting-dashboard-totals",
         value: `spend=${dashboard.totals.spendMinor} income=${dashboard.totals.incomeMinor} refund=${dashboard.totals.refundMinor} balance=${dashboard.balance.totalMinor} tax=${dashboard.taxOwed.minor}`,
+      }),
+      observe({
+        id: "reporting-control-room",
+        value: `entities=${room.entities.length} cash=${room.cashMinor} invested=${room.investedMinor} worth=${room.netWorthMinor} spend=${room.spendMinor} income=${room.incomeMinor} saved=${room.netSavedMinor} rate=${room.savingsRateBps}`,
       }),
       observe({
         id: "reporting-category-totals",

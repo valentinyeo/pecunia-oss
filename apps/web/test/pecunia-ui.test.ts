@@ -72,6 +72,8 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
         expect(rendered.html).toContain("€4,835.00");
         expect(rendered.html).toContain("€3,125.00");
         expect(rendered.html).toContain("<svg");
+        expect(rendered.html).toContain("Total net worth");
+        expect(rendered.html).toContain("Entity breakdown");
       })
   );
 

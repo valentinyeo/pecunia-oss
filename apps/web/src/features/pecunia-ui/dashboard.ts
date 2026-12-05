@@ -6,12 +6,20 @@ import { AsyncResult } from "effect/reactivity";
 
 import {
   ReadCategoriesQuery,
+  ReadControlRoomQuery,
   ReadDashboardQuery,
+  ReadSetupQuery,
 } from "../../client/pecunia-ui/queries.js";
 import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { dailyBarChart, horizontalShareBar, paletteColor } from "./charts.js";
+import {
+  controlRoomGrid,
+  controlRoomPending,
+  controlRoomStrip,
+  inboxBanner,
+} from "./control-room.js";
 import {
   allPeriodPresets,
   categoryLabelOf,
@@ -58,17 +66,67 @@ const heroMetric = <Msg>(
 const transactionsHref = PecuniaRoute.print(PecuniaRoute.Transactions());
 
 export const DashboardMessage = UiSchema.TaggedEnum({
+  ClickedAllScope: {},
   ClickedPeriod: { preset: PeriodPresetSchema },
+  ClickedScope: { profileId: Schema.String },
 });
+
+interface ScopeProfile {
+  readonly id: string;
+  readonly name: string;
+}
+
+const scopeButton = <Msg>(
+  h: Html.H<Msg>,
+  key: string,
+  label: string,
+  pressed: boolean,
+  message: Msg
+) =>
+  h.button
+    .key(key)
+    .attr("type", "button")
+    .attr("aria-pressed", String(pressed))
+    .class(sx(pecuniaUiStyles.segment, pressed && pecuniaUiStyles.segmentOn))
+    .on("click", message)
+    .children(label);
+
+const scopeToggle = <Msg>(
+  h: Html.H<Msg>,
+  profiles: readonly ScopeProfile[],
+  scope: string | null,
+  all: Msg,
+  pick: (profileId: string) => Msg
+) =>
+  profiles.length < 2
+    ? null
+    : h.div
+        .attr("aria-label", "Scope")
+        .attr("role", "group")
+        .class(sx(pecuniaUiStyles.segmented))
+        .children(
+          scopeButton(h, "all", "All Accounts", scope === null, all),
+          ...profiles.map((profile) =>
+            scopeButton(
+              h,
+              profile.id,
+              profile.name,
+              scope === profile.id,
+              pick(profile.id)
+            )
+          )
+        );
 
 export const DashboardPage = Html.component({
   message: DashboardMessage,
   model: Schema.Struct({
     preset: PeriodPresetSchema,
+    scope: Schema.NullOr(Schema.String),
   }),
   name: "DashboardPage",
   props: Schema.Struct({
     profileId: Schema.String,
+    profileIds: Schema.String,
   }),
   queries: {
     categories: {
@@ -77,9 +135,19 @@ export const DashboardPage = Html.component({
           ? undefined
           : {
               period: periodChoiceOf(model.preset),
-              profileId: props.profileId,
+              profileId: model.scope ?? props.profileId,
             },
       query: ReadCategoriesQuery,
+    },
+    controlRoom: {
+      args: ({ model, props }) => {
+        const profileIds = model.scope ?? props.profileIds;
+
+        return profileIds.length === 0
+          ? undefined
+          : { period: periodChoiceOf(model.preset), profileIds };
+      },
+      query: ReadControlRoomQuery,
     },
     dashboard: {
       args: ({ model, props }) =>
@@ -87,17 +155,23 @@ export const DashboardPage = Html.component({
           ? undefined
           : {
               period: periodChoiceOf(model.preset),
-              profileId: props.profileId,
+              profileId: model.scope ?? props.profileId,
             },
       query: ReadDashboardQuery,
+    },
+    setup: {
+      args: () => ({}),
+      query: ReadSetupQuery,
     },
   },
 }).make({
   head: () => [Head.title("Dashboard")],
-  init: () => ({ preset: "All" }),
+  init: () => ({ preset: "All", scope: null }),
   update: ($, message) =>
     DashboardMessage.match(message, {
+      ClickedAllScope: () => $.evolve({ scope: null }),
       ClickedPeriod: ({ preset }) => $.evolve({ preset }),
+      ClickedScope: ({ profileId }) => $.evolve({ scope: profileId }),
     }),
   view: (h, model) =>
     h.section
@@ -130,6 +204,27 @@ export const DashboardPage = Html.component({
               )
             )
         ),
+        scopeToggle(
+          h,
+          AsyncResult.isSuccess(h.queries.setup)
+            ? h.queries.setup.value.profiles
+            : [],
+          model.scope,
+          DashboardMessage.ClickedAllScope(),
+          (profileId) => DashboardMessage.ClickedScope({ profileId })
+        ),
+        AsyncResult.match(h.queries.controlRoom, {
+          onFailure: ({ cause }) =>
+            h.p
+              .attr("role", "alert")
+              .class(sx(pecuniaUiStyles.feedback))
+              .children(`Could not load savings figures: ${String(cause)}`),
+          onInitial: () => controlRoomPending(h, "Loading savings figures…"),
+          onSuccess: ({ value: room }) =>
+            h.div
+              .class(sx(pecuniaUiStyles.stackCol))
+              .children(inboxBanner(h, room), controlRoomStrip(h, room)),
+        }),
         AsyncResult.match(h.queries.dashboard, {
           onFailure: ({ cause }) =>
             h.p
@@ -437,6 +532,14 @@ export const DashboardPage = Html.component({
                       .class(sx(pecuniaUiStyles.stackCol))
                       .children(accountsPanel, taxPanel)
                   ),
+                AsyncResult.match(h.queries.controlRoom, {
+                  onFailure: () => null,
+                  onInitial: () => null,
+                  onSuccess: ({ value: room }) =>
+                    controlRoomGrid(h, room, (profileId) =>
+                      DashboardMessage.ClickedScope({ profileId })
+                    ),
+                }),
                 h.div
                   .class(sx(pecuniaUiStyles.splitBot))
                   .children(paymentsPanel, categoriesPanel)

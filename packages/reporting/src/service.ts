@@ -13,6 +13,8 @@ import {
   stackedMonthsOf,
   uncategorisedOf,
 } from "./categories.js";
+import { controlRoomOf, entityOf } from "./control-room.js";
+import type { EntityBook, EntitySummary } from "./control-room.js";
 import {
   endOfMonth,
   monthBound,
@@ -21,7 +23,7 @@ import {
   resolvePeriod,
   startOfMonth,
 } from "./date.js";
-import { unknownCategoryOf } from "./errors.js";
+import { ReportSourceError, unknownCategoryOf } from "./errors.js";
 import type { ReportContractFailure } from "./errors.js";
 import {
   dailySpend,
@@ -48,6 +50,7 @@ import type {
   CategoryId,
   CategoryPayments,
   CategoryReport,
+  ControlRoom,
   Dashboard,
   DateOnly,
   IncomeReport,
@@ -118,6 +121,10 @@ export class ReportService extends Context.Service<
       scope: ReadScope,
       choice: PeriodChoice
     ) => Effect.Effect<CategoryReport, ReportContractFailure>;
+    readonly controlRoom: (
+      scopes: readonly ReadScope[],
+      choice: PeriodChoice
+    ) => Effect.Effect<ControlRoom, ReportContractFailure>;
     readonly dashboard: (
       scope: ReadScope,
       choice: PeriodChoice
@@ -231,6 +238,65 @@ export class ReportService extends Context.Service<
         totals,
       };
     });
+
+    const entityBookOf = Effect.fn("ReportService.entityBook")(
+      function* entityBookOf(scope: ReadScope) {
+        const book = yield* load(scope);
+
+        return {
+          accounts: book.accounts,
+          charges: yield* source.recurring(scope.profileId),
+          currency: book.currency,
+          flows: book.flows,
+          holdings: yield* source.holdings(scope.profileId),
+          profile: yield* source.profile(scope.profileId),
+          profileId: scope.profileId,
+          rates: ratesOf(scope),
+          today: book.today,
+          tree: book.tree,
+        };
+      }
+    );
+
+    const controlRoom = Effect.fn("ReportService.controlRoom")(
+      function* controlRoom(
+        scopes: readonly ReadScope[],
+        choice: PeriodChoice
+      ) {
+        const books: EntityBook[] = [];
+
+        for (const scope of scopes) {
+          books.push(yield* entityBookOf(scope));
+        }
+
+        const [first] = books;
+
+        if (first === undefined) {
+          return yield* Effect.fail(
+            new ReportSourceError({
+              message: "The control room was asked for no profile.",
+              repair:
+                "Pass at least one profile id that `readSetup` returned in `profileIds`.",
+            })
+          );
+        }
+
+        const entities: EntitySummary[] = [];
+
+        for (const book of books) {
+          const bound = resolvePeriod(choice, book.today);
+
+          entities.push(yield* entityOf(book, bound, first.currency));
+        }
+
+        return yield* controlRoomOf({
+          currency: first.currency,
+          entities,
+          period: periodOf(choice, first.today),
+          today: first.today,
+        });
+      }
+    );
 
     const categoryReport = Effect.fn("ReportService.categoryReport")(
       function* categoryReport(scope: ReadScope, choice: PeriodChoice) {
@@ -412,6 +478,7 @@ export class ReportService extends Context.Service<
     return {
       categoryPayments,
       categoryReport,
+      controlRoom,
       dashboard,
       income,
       incomeSummary,

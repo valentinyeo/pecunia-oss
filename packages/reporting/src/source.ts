@@ -13,7 +13,10 @@ import type {
   AccountBalance,
   CurrencyCode,
   DateOnly,
+  EntityProfile,
+  HoldingPosition,
   ProfileId,
+  RecurringCharge,
 } from "./model.js";
 
 export class ReportSource extends Context.Service<
@@ -28,13 +31,22 @@ export class ReportSource extends Context.Service<
     readonly categories: (
       profileId: ProfileId
     ) => Effect.Effect<readonly Category[], ReportSourceError>;
+    readonly holdings: (
+      profileId: ProfileId
+    ) => Effect.Effect<readonly HoldingPosition[], ReportSourceError>;
     readonly obligations: (
       profileId: ProfileId
     ) => Effect.Effect<readonly TaxObligation[], ReportSourceError>;
     readonly payees: (
       profileId: ProfileId
     ) => Effect.Effect<readonly Payee[], ReportSourceError>;
+    readonly profile: (
+      profileId: ProfileId
+    ) => Effect.Effect<EntityProfile, ReportSourceError>;
     readonly rates: (profileId: ProfileId) => RateLookup;
+    readonly recurring: (
+      profileId: ProfileId
+    ) => Effect.Effect<readonly RecurringCharge[], ReportSourceError>;
     readonly today: (
       profileId: ProfileId
     ) => Effect.Effect<DateOnly, ReportSourceError>;

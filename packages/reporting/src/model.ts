@@ -500,3 +500,161 @@ export const RangeRequestSchema = Schema.Struct({
 });
 
 export type RangeRequest = typeof RangeRequestSchema.Type;
+
+export const EntityKindSchema = Schema.Literals(["business", "personal"]);
+
+export type EntityKind = typeof EntityKindSchema.Type;
+
+export const EntityProfileSchema = Schema.Struct({
+  kind: EntityKindSchema,
+  name: Schema.String,
+});
+
+export type EntityProfile = typeof EntityProfileSchema.Type;
+
+export const HoldingStateSchema = Schema.Literals([
+  "active",
+  "closed",
+  "pending",
+]);
+
+export type HoldingState = typeof HoldingStateSchema.Type;
+
+export const HoldingPositionSchema = Schema.Struct({
+  costBasis: Schema.NullOr(MoneySchema),
+  lastPrice: Schema.NullOr(MoneySchema),
+  quantityMicros: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  state: HoldingStateSchema,
+});
+
+export type HoldingPosition = typeof HoldingPositionSchema.Type;
+
+export const ChargeFrequencySchema = Schema.Literals([
+  "annual",
+  "monthly",
+  "quarterly",
+  "weekly",
+]);
+
+export type ChargeFrequency = typeof ChargeFrequencySchema.Type;
+
+export const ChargeStatusSchema = Schema.Literals([
+  "cancelled",
+  "confirmed",
+  "detected",
+  "dismissed",
+  "not_recurring",
+]);
+
+export type ChargeStatus = typeof ChargeStatusSchema.Type;
+
+export const RecurringChargeSchema = Schema.Struct({
+  frequency: ChargeFrequencySchema,
+  status: ChargeStatusSchema,
+  typicalBase: MoneySchema,
+});
+
+export type RecurringCharge = typeof RecurringChargeSchema.Type;
+
+export const SavingsRateSchema = Schema.NullOr(Schema.Int);
+
+export type SavingsRate = typeof SavingsRateSchema.Type;
+
+const CountSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+export const InboxCountsSchema = Schema.Struct({
+  suggestedCount: CountSchema,
+  totalNeedsAction: CountSchema,
+  uncategorizedCount: CountSchema,
+});
+
+export type InboxCounts = typeof InboxCountsSchema.Type;
+
+export const RecurringDrainSchema = Schema.Struct({
+  activeCount: CountSchema,
+  annualMinor: MinorUnitsSchema,
+  monthlyMinor: MinorUnitsSchema,
+});
+
+export type RecurringDrain = typeof RecurringDrainSchema.Type;
+
+export const SpendBaselineSchema = Schema.Struct({
+  incomeMinor: MinorUnitsSchema,
+  months: Schema.Array(YearMonthSchema),
+  savingsRateBps: SavingsRateSchema,
+  spendMinor: MinorUnitsSchema,
+});
+
+export type SpendBaseline = typeof SpendBaselineSchema.Type;
+
+export const BurnPaceSchema = Schema.Struct({
+  baselineSpendMinor: MinorUnitsSchema,
+  elapsedDays: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  month: YearMonthSchema,
+  paceDeltaMinor: MinorUnitsSchema,
+  projectedSpendMinor: MinorUnitsSchema,
+  spendMinor: MinorUnitsSchema,
+  totalDays: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+});
+
+export type BurnPace = typeof BurnPaceSchema.Type;
+
+export const SpendMoverSchema = Schema.Struct({
+  baselineMinor: MinorUnitsSchema,
+  categoryId: CategoryIdSchema,
+  categoryName: Schema.String,
+  currentMinor: MinorUnitsSchema,
+  deltaMinor: MinorUnitsSchema,
+  profileId: ProfileIdSchema,
+});
+
+export type SpendMover = typeof SpendMoverSchema.Type;
+
+export const EntityCardSchema = Schema.Struct({
+  cashMinor: MinorUnitsSchema,
+  inboxCount: CountSchema,
+  incomeMinor: MinorUnitsSchema,
+  investedMinor: MinorUnitsSchema,
+  kind: EntityKindSchema,
+  name: Schema.String,
+  netSavedMinor: MinorUnitsSchema,
+  profileId: ProfileIdSchema,
+  recurringMonthlyMinor: MinorUnitsSchema,
+  savingsRateBps: SavingsRateSchema,
+  spendMinor: MinorUnitsSchema,
+});
+
+export type EntityCard = typeof EntityCardSchema.Type;
+
+export const ControlRoomSchema = Schema.Struct({
+  baseline: SpendBaselineSchema,
+  cashMinor: MinorUnitsSchema,
+  currency: CurrencyCodeSchema,
+  entities: Schema.Array(EntityCardSchema),
+  holdingCount: CountSchema,
+  inbox: InboxCountsSchema,
+  incomeMinor: MinorUnitsSchema,
+  investedMinor: MinorUnitsSchema,
+  netSavedMinor: MinorUnitsSchema,
+  netWorthMinor: MinorUnitsSchema,
+  pace: BurnPaceSchema,
+  period: PeriodSchema,
+  recurring: RecurringDrainSchema,
+  savingsRateBps: SavingsRateSchema,
+  spendMinor: MinorUnitsSchema,
+  topSpendMovers: Schema.Array(SpendMoverSchema),
+  unpricedCount: CountSchema,
+});
+
+export type ControlRoom = typeof ControlRoomSchema.Type;
+
+const someProfile = (profileIds: readonly string[]) => profileIds.length > 0;
+
+export const ControlRoomRequestSchema = Schema.Struct({
+  period: PeriodChoiceSchema,
+  profileIds: Schema.Array(ProfileIdSchema).check(
+    Schema.makeFilter(someProfile, { expected: "at least one profile id" })
+  ),
+});
+
+export type ControlRoomRequest = typeof ControlRoomRequestSchema.Type;
