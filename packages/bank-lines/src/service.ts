@@ -35,16 +35,6 @@ import { selectBankLines } from "./query.js";
 import { normalizeName, normalizeText } from "./rule-match.js";
 import type { ReadScope, WriteScope } from "./scope.js";
 import { BankLineStore } from "./store.js";
-import {
-  acceptAllOf,
-  backfillOf,
-  detachRuleOf,
-  parentMakesLoop,
-  ruleItemOf,
-  rulePassOf,
-  sameRuleMatch,
-  studioOf,
-} from "./studio.js";
 import { StudioInputRejected } from "./studio-input-rejected.js";
 import {
   AliasIdSchema,
@@ -72,6 +62,16 @@ import type {
   SaveRuleRequest,
   StudioWrite,
 } from "./studio-model.js";
+import {
+  acceptAllOf,
+  backfillOf,
+  detachRuleOf,
+  parentMakesLoop,
+  ruleItemOf,
+  rulePassOf,
+  sameRuleMatch,
+  studioOf,
+} from "./studio.js";
 import { UnknownAlias } from "./unknown-alias.js";
 import { UnknownBankLine } from "./unknown-bank-line.js";
 import { UnknownCategory } from "./unknown-category.js";
@@ -150,7 +150,8 @@ const unknownCategoryOf = (scope: ReadScope | WriteScope, id: CategoryId) =>
     categoryId: id,
     message: `Category ${id} is not a live category of profile ${scope.profileId}.`,
     profileId: scope.profileId,
-    repair: "Pick a category id `readCategorizationStudio` lists as not archived.",
+    repair:
+      "Pick a category id `readCategorizationStudio` lists as not archived.",
   });
 
 const requireLiveCategory = (
@@ -166,7 +167,8 @@ const unknownRuleOf = (scope: WriteScope, ruleId: RuleId) =>
   new UnknownRule({
     message: `Rule ${ruleId} is not in profile ${scope.profileId}.`,
     profileId: scope.profileId,
-    repair: "Pick a rule id `readCategorizationStudio` lists, or pass null to create one.",
+    repair:
+      "Pick a rule id `readCategorizationStudio` lists, or pass null to create one.",
     ruleId,
   });
 
@@ -175,7 +177,8 @@ const unknownAliasOf = (scope: WriteScope, aliasId: AliasId) =>
     aliasId,
     message: `Alias ${aliasId} is not in profile ${scope.profileId}.`,
     profileId: scope.profileId,
-    repair: "Pick an alias id `readCategorizationStudio` lists, or pass null to create one.",
+    repair:
+      "Pick an alias id `readCategorizationStudio` lists, or pass null to create one.",
   });
 
 const rememberedRuleFor = (
@@ -484,9 +487,7 @@ export class BankLineService extends Context.Service<
         rule,
       ];
 
-      const others = book.lines.filter(
-        (candidate) => candidate.id !== line.id
-      );
+      const others = book.lines.filter((candidate) => candidate.id !== line.id);
 
       const backfill = backfillOf(rules, others, rule.id);
 

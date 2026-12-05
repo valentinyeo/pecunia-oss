@@ -1,5 +1,6 @@
 import { Effect, Layer, Match, Option, Predicate, Ref } from "effect";
 
+import { ReviewSchema } from "./model.js";
 import type {
   BankLine,
   BankLineId,
@@ -10,7 +11,6 @@ import type {
 } from "./model.js";
 import { applyLinePatch } from "./patch.js";
 import { BankLineStore } from "./store.js";
-import { ReviewSchema } from "./model.js";
 import type {
   AliasRow,
   Categorization,

@@ -256,8 +256,7 @@ export const backfillOf = (
   ruleId: RuleRow["id"]
 ): readonly StudioWrite[] =>
   rulePassOf(rules, lines).writes.filter(
-    (write) =>
-      Predicate.isTagged(write, "Applied") && write.ruleId === ruleId
+    (write) => Predicate.isTagged(write, "Applied") && write.ruleId === ruleId
   );
 
 export const acceptAllOf = (

@@ -95,7 +95,7 @@ const SinceDateRowSchema = Schema.Struct({
 
 const WiseRatesSchema = Schema.Array(
   Schema.Struct({
-    rate: Schema.Number,
+    rate: Schema.Finite,
     source: Schema.NonEmptyString,
     target: Schema.NonEmptyString,
     time: Schema.optionalKey(Schema.String),
@@ -852,7 +852,7 @@ const rateLookupOf =
       }
 
       const fetched = yield* storeWiseRate(config, pair, now).pipe(
-        Effect.map(Option.some),
+        Effect.asSome,
         Effect.catchTag("ProviderUnavailable", () =>
           Effect.succeed(Option.none<number>())
         )

@@ -244,10 +244,7 @@ interface CategorySpendEntry {
 const categorySpendOf = (
   tree: CategoryTree,
   flows: readonly Flow[]
-): Effect.Effect<
-  ReadonlyMap<CategoryId, CategorySpendEntry>,
-  ReportOverflow
-> =>
+): Effect.Effect<ReadonlyMap<CategoryId, CategorySpendEntry>, ReportOverflow> =>
   Effect.gen(function* categorySpend() {
     const rows = yield* categoryRowsOf(tree, flows);
     const spend = new Map<CategoryId, CategorySpendEntry>();

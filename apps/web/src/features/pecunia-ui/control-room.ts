@@ -134,7 +134,7 @@ export const controlRoomStrip = <Msg>(h: Html.H<Msg>, room: ControlRoom) => {
         "Monthly burn pace",
         paceValueOf(room),
         paceNoteOf(room),
-        toneOf(-room.pace.paceDeltaMinor)
+        toneOf(-Number(room.pace.paceDeltaMinor))
       ),
       kpiCard(
         h,
@@ -277,6 +277,7 @@ const moverRow = <Msg>(
 
   const current = formatMinor(mover.currentMinor, room.currency);
   const pace = formatMinor(mover.baselineMinor, room.currency);
+
   const where =
     owner === undefined || room.entities.length < 2 ? "" : ` · ${owner.name}`;
 

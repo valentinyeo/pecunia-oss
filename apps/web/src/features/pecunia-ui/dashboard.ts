@@ -97,25 +97,28 @@ const scopeToggle = <Msg>(
   scope: string | null,
   all: Msg,
   pick: (profileId: string) => Msg
-) =>
-  profiles.length < 2
-    ? null
-    : h.div
-        .attr("aria-label", "Scope")
-        .attr("role", "group")
-        .class(sx(pecuniaUiStyles.segmented))
-        .children(
-          scopeButton(h, "all", "All Accounts", scope === null, all),
-          ...profiles.map((profile) =>
-            scopeButton(
-              h,
-              profile.id,
-              profile.name,
-              scope === profile.id,
-              pick(profile.id)
-            )
-          )
-        );
+) => {
+  if (profiles.length < 2) {
+    return null;
+  }
+
+  return h.div
+    .attr("aria-label", "Scope")
+    .attr("role", "group")
+    .class(sx(pecuniaUiStyles.segmented))
+    .children(
+      scopeButton(h, "all", "All Accounts", scope === null, all),
+      ...profiles.map((profile) =>
+        scopeButton(
+          h,
+          profile.id,
+          profile.name,
+          scope === profile.id,
+          pick(profile.id)
+        )
+      )
+    );
+};
 
 export const DashboardPage = Html.component({
   message: DashboardMessage,

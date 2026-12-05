@@ -265,7 +265,7 @@ const TransactionRowSchema = Schema.Struct({
   id: Schema.String,
   occurred_at: Schema.Int,
   provider_account_id: Schema.String,
-  rate: Schema.NullOr(Schema.Number),
+  rate: Schema.NullOr(Schema.Finite),
   source_currency: Schema.String,
   source_minor: Schema.Int,
   status: Schema.String,
@@ -284,7 +284,7 @@ const BookedRowSchema = Schema.Struct({
   direction: Schema.String,
   external_id: Schema.String,
   provider_account_id: Schema.String,
-  rate: Schema.NullOr(Schema.Number),
+  rate: Schema.NullOr(Schema.Finite),
   rate_as_of: Schema.NullOr(Schema.String),
   source_currency: Schema.String,
   source_minor: Schema.Int,
@@ -299,7 +299,7 @@ const RateRowSchema = Schema.Struct({
   as_of: Schema.String,
   base_currency: Schema.String,
   quote_currency: Schema.String,
-  rate: Schema.Number,
+  rate: Schema.Finite,
 });
 
 const ProfileIdRowSchema = Schema.Struct({ id: Schema.String });

@@ -87,8 +87,7 @@ export const memoryReportSourceLayer = (seed: MemoryReportSeed) => {
           (rate) => rate.from === query.from && rate.to === query.to
         )?.rate
       ),
-    recurring: (profileId) =>
-      Effect.succeed(bookOf(profileId).recurring ?? []),
+    recurring: (profileId) => Effect.succeed(bookOf(profileId).recurring ?? []),
     today: (profileId) => Effect.succeed(bookOf(profileId).today),
     transactions: (profileId) => Effect.succeed(bookOf(profileId).transactions),
   });
