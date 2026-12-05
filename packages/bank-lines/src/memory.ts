@@ -171,9 +171,10 @@ const updateLine = (
   }
 
   const [nextLine, nextState] = change(line, stateOf(book, line));
-  const states = new Map(book.states);
-
-  states.set(lineId, nextState);
+  const states = new Map<BankLineId, MemoryLineState>([
+    ...book.states,
+    [lineId, nextState],
+  ]);
 
   return { ...book, lines: replaceLine(book.lines, nextLine), states };
 };

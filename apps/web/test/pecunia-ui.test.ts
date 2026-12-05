@@ -53,6 +53,17 @@ const waitForIdle = (pending: () => readonly unknown[]) =>
     }
   });
 
+const renderStudioPath = (path: string) =>
+  Effect.gen(function* renderStudioScreen() {
+    const layer = yield* acquireLivePecuniaLayer(path);
+
+    return yield* HtmlServer.renderToHtml(
+      PecuniaApp,
+      Router.props(PecuniaRoute),
+      { budget: "2 seconds" }
+    ).pipe(Effect.provide(layer));
+  });
+
 describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () => {
   it.effect(
     "server-renders Dashboard with exact D1 sums (posted spend €3,289.55, tax owed €3,125.00) and daily SVG chart",
@@ -81,20 +92,9 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
     "server-renders the Inbox, Rules and Aliases studio screens with their actions from D1",
     () =>
       Effect.gen(function* testStudioSsr() {
-        const render = (path: string) =>
-          Effect.gen(function* renderStudioPath() {
-            const layer = yield* acquireLivePecuniaLayer(path);
-
-            return yield* HtmlServer.renderToHtml(
-              PecuniaApp,
-              Router.props(PecuniaRoute),
-              { budget: "2 seconds" }
-            ).pipe(Effect.provide(layer));
-          });
-
-        const inbox = yield* render("/app/review");
-        const rules = yield* render("/app/rules");
-        const aliases = yield* render("/app/aliases");
+        const inbox = yield* renderStudioPath("/app/review");
+        const rules = yield* renderStudioPath("/app/rules");
+        const aliases = yield* renderStudioPath("/app/aliases");
 
         expect(inbox.html).toContain("Re-apply rules");
         expect(rules.html).toContain("New rule");

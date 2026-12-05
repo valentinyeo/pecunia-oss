@@ -205,10 +205,10 @@ const StoredStudioLineSchema = Schema.Struct({
   value_date: Schema.String,
 });
 
-const decodeStudioRows = <Decoded, Row>(
+const decodeStudioRows = <Decoded>(
   schema: Schema.Decoder<Decoded>,
   table: string,
-  rows: readonly Row[]
+  rows: readonly object[]
 ) =>
   Schema.decodeUnknownEffect(schema)(rows).pipe(
     Effect.mapError(
@@ -480,7 +480,7 @@ export const d1BankLineStoreLayer = Layer.effect(
         }))
       );
 
-      const categories = yield* decodeStudioRows(
+      const studioCategories = yield* decodeStudioRows(
         Schema.Array(CategoryRowSchema),
         "categories",
         storedCategories.map((row) => ({
@@ -495,7 +495,7 @@ export const d1BankLineStoreLayer = Layer.effect(
         }))
       );
 
-      const lines = yield* decodeStudioRows(
+      const studioLines = yield* decodeStudioRows(
         Schema.Array(StudioLineSchema),
         "transactions",
         storedLines.map((row) => ({
@@ -554,7 +554,13 @@ export const d1BankLineStoreLayer = Layer.effect(
         }))
       );
 
-      const book: StudioBook = { aliases, categories, lines, payees, rules };
+      const book: StudioBook = {
+        aliases,
+        categories: studioCategories,
+        lines: studioLines,
+        payees,
+        rules,
+      };
 
       return book;
     });
