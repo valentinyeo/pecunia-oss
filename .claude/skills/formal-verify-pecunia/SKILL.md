@@ -159,7 +159,7 @@ Status at the sync commit: these mutations are written down but have not been ru
 
 ## Coverage record
 
-Sync commit: `6c7a149`. At that commit the descriptions above were read against the code.
+Sync commit: `3d8a7c3`. At that commit the descriptions above were read against the code.
 
 Covered source files:
 
@@ -196,7 +196,7 @@ Checking tests:
 To see whether the record has drifted, list the covered files changed since the sync commit:
 
 ```sh
-git diff --stat 6c7a149..HEAD -- packages/bank-sync/src packages/bank-import/src packages/database/src/schema packages/tax/src packages/market/src packages/reporting/src packages/access/src
+git diff --stat 3d8a7c3..HEAD -- packages/bank-sync/src packages/bank-import/src packages/database/src/schema packages/tax/src packages/market/src packages/reporting/src packages/access/src
 ```
 
 When a covered file changed, run `/maintain-formal-verification-skill`: reread the changed functions, update the invariant text, tests and mutations here, confirm CI is green, and only then move the sync commit forward to the commit you checked.
