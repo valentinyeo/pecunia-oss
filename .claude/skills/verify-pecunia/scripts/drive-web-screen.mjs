@@ -24,57 +24,55 @@ const argumentsOf = (argv) => {
   return values;
 };
 
-const linesOf = (text) =>
-  text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+const WAIT = { timeout: 30_000 };
 
-const countOf = (lines) =>
-  lines.find((line) => /^\d+ of \d+ merchants$/u.test(line)) ?? "";
-
-const sectionOf = (lines, start, end) => {
-  const from = lines.indexOf(start);
-
-  if (from === -1) {
-    return [];
-  }
-
-  const to = end === undefined ? lines.length : lines.indexOf(end, from + 1);
-
-  return lines.slice(from + 1, to === -1 ? undefined : to);
-};
-
-const valueAfter = (lines, label) => {
-  const index = lines.indexOf(label);
-
-  return index === -1 ? "" : (lines[index + 1] ?? "");
-};
-
-const penceOf = (amount) => {
+const centsOf = (amount) => {
   const digits = amount.replaceAll(/[^0-9.]/gu, "");
 
-  return digits === "" ? undefined : Math.round(Number(digits) * 100);
-};
+  if (digits === "") {
+    return undefined;
+  }
 
-// oxlint-disable-next-line unicorn/prefer-dom-node-text-content -- the drive reads the rendered line breaks of a screen; `textContent` joins block text into one line and every line-anchored observation falls apart.
-const mainInnerText = async (page) => await page.locator("main").innerText();
+  const cents = Math.round(Number(digits) * 100);
 
-const mainText = async (page) => linesOf(await mainInnerText(page));
-
-const rowCount = (page) => page.locator("main ul li").count();
-
-const waitForRows = async (page, count) => {
-  await page.waitForFunction(
-    (wanted) => document.querySelectorAll("main ul li").length === wanted,
-    count,
-    { timeout: 20_000 }
-  );
-
-  return rowCount(page);
+  return amount.trim().startsWith("-") ? -cents : cents;
 };
 
 const settle = (page) => page.waitForTimeout(400);
+
+const hydrated = async (page) => {
+  await page.waitForFunction(
+    () => {
+      const text = document.querySelector("main")?.textContent ?? "";
+
+      return text.trim().length > 0 && !text.includes("Loading");
+    },
+    undefined,
+    WAIT
+  );
+  await settle(page);
+};
+
+const waitForText = (page, text) =>
+  page.waitForFunction(
+    (wanted) =>
+      (document.querySelector("main")?.textContent ?? "").includes(wanted),
+    text,
+    WAIT
+  );
+
+const bodyRowCount = (page) => page.locator("main table tbody tr").count();
+
+const waitForBodyRows = async (page, count) => {
+  await page.waitForFunction(
+    (wanted) =>
+      document.querySelectorAll("main table tbody tr").length === wanted,
+    count,
+    WAIT
+  );
+
+  return bodyRowCount(page);
+};
 
 const tableRows = (page) =>
   page.evaluate(() =>
@@ -88,29 +86,149 @@ const tableRows = (page) =>
     )
   );
 
-const buttonNamed = (page, name) => page.getByRole("button", { name });
+const buttonNamed = (page, name) =>
+  page.getByRole("button", { exact: true, name });
+
+const formFields = (page, label) =>
+  page.evaluate((name) => {
+    const form = document.querySelector(`main form[aria-label="${name}"]`);
+
+    return [
+      ...(form?.querySelectorAll("label > span:first-child") ?? []),
+    ].flatMap((span) => {
+      const text = span.textContent.trim();
+
+      return text.length > 0 ? [text] : [];
+    });
+  }, label);
+
+const openForm = async (page, label) => {
+  await buttonNamed(page, label).click();
+  await page
+    .locator(`main form[aria-label="${label}"]`)
+    .waitFor({ timeout: WAIT.timeout });
+  await settle(page);
+
+  const fields = await formFields(page, label);
+
+  return fields.length > 0 ? `${label}; ${fields[0]}` : "no form";
+};
+
+const laterScreen = (id) => async (page) => {
+  const note = page.locator('main [role="note"]');
+
+  await note.waitFor({ timeout: WAIT.timeout });
+
+  const text = await note.textContent();
+
+  return [observe({ id, value: (text ?? "").trim() })];
+};
+
+const subscriptionRows = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("main li")].flatMap((row) =>
+      row.querySelector("button") === null
+        ? []
+        : [
+            [...row.querySelectorAll("span")].map((span) =>
+              span.textContent.trim()
+            ),
+          ]
+    )
+  );
+
+const subscriptionTotal = (page, label) =>
+  page.evaluate((wanted) => {
+    const card = [...document.querySelectorAll("main li")].find(
+      (row) => row.querySelector("span")?.textContent.trim() === wanted
+    );
+
+    return card?.querySelector("p")?.textContent.trim() ?? "";
+  }, label);
+
+const waitForSubscriptionRows = (page, count) =>
+  page.waitForFunction(
+    (wanted) =>
+      [...document.querySelectorAll("main li")].filter(
+        (row) => row.querySelector("button") !== null
+      ).length === wanted,
+    count,
+    WAIT
+  );
+
+const dashboardFigures = (page) =>
+  page.evaluate(() => {
+    const headings = [...document.querySelectorAll("main h2")];
+
+    const accounts = headings.find(
+      (heading) => heading.textContent.trim() === "Accounts"
+    )?.parentElement?.parentElement;
+
+    const spend = headings.find(
+      (heading) => heading.textContent.trim() === "Spend by category"
+    )?.parentElement?.parentElement;
+
+    const worth = [
+      ...document.querySelectorAll('main [aria-label="Savings figures"] li'),
+    ].find(
+      (card) =>
+        card.querySelector("span")?.textContent.trim() === "Total net worth"
+    );
+
+    const figures = [...(worth?.querySelectorAll("p") ?? [])].map((node) =>
+      node.textContent.trim()
+    );
+
+    return {
+      accountRows: [...(accounts?.querySelectorAll("ul li") ?? [])].map(
+        (row) => row.querySelectorAll("span")[1]?.textContent.trim() ?? ""
+      ),
+      accountsTotal:
+        accounts?.querySelector("h2 + span")?.textContent.trim() ?? "",
+      categories: [...(spend?.querySelector("ul")?.children ?? [])].map(
+        (row) => row.firstElementChild?.textContent.trim() ?? ""
+      ),
+      netWorth: figures[0] ?? "",
+      worthNote: figures[1] ?? "",
+    };
+  });
+
+const reconciles = ({ accountRows, accountsTotal, netWorth, worthNote }) => {
+  const split = /Cash (?<cash>\S+) · Invested (?<invested>\S+)/u.exec(
+    worthNote
+  );
+
+  if (split === null || accountRows.length === 0) {
+    return false;
+  }
+
+  const cash = centsOf(split.groups.cash);
+
+  const rows = accountRows.reduce(
+    (sum, amount) => sum + (centsOf(amount) ?? Number.NaN),
+    0
+  );
+
+  return (
+    centsOf(netWorth) === cash + centsOf(split.groups.invested) &&
+    centsOf(accountsTotal) === cash &&
+    rows === cash
+  );
+};
 
 const screens = {
   aliases: {
     path: "/app/aliases",
-    drive: async ({ page }) => {
+    drive: async (page) => {
       const tables = await tableRows(page);
 
-      const aliases = tables[0]
+      const aliases = (tables[0] ?? [])
         .slice(1)
         .filter((cells) => cells[1] !== "No aliases yet");
 
-      const prefixed =
-        aliases.some((cells) => cells[1].startsWith("prefix")) === true;
+      const kinds = [...new Set(aliases.map((cells) => cells[1]))].toSorted();
 
-      await buttonNamed(page, "New alias").click();
-      await page
-        .getByLabel("Text on the statement")
-        .waitFor({ timeout: 20_000 });
-      await settle(page);
-
-      const form = await mainInnerText(page);
-      const formOpen = form.includes("Text on the statement") === true;
+      const form = await openForm(page, "New alias");
 
       return [
         observe({
@@ -119,130 +237,107 @@ const screens = {
         }),
         observe({
           id: "web-aliases-shows-the-match-kind",
-          value: prefixed ? "prefix" : "no prefix alias",
+          value: kinds.join(","),
         }),
-        observe({
-          id: "web-aliases-new-alias-form-opens",
-          value: formOpen ? "Text on the statement" : "no form",
-        }),
+        observe({ id: "web-aliases-new-alias-form-opens", value: form }),
       ];
     },
   },
   budgets: {
     path: "/app/budgets",
-    drive: async ({ page }) => {
-      await settle(page);
-
-      const text = await mainInnerText(page);
-
-      const line =
-        linesOf(text).find((entry) => entry.includes("later slice")) ?? "";
-
-      return [observe({ id: "web-budgets-is-a-later-slice", value: line })];
-    },
+    drive: laterScreen("web-budgets-is-a-later-slice"),
   },
   categories: {
     path: "/app/categories",
-    drive: async ({ page }) => {
+    drive: async (page) => {
       const tables = await tableRows(page);
-      const before = await mainText(page);
-      const heading = before.find((line) => line.startsWith("Spend in ")) ?? "";
-      const firstRow = tables[0][1] ?? [];
 
-      await page.selectOption("main select", "2026-01");
-      await page.waitForFunction(
+      const heading = await page.evaluate(
         () =>
-          [...document.querySelectorAll("main h2")].some(
-            (node) =>
-              // oxlint-disable-next-line unicorn/prefer-dom-node-text-content -- the heading text is read inside the page, where `innerText` is the rendered text.
-              node.innerText.includes("Jan 2026") === true
-          ),
-        { timeout: 20_000 }
+          [...document.querySelectorAll("main h2")]
+            .map((node) => node.textContent.trim())
+            .find((text) => text.startsWith("Spend across ")) ?? ""
       );
+
+      const firstRow = tables[0]?.[1] ?? [];
+      const managed = tables.at(-1) ?? [];
+
+      await buttonNamed(page, "Month").click();
+      await waitForText(page, "No categorised spend in this period.");
       await settle(page);
 
-      const after = await mainText(page);
+      const period = await page.evaluate(() => {
+        const pressed = document.querySelector(
+          'main [aria-label="Period"] [aria-pressed="true"]'
+        );
 
-      const januaryHeading =
-        after.find((line) => line.startsWith("Spend in ")) ?? "";
+        const empty = [...document.querySelectorAll("main p")].find((node) =>
+          node.textContent.includes("No categorised spend")
+        );
 
-      const januaryTables = await tableRows(page);
+        return [pressed?.textContent.trim() ?? "", empty?.textContent ?? ""];
+      });
 
       return [
         observe({
           id: "web-categories-spend-table",
-          value: [heading, firstRow.join("; ")].join("; "),
+          value: [heading, ...firstRow].join("; "),
         }),
         observe({
-          id: "web-categories-month-picker",
-          value: [januaryHeading, (januaryTables[0][1] ?? []).join("; ")].join(
-            "; "
-          ),
+          id: "web-categories-period-picker",
+          value: period.map((text) => text.trim()).join("; "),
         }),
         observe({
           id: "web-categories-management-lists-every-category",
-          value: `${(tables[1] ?? []).length - 1}`,
+          value: `${Math.max(managed.length - 1, 0)}`,
         }),
       ];
     },
   },
   dashboard: {
     path: "/app",
-    drive: async ({ page }) => {
-      await settle(page);
-
-      const lines = await mainText(page);
-      const netWorth = valueAfter(lines, "Net worth");
-
-      const accountAmounts = sectionOf(lines, "Accounts").filter((line) =>
-        line.startsWith("£")
-      );
-
-      const accountTotal = accountAmounts.reduce(
-        (sum, amount) => sum + (penceOf(amount) ?? 0),
-        0
-      );
-
-      const categories = sectionOf(
-        lines,
-        "Spend by category",
-        "Balance, last twelve months"
-      ).filter((_, index) => index % 2 === 0);
+    drive: async (page) => {
+      const figures = await dashboardFigures(page);
 
       return [
-        observe({ id: "web-dashboard-net-worth", value: netWorth }),
+        observe({ id: "web-dashboard-net-worth", value: figures.netWorth }),
         observe({
           id: "web-dashboard-net-worth-matches-accounts",
-          value: `${penceOf(netWorth) === accountTotal}`,
+          value: `${reconciles(figures)}`,
         }),
         observe({
           id: "web-dashboard-spend-by-category",
-          value: categories.join(","),
+          value: figures.categories.join(","),
         }),
       ];
     },
   },
   investments: {
     path: "/app/investments",
-    drive: async ({ page }) => {
-      await settle(page);
-
-      const lines = await mainText(page);
-
-      const platforms = lines.filter((line) =>
-        ["Generic Broker", "Generic Crypto Exchange"].includes(line)
+    drive: async (page) => {
+      const headings = await page.evaluate(() =>
+        [...document.querySelectorAll("main h2")].map((node) =>
+          node.textContent.trim()
+        )
       );
 
-      const tables = await tableRows(page);
+      const platforms = [
+        ...new Set(
+          headings.filter((text) =>
+            ["Generic Broker", "Generic Crypto Exchange"].includes(text)
+          )
+        ),
+      ];
 
-      const priced =
-        tables.flat().find((cells) => cells[0]?.startsWith("Demo Bitcoin")) ??
+      const tables = await tableRows(page);
+      const rows = tables.flat();
+
+      const bitcoin =
+        rows.find((cells) => cells[0]?.includes("Demo Bitcoin") === true) ??
         [];
 
-      const priceless = tables
-        .flat()
-        .flat()
-        .filter((cell) => cell === "No price yet").length;
+      const texts = rows.flat();
+      const priceless = texts.filter((cell) => cell === "Unpriced").length;
 
       return [
         observe({
@@ -255,171 +350,102 @@ const screens = {
         }),
         observe({
           id: "web-investments-shows-value-and-gain",
-          value: priced[4] ?? "",
+          value: bitcoin.length > 4 ? `${bitcoin[3]} Gain ${bitcoin[4]}` : "",
         }),
       ];
     },
   },
   merchants: {
     path: "/app/merchants",
-    drive: async ({ page }) => {
-      const before = await mainText(page);
-
-      const tables = await tableRows(page);
-
-      const grocer =
-        tables[0].find((cells) => cells[0] === "Demo Grocer") ?? [];
-
-      await page.selectOption("main select", { label: "No category yet" });
-      await page.waitForFunction(
-        () =>
-          /^\d+ of \d+ merchants$/mu.test(
-            // oxlint-disable-next-line unicorn/prefer-dom-node-text-content -- the pattern is anchored per line, and only `innerText` keeps the rendered line breaks.
-            document.querySelector("main").innerText
-          ),
-        { timeout: 20_000 }
-      );
-      await settle(page);
-
-      const after = await mainText(page);
-      const narrowed = countOf(after);
-
-      return [
-        observe({
-          id: "web-merchants-lists-every-merchant",
-          value: countOf(before),
-        }),
-        observe({
-          id: "web-merchants-filter-narrows-the-list",
-          value: narrowed === countOf(before) ? "unchanged" : narrowed,
-        }),
-        observe({
-          id: "web-merchants-shows-count-and-total",
-          value: [grocer[0], grocer[1], grocer[2]].join("; "),
-        }),
-      ];
-    },
+    drive: laterScreen("web-merchants-is-a-later-slice"),
   },
   review: {
     path: "/app/review",
-    drive: async ({ page }) => {
-      const rows = await waitForRows(page, 5);
+    drive: async (page) => {
+      const rows = await bodyRowCount(page);
 
-      await buttonNamed(page, "Suggest categories").click();
-      await page.waitForFunction(
-        () =>
-          /suggestions are ready/u.test(
-            document.querySelector("main").textContent
-          ),
-        { timeout: 20_000 }
+      const counts = await page.evaluate(() =>
+        [...document.querySelectorAll("main span")].flatMap((span) => {
+          const text = span.textContent.trim();
+
+          return /^(?:Needs action|Suggested|Uncategorized) \d+$/u.test(text)
+            ? [text]
+            : [];
+        })
       );
-      await settle(page);
 
-      const lines = await mainText(page);
+      const first = await page.evaluate(() => {
+        const select = document.querySelector("main table tbody select");
 
-      const ready =
-        lines.find((line) => line.includes("suggestions are ready")) ?? "";
+        return {
+          chosen: select?.selectedOptions[0]?.textContent.trim() ?? "",
+          title: (select?.getAttribute("aria-label") ?? "").replace(
+            /^Category for /u,
+            ""
+          ),
+        };
+      });
+
+      const tables = await tableRows(page);
+      const suggested = tables[0]?.[1]?.[3] ?? "";
 
       return [
+        observe({ id: "web-review-lists-inbox-lines", value: `${rows}` }),
         observe({
-          id: "web-review-lists-uncategorised-lines",
-          value: `${rows}`,
+          id: "web-review-shows-inbox-counts",
+          value: counts.join(", "),
         }),
-        observe({ id: "web-review-suggests-categories", value: ready }),
+        observe({
+          id: "web-review-suggests-categories",
+          value: [first.title, suggested, first.chosen].join("; "),
+        }),
       ];
     },
   },
   rules: {
     path: "/app/rules",
-    drive: async ({ page }) => {
+    drive: async (page) => {
       const tables = await tableRows(page);
-      const rules = tables[0].slice(1);
+
+      const rules = (tables[0] ?? [])
+        .slice(1)
+        .filter((cells) => cells[0] !== "No rules yet");
+
       const first = rules[0] ?? [];
-
-      const chosen = await page.evaluate(() =>
-        [...document.querySelectorAll("main table select")].map(
-          (select) => select.selectedOptions[0]?.text ?? ""
-        )
-      );
-
-      await buttonNamed(page, "New rule").click();
-      await page.getByLabel("Least amount").waitFor({ timeout: 20_000 });
-      await settle(page);
-
-      const form = await mainInnerText(page);
-      const formOpen = form.includes("Least amount") === true;
+      const form = await openForm(page, "New rule");
 
       return [
         observe({ id: "web-rules-lists-every-rule", value: `${rules.length}` }),
         observe({
           id: "web-rules-shows-the-pattern",
-          value: [first[0], first[1], chosen[0]].join("; "),
+          value: first.slice(0, 3).join("; "),
         }),
-        observe({
-          id: "web-rules-new-rule-form-opens",
-          value: formOpen ? "Least amount" : "no form",
-        }),
+        observe({ id: "web-rules-new-rule-form-opens", value: form }),
       ];
     },
   },
   search: {
     path: "/app/search",
-    drive: async ({ page }) => {
-      await page.getByLabel("Search everything").fill("Demo");
-      await page.waitForFunction(
-        () =>
-          document.querySelectorAll('[aria-label="Suggestions"] li').length > 0,
-        { timeout: 20_000 }
-      );
-      await settle(page);
-
-      const suggestions = await page
-        .locator('[aria-label="Suggestions"] li')
-        .count();
-
-      await buttonNamed(page, "Search").click();
-      await page.waitForFunction(
-        () => document.querySelectorAll("main h2").length > 0,
-        { timeout: 20_000 }
-      );
-      await settle(page);
-
-      const headings = await page.evaluate(() =>
-        [...document.querySelectorAll("main h2")].map((heading) =>
-          heading.textContent.trim()
-        )
-      );
-
-      const payments = await page.locator('[aria-label="Payments"] li').count();
-
-      return [
-        observe({
-          id: "web-search-suggests-while-typing",
-          value: `${suggestions}`,
-        }),
-        observe({
-          id: "web-search-finds-payments-and-holdings",
-          value: [headings.join(","), `${payments}`].join("; "),
-        }),
-      ];
-    },
+    drive: laterScreen("web-search-is-a-later-slice"),
   },
   settings: {
     path: "/app/settings",
-    drive: async ({ page }) => {
-      await page.getByLabel("Base currency").waitFor({ timeout: 20_000 });
-      await settle(page);
+    drive: async (page) => {
+      const values = await page.evaluate(
+        (names) =>
+          names.map((name) => {
+            const label = [...document.querySelectorAll("main label")].find(
+              (node) => node.querySelector("span")?.textContent.trim() === name
+            );
 
-      const values = await page.evaluate(() =>
-        ["settings-base-currency", "settings-locale", "settings-timezone"].map(
-          (name) => document.querySelector(`[name="${name}"]`)?.value ?? ""
-        )
+            return label?.querySelector("input")?.value ?? "";
+          }),
+        ["Base currency", "Locale", "Time zone"]
       );
 
       const profiles = await page.evaluate(() =>
-        [...document.querySelectorAll("main ul li")].map((entry) =>
-          // oxlint-disable-next-line unicorn/prefer-dom-node-text-content -- the profile name is the first rendered line of the row; `textContent` has no lines.
-          entry.innerText.split("\n")[0].trim()
+        [...document.querySelectorAll("main ul li")].map(
+          (entry) => entry.querySelector("span")?.textContent.trim() ?? ""
         )
       );
 
@@ -437,77 +463,58 @@ const screens = {
   },
   subscriptions: {
     path: "/app/subscriptions",
-    drive: async ({ page }) => {
-      await page.getByLabel("Show").waitFor({ timeout: 20_000 });
-      await waitForRows(page, 2);
-      await settle(page);
+    drive: async (page) => {
+      const rows = await subscriptionRows(page);
+      const monthly = await subscriptionTotal(page, "Active monthly");
+      const annual = await subscriptionTotal(page, "Active yearly");
+      const metas = rows.map((spans) => (spans[1] ?? "").split(" · "));
 
-      const listed = await mainText(page);
-
-      const monthly = await page.evaluate(
-        () =>
-          document.querySelector('[data-total="monthly"]')?.textContent ?? ""
-      );
-
-      const annual = await page.evaluate(
-        () => document.querySelector('[data-total="annual"]')?.textContent ?? ""
-      );
-
-      const rows = await page.evaluate(() =>
-        [...document.querySelectorAll("main ul li")].map((entry) =>
-          // oxlint-disable-next-line unicorn/prefer-dom-node-text-content -- a row's payee, cost and status sit on separate rendered lines; `textContent` joins them with no separator.
-          entry.innerText.split("\n").map((line) => line.trim())
-        )
-      );
-
-      const payees = rows.map((lines) => lines[0] ?? "").join(",");
-
-      const confirmed = rows.filter((lines) =>
-        lines.includes("Confirmed")
+      const confirmed = rows.filter((spans) =>
+        spans.includes("Confirmed")
       ).length;
 
-      const confidences = listed
-        .filter((line) => line.endsWith("confidence"))
-        .join(",");
-
-      const frequencies = listed
-        .filter((line) => line.includes(" a year"))
-        .join(",");
-
       await buttonNamed(page, "Active").click();
+      await waitForSubscriptionRows(page, 1);
       await settle(page);
-      const activeRows = await rowCount(page);
+      const active = await subscriptionRows(page);
 
       await buttonNamed(page, "All").click();
+      await waitForSubscriptionRows(page, 2);
       await settle(page);
-      const allRows = await rowCount(page);
+      const all = await subscriptionRows(page);
 
-      await buttonNamed(page, "Cancel Demo Cloud Hosting").click();
+      await buttonNamed(page, "Cancel").click();
+      await waitForText(page, "Demo Cloud Hosting updated to Cancelled");
       await page.waitForFunction(
-        () =>
-          /Cancelled Demo Cloud Hosting\./u.test(
-            document.querySelector("main").textContent
-          ),
-        { timeout: 20_000 }
+        (before) => {
+          const card = [...document.querySelectorAll("main li")].find(
+            (row) =>
+              row.querySelector("span")?.textContent.trim() === "Active yearly"
+          );
+
+          const now = card?.querySelector("p")?.textContent.trim();
+
+          return now !== undefined && now !== before;
+        },
+        annual,
+        WAIT
       );
       await settle(page);
 
-      const afterCancel = await page.evaluate(
-        () => document.querySelector('[data-total="annual"]')?.textContent ?? ""
-      );
+      const afterCancel = await subscriptionTotal(page, "Active yearly");
 
       return [
         observe({
           id: "web-subscriptions-lists-repeat-payments",
-          value: payees,
+          value: rows.map((spans) => spans[0] ?? "").join(","),
         }),
         observe({
           id: "web-subscriptions-shows-frequency",
-          value: frequencies,
+          value: metas.map((parts) => parts.slice(0, 2).join(" · ")).join(","),
         }),
         observe({
           id: "web-subscriptions-shows-confidence",
-          value: confidences,
+          value: metas.map((parts) => parts[2] ?? "").join(","),
         }),
         observe({
           id: "web-subscriptions-shows-the-annual-total",
@@ -515,7 +522,7 @@ const screens = {
         }),
         observe({
           id: "web-subscriptions-filters-to-active",
-          value: `active=${activeRows} all=${allRows} confirmed=${confirmed}`,
+          value: `active=${active.length} all=${all.length} confirmed=${confirmed}`,
         }),
         observe({
           id: "web-subscriptions-cancels-a-repeat-payment",
@@ -526,44 +533,49 @@ const screens = {
   },
   transactions: {
     path: "/app/transactions",
-    drive: async ({ page }) => {
-      const listed = await waitForRows(page, 12);
+    drive: async (page) => {
+      const listed = await waitForBodyRows(page, 12);
 
-      await page.getByLabel("Search bank lines").fill("Demo Coffee");
-      const searched = await waitForRows(page, 2);
-
-      await page.getByLabel("Search bank lines").fill("");
-      await waitForRows(page, 12);
-
-      await page.locator("main ul li a").first().click();
-      await page.waitForURL(/\/app\/spending\/category\//u);
-      await page.waitForLoadState("networkidle");
-      await settle(page);
-
-      const path = new URL(page.url()).pathname;
-      const filtered = await rowCount(page);
-
-      await page.goto(`${page.url().split("/app/")[0]}/app/transactions`, {
-        timeout: 60_000,
-        waitUntil: "networkidle",
-      });
-      await waitForRows(page, 12);
-
-      await page.locator("main ul li button").first().click();
-      await page.getByLabel("Note").waitFor({ timeout: 20_000 });
-      await settle(page);
-
-      const form = await page.evaluate(() =>
-        [
-          ...document
-            .querySelectorAll("main ul li")[0]
-            .querySelectorAll("label"),
-        ].map((label) => label.textContent.trim())
+      const pickers = await page.evaluate(() =>
+        [...document.querySelectorAll("main table tbody select")].map(
+          (select) => select.getAttribute("aria-label") ?? ""
+        )
       );
 
-      const save = await page
-        .getByRole("button", { name: "Save line" })
-        .count();
+      const search = page.getByLabel("Search bank lines", { exact: true });
+
+      await search.fill("Demo Coffee");
+      const searched = await waitForBodyRows(page, 2);
+
+      await search.fill("");
+      await waitForBodyRows(page, 12);
+
+      await buttonNamed(page, "Out").click();
+      const outgoing = await waitForBodyRows(page, 8);
+
+      await buttonNamed(page, "All flow").click();
+      await waitForBodyRows(page, 12);
+
+      await buttonNamed(page, "Edit note").first().click();
+      await page
+        .locator('main form input[aria-label="Edit note"]')
+        .waitFor({ timeout: WAIT.timeout });
+      await settle(page);
+
+      const form = await page.evaluate(() => {
+        const input = document.querySelector(
+          'main form input[aria-label="Edit note"]'
+        );
+
+        const buttons = [
+          ...(input?.closest("form")?.querySelectorAll("button") ?? []),
+        ];
+
+        return [
+          input?.getAttribute("aria-label") ?? "",
+          ...buttons.map((button) => button.textContent.trim()),
+        ];
+      });
 
       return [
         observe({
@@ -575,16 +587,16 @@ const screens = {
           value: `Demo Coffee; ${searched}`,
         }),
         observe({
-          id: "web-transactions-category-link-filters-the-list",
-          value: `${filtered}`,
+          id: "web-transactions-direction-filter-narrows-the-list",
+          value: `Out; ${outgoing}`,
         }),
         observe({
-          id: "web-transactions-category-link-is-its-own-url",
-          value: `${path.startsWith("/app/spending/category/")}`,
+          id: "web-transactions-row-category-picker",
+          value: `${pickers.length}; ${pickers[0] ?? ""}`,
         }),
         observe({
           id: "web-transactions-edit-form-opens",
-          value: save > 0 ? form.join(",") : "no edit form",
+          value: form.join(","),
         }),
       ];
     },
@@ -614,10 +626,10 @@ const screenshot = values.get("screenshot");
 const run = async () => {
   const { observations } = await withPage(
     { baseUrl, path: chosen.path },
-    async ({ consoleErrors, page }) => {
-      const result = {
-        observations: await chosen.drive({ consoleErrors, page }),
-      };
+    async ({ page }) => {
+      await hydrated(page);
+
+      const result = { observations: await chosen.drive(page) };
 
       if (screenshot !== undefined) {
         mkdirSync(nodePath.dirname(screenshot), { recursive: true });

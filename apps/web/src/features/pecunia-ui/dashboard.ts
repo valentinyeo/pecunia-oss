@@ -19,6 +19,7 @@ import {
   controlRoomPending,
   controlRoomStrip,
   inboxBanner,
+  weeklyPulse,
 } from "./control-room.js";
 import {
   allPeriodPresets,
@@ -226,7 +227,11 @@ export const DashboardPage = Html.component({
           onSuccess: ({ value: room }) =>
             h.div
               .class(sx(pecuniaUiStyles.stackCol))
-              .children(inboxBanner(h, room), controlRoomStrip(h, room)),
+              .children(
+                inboxBanner(h, room),
+                controlRoomStrip(h, room),
+                weeklyPulse(h, room)
+              ),
         }),
         AsyncResult.match(h.queries.dashboard, {
           onFailure: ({ cause }) =>

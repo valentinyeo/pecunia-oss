@@ -59,15 +59,34 @@ The demo rule set is the fixture for ordering: the `Demo Cloud Hosting` contains
 
 The `categorization-studio` step runs `drive-studio.mjs` against a fresh migrated demo D1 book in memory, counting every `commit` and `patch` on the store. It reads the studio, has a viewer try to remember a category, inserts four outgoing lines (`Demo Bakery` three ways and `Demo Garage`), remembers `Meals` for the first, accepts all suggestions, saves an exclusion rule for `Demo Garage`, reapplies rules, deletes that rule, saves a `Groceries` category, and saves and deletes an alias. Each write is read back through `readCategorizationStudio`.
 
+- `studio-reads-the-demo-book`: the studio reads 7 categories, 7 rules, 4 aliases, and an inbox of 1 suggested line whose top suggestion is `Meals`.
+- `studio-refuses-a-viewer`: a viewer who tries to remember a category gets `Forbidden`.
+- `studio-viewer-stores-nothing`: after the refused write the studio still reads 7 categories, 7 rules, 4 aliases, and 1 inbox line.
+- `studio-remembers-and-backfills`: remembering `Meals` for the first `Demo Bakery` line updates it, backfills the 2 similar lines, and creates a rule.
+- `studio-remember-reads-back`: the studio now reads 8 rules and an inbox of 2 lines, 1 suggested and 1 uncategorized.
+- `studio-accepts-suggestions`: accepting all suggestions accepts 1 line.
+- `studio-accept-reads-back`: the inbox drops to 1 uncategorized line and no suggestions.
+- `studio-saves-a-rule`: the saved `Demo Garage` rule is an enabled `exclude` rule at priority 5.
+- `studio-reapplies-rules`: reapplying rules matches 1 line.
+- `studio-reapply-reads-back`: the studio reads 9 rules and an empty inbox.
+- `studio-deletes-a-rule`: deleting the exclusion rule answers `deleted=true`.
+- `studio-delete-rule-reads-back`: the studio reads 8 rules again and the `Demo Garage` line is back in the inbox.
+- `studio-saves-a-category`: the saved category is `Groceries`, colour `ink`, not archived.
+- `studio-category-reads-back`: the studio reads 8 categories.
+- `studio-saves-an-alias`: the saved alias maps `BAKERY` to the `Demo Bakery` payee.
+- `studio-alias-reads-back`: the studio reads 5 aliases.
+- `studio-deletes-an-alias`: deleting that alias answers `deleted=true`.
+- `studio-delete-alias-reads-back`: the studio reads 4 aliases again.
+
 ### The categories and rules screens
 
-`/app/categories` and `/app/rules` render both screens. The app screens feature drives them in headless Chromium with real clicks: choosing month `2026-01` and reading the category tables, then opening the New rule form. It does not open the New category form. It writes `web-categories.png` and `web-rules.png`, full-page screenshots. The six checks are `web-categories-spend-table`, `web-categories-month-picker`, `web-categories-management-lists-every-category`, `web-rules-lists-every-rule`, `web-rules-shows-the-pattern`, and `web-rules-new-rule-form-opens`, listed on [App screens](web-screens.md) because that run owns the browser:
+`/app/categories` and `/app/rules` render both screens. The app screens feature drives them in headless Chromium with real clicks: reading the category spend and management tables, choosing the `Month` period, then reading the rules table and opening the New rule form. It does not open the New category form. It writes `web-categories.png` and `web-rules.png`, full-page screenshots. The six checks are `web-categories-spend-table`, `web-categories-period-picker`, `web-categories-management-lists-every-category`, `web-rules-lists-every-rule`, `web-rules-shows-the-pattern`, and `web-rules-new-rule-form-opens`, listed on [App screens](web-screens.md) because that run owns the browser:
 
 ```sh
 bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature web-screens
 ```
 
-The New rule form is opened but not submitted, and category management is read, not edited: they would write to the browser's memory gateway and prove nothing that survives the tab.
+The New rule form is opened but not submitted, and category management is read, not edited. The studio capabilities above prove the writes against D1; the screen drive proves the screens render the same book.
 
 ## Proof a change must attach
 

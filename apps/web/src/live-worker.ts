@@ -5,6 +5,8 @@ import type { WiseD1SyncSummary } from "@pecunia/bank-sync/d1";
 import { eventFlags, Flags } from "@pecunia/core/flags";
 import { d1SqliteClientLayer } from "@pecunia/database/sqlite-client";
 import type { D1DatabaseLike } from "@pecunia/database/sqlite-client";
+import { refreshLivePricesInD1 } from "@pecunia/investments/d1";
+import type { LivePriceRefreshSummary } from "@pecunia/investments/d1";
 import { syncFreeAgentToD1 } from "@pecunia/tax/d1";
 import type { FreeAgentD1SyncSummary } from "@pecunia/tax/d1";
 import {
@@ -200,6 +202,7 @@ const sanitizedFreeAgentSummaryOf = (
 type LiveJsonBody =
   | FreeAgentD1SyncSummary
   | LiveErrorBody
+  | LivePriceRefreshSummary
   | SanitizedWiseSyncSummary;
 
 const runWiseSync = (bindings: LiveBindings, wiseToken: string) =>
@@ -208,6 +211,13 @@ const runWiseSync = (bindings: LiveBindings, wiseToken: string) =>
     ownerEmails: parseOwnerEmails(bindings.OWNER_EMAILS),
   }).pipe(
     Effect.map(sanitizedSummaryOf),
+    Effect.provide(
+      Layer.mergeAll(d1SqliteClientLayer(bindings.DB), FetchHttpClient.layer)
+    )
+  );
+
+const runPriceSync = (bindings: LiveBindings) =>
+  refreshLivePricesInD1().pipe(
     Effect.provide(
       Layer.mergeAll(d1SqliteClientLayer(bindings.DB), FetchHttpClient.layer)
     )
@@ -295,6 +305,26 @@ const syncWiseResponse = (
     return jsonResponse(synced.success, 200);
   });
 
+const syncPricesResponse = (
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> =>
+  Effect.gen(function* handlePriceSync() {
+    const refused = yield* accessRefusal(request, bindings);
+
+    if (Option.isSome(refused)) {
+      return refused.value;
+    }
+
+    const refreshed = yield* runPriceSync(bindings).pipe(Effect.result);
+
+    if (Result.isFailure(refreshed)) {
+      return jsonResponse({ error: refreshed.failure._tag }, 502);
+    }
+
+    return jsonResponse(refreshed.success, 200);
+  });
+
 const syncFreeAgentResponse = (
   request: Request,
   bindings: LiveBindings
@@ -344,6 +374,18 @@ const scheduledWiseSync = (bindings: LiveBindings, wiseToken: string) =>
     Effect.asVoid
   );
 
+const scheduledPriceSync = (bindings: LiveBindings) =>
+  runPriceSync(bindings).pipe(
+    Effect.matchEffect({
+      onFailure: (failure) =>
+        Effect.logWarning("Scheduled price refresh failed", failure._tag),
+      onSuccess: (summary) =>
+        Effect.logInfo("Scheduled price refresh finished", summary.updated),
+    }),
+    Effect.exit,
+    Effect.asVoid
+  );
+
 export default {
   // @effect-diagnostics-next-line asyncFunction:off -- Cloudflare Worker fetch boundary returns a Promise.
   async fetch(request: Request, env: LiveEnv): Promise<Response> {
@@ -378,6 +420,10 @@ export default {
       return await Effect.runPromise(syncWiseResponse(request, bindings));
     }
 
+    if (url.pathname === "/app/sync/prices" && request.method === "POST") {
+      return await Effect.runPromise(syncPricesResponse(request, bindings));
+    }
+
     if (url.pathname === "/app/sync/freeagent" && request.method === "POST") {
       return await Effect.runPromise(syncFreeAgentResponse(request, bindings));
     }
@@ -397,6 +443,8 @@ export default {
     }
 
     const bindings = decoded.value;
+
+    ctx.waitUntil(Effect.runPromise(scheduledPriceSync(bindings)));
 
     const wiseToken = wiseTokenOf(bindings);
 

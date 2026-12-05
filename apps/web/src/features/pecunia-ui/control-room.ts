@@ -146,6 +146,115 @@ export const controlRoomStrip = <Msg>(h: Html.H<Msg>, room: ControlRoom) => {
     );
 };
 
+const entityWord = (count: number): string =>
+  count === 1 ? "entity" : "entities";
+
+const pricedNoteOf = (unpricedCount: number): string =>
+  unpricedCount === 0
+    ? "every holding priced"
+    : `${unpricedCount} at cost, no price yet`;
+
+const worthPulseOf = (room: ControlRoom): string => {
+  const worth = formatMinor(room.netWorthMinor, room.currency);
+  const count = room.entities.length;
+  const scope = `across ${count} ${entityWord(count)}`;
+
+  return `${worth} ${scope} · ${pricedNoteOf(room.unpricedCount)}`;
+};
+
+const baselineTextOf = (rate: number | null): string =>
+  rate === null
+    ? "no 3-month baseline yet"
+    : `${sharePercentOf(rate)} 3-month avg`;
+
+const ratePulseOf = (room: ControlRoom): string => {
+  const now = rateTextOf(room.savingsRateBps);
+  const baseline = baselineTextOf(room.baseline.savingsRateBps);
+
+  return `${now} this period vs ${baseline}`;
+};
+
+const pacePulseOf = (room: ControlRoom): string => {
+  const projected = formatMinor(room.pace.projectedSpendMinor, room.currency);
+  const average = formatMinor(room.pace.baselineSpendMinor, room.currency);
+  const verdict = room.pace.paceDeltaMinor > 0 ? "over pace" : "on track";
+
+  return `Projected ${projected} vs ${average} 3-month avg · ${verdict}`;
+};
+
+const drainPulseOf = (room: ControlRoom): string => {
+  const { recurring } = room;
+  const monthly = formatMinor(recurring.monthlyMinor, room.currency);
+  const annual = formatMinor(recurring.annualMinor, room.currency);
+
+  return `${monthly}/mo · ${annual}/yr across ${recurring.activeCount} active`;
+};
+
+const moverPulseOf = (room: ControlRoom): string => {
+  const [top] = room.topSpendMovers;
+
+  if (top === undefined) {
+    return "no category above its 3-month pace";
+  }
+
+  const delta = formatMinor(top.deltaMinor, room.currency);
+
+  return `top mover ${top.categoryName} +${delta}`;
+};
+
+const pulseRow = <Msg>(h: Html.H<Msg>, label: string, text: string) =>
+  h.li
+    .key(label)
+    .class(sx(styles.accountRow))
+    .children(
+      h.span.class(sx(styles.accountName)).children(label),
+      h.span.class(sx(pecuniaUiStyles.rowMeta)).children(text)
+    );
+
+const actionPulse = <Msg>(h: Html.H<Msg>, room: ControlRoom) =>
+  h.li
+    .key("Action queue")
+    .class(sx(styles.accountRow))
+    .children(
+      h.span.class(sx(styles.accountName)).children("Action queue"),
+      h.span
+        .class(sx(pecuniaUiStyles.rowMeta))
+        .children(
+          h.a
+            .attr("href", reviewHref)
+            .class(sx(pecuniaUiStyles.headLink, styles.focus))
+            .children(`${room.inbox.totalNeedsAction} to review`),
+          ` · ${moverPulseOf(room)}`
+        )
+    );
+
+export const weeklyPulse = <Msg>(h: Html.H<Msg>, room: ControlRoom) =>
+  h.div
+    .class(sx(pecuniaUiStyles.panel))
+    .children(
+      h.div
+        .class(sx(pecuniaUiStyles.panelHead))
+        .children(
+          h.h2.class(sx(pecuniaUiStyles.panelTitle)).children("Weekly pulse"),
+          h.span
+            .class(sx(pecuniaUiStyles.panelMeta))
+            .children("Savings posture in five lines")
+        ),
+      h.div
+        .class(sx(pecuniaUiStyles.panelBody))
+        .children(
+          h.ul
+            .class(sx(styles.accountList))
+            .children(
+              pulseRow(h, "Net worth", worthPulseOf(room)),
+              pulseRow(h, "Savings rate", ratePulseOf(room)),
+              pulseRow(h, "Burn pace", pacePulseOf(room)),
+              pulseRow(h, "Recurring drain", drainPulseOf(room)),
+              actionPulse(h, room)
+            )
+        )
+    );
+
 export const inboxBanner = <Msg>(h: Html.H<Msg>, room: ControlRoom) => {
   const { suggestedCount, totalNeedsAction, uncategorizedCount } = room.inbox;
 

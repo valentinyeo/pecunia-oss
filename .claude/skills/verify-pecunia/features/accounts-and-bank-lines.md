@@ -85,7 +85,7 @@ Read a failure with `jq '.checks[] | select(.passed | not)' .claude/skills/verif
 
 ### The transactions screen
 
-`/app/transactions` renders the list. The app screens feature drives it in headless Chromium with real clicks: typing in the search box, following a category link, and opening a line's edit form. It writes `web-transactions.png`, a full-page screenshot. The five checks are `web-transactions-lists-every-demo-line`, `web-transactions-search-narrows-the-list`, `web-transactions-category-link-filters-the-list`, `web-transactions-category-link-is-its-own-url`, and `web-transactions-edit-form-opens`, listed on [App screens](web-screens.md) because that run owns the browser:
+`/app/transactions` renders the list. The app screens feature drives it in headless Chromium with real clicks: typing in the search box, choosing the `Out` direction, reading each row's category picker, and opening a line's note form. It writes `web-transactions.png`, a full-page screenshot. The five checks are `web-transactions-lists-every-demo-line`, `web-transactions-search-narrows-the-list`, `web-transactions-direction-filter-narrows-the-list`, `web-transactions-row-category-picker`, and `web-transactions-edit-form-opens`, listed on [App screens](web-screens.md) because that run owns the browser:
 
 ```sh
 bash .claude/skills/verify-pecunia/scripts/prove-demo-book.sh --feature web-screens
