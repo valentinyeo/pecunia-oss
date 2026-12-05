@@ -293,12 +293,23 @@ export const spendMoversOf = (
       }
     }
 
+    const totalDays = BigInt(monthLength(month));
+
+    const elapsedDays = BigInt(
+      ordinalOf(book.today) - ordinalOf(startOfMonth(month)) + 1
+    );
+
     const movers: SpendMover[] = [];
 
     for (const [categoryId, row] of current) {
       const average = roundHalfAwayFromZero(
         baseline.get(categoryId) ?? 0n,
         BigInt(BASELINE_MONTHS)
+      );
+
+      const expectedToDate = roundHalfAwayFromZero(
+        average * elapsedDays,
+        totalDays
       );
 
       const currentMinor = yield* inCurrency(
@@ -311,8 +322,8 @@ export const spendMoversOf = (
       const baselineMinor = yield* inCurrency(
         book,
         currency,
-        average,
-        `average monthly spend in ${row.name}`
+        expectedToDate,
+        `expected spend in ${row.name} by today`
       );
 
       const delta = BigInt(currentMinor) - BigInt(baselineMinor);
@@ -323,7 +334,7 @@ export const spendMoversOf = (
           categoryId,
           categoryName: row.name,
           currentMinor,
-          deltaMinor: yield* minorOrOverflow(delta, "spend above average"),
+          deltaMinor: yield* minorOrOverflow(delta, "spend above pace"),
           profileId: book.profileId,
         });
       }
@@ -355,14 +366,15 @@ export const entityOf = (
         book.currency
       );
 
-      pastIncome += BigInt(pastTotals.incomeMinor);
+      pastIncome +=
+        BigInt(pastTotals.incomeMinor) + BigInt(pastTotals.otherInMinor);
       pastSpend += BigInt(pastTotals.spendMinor);
     }
 
     const incomeMinor = yield* inCurrency(
       book,
       currency,
-      BigInt(totals.incomeMinor),
+      BigInt(totals.incomeMinor) + BigInt(totals.otherInMinor),
       "income in the period"
     );
 

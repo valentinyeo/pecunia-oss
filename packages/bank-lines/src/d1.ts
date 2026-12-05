@@ -1,5 +1,8 @@
 import { SqliteClient } from "@pecunia/database/sqlite-client";
-import type { SqliteClientError } from "@pecunia/database/sqlite-client";
+import type {
+  SqliteClientError,
+  SqlStatement,
+} from "@pecunia/database/sqlite-client";
 import { Clock, Effect, Layer, Match, Option, Predicate, Schema } from "effect";
 
 import { BankLineStoreError } from "./bank-line-store-error.js";
@@ -18,9 +21,23 @@ import {
   StatusSchema,
   TimestampMillisSchema,
 } from "./model.js";
-import type { BankLine, BankLineId, LinePatch, ProfileId } from "./model.js";
+import type {
+  BankLine,
+  BankLineId,
+  LinePatch,
+  ProfileId,
+  TimestampMillis,
+} from "./model.js";
 import { applyLinePatch } from "./patch.js";
 import { BankLineStore } from "./store.js";
+import {
+  AliasRowSchema,
+  CategoryRowSchema,
+  PayeeRowSchema,
+  RuleRowSchema,
+  StudioLineSchema,
+} from "./studio-model.js";
+import type { StudioBook, StudioWrite } from "./studio-model.js";
 
 const CategoryIdRowSchema = Schema.Struct({
   id: CategoryIdSchema,
@@ -118,6 +135,190 @@ const toBankLine = (
       valueDate: row.value_date,
     };
   });
+
+const StoredCategorySchema = Schema.Struct({
+  archived_at: Schema.NullOr(Schema.Finite),
+  color: Schema.String,
+  created_at: Schema.Finite,
+  id: Schema.String,
+  name: Schema.String,
+  parent_id: Schema.NullOr(Schema.String),
+  profile_id: Schema.String,
+  spending_type: Schema.String,
+});
+
+const StoredRuleSchema = Schema.Struct({
+  category_id: Schema.NullOr(Schema.String),
+  client_payee_id: Schema.NullOr(Schema.String),
+  counterpart_profile_id: Schema.NullOr(Schema.String),
+  created_at: Schema.Finite,
+  direction: Schema.String,
+  enabled: Schema.Finite,
+  id: Schema.String,
+  kind: Schema.String,
+  match_field: Schema.String,
+  match_type: Schema.String,
+  max_amount_minor: Schema.NullOr(Schema.Finite),
+  min_amount_minor: Schema.NullOr(Schema.Finite),
+  obligation_kind: Schema.NullOr(Schema.String),
+  pattern: Schema.String,
+  priority: Schema.Finite,
+  profile_id: Schema.String,
+  updated_at: Schema.Finite,
+});
+
+const StoredPayeeSchema = Schema.Struct({
+  created_at: Schema.Finite,
+  id: Schema.String,
+  name: Schema.String,
+  normalized_name: Schema.String,
+  profile_id: Schema.String,
+});
+
+const StoredAliasSchema = Schema.Struct({
+  created_at: Schema.Finite,
+  id: Schema.String,
+  match_type: Schema.String,
+  pattern: Schema.String,
+  payee_id: Schema.String,
+  profile_id: Schema.String,
+});
+
+const StoredStudioLineSchema = Schema.Struct({
+  applied_rule_id: Schema.NullOr(Schema.String),
+  base_currency: Schema.String,
+  base_minor: Schema.Finite,
+  categorization: Schema.String,
+  category_id: Schema.NullOr(Schema.String),
+  classification: Schema.String,
+  classification_rule_id: Schema.NullOr(Schema.String),
+  direction: Schema.String,
+  id: Schema.String,
+  occurred_at: Schema.Finite,
+  profile_id: Schema.String,
+  raw_description: Schema.String,
+  raw_merchant: Schema.String,
+  raw_reference: Schema.String,
+  source_currency: Schema.String,
+  source_minor: Schema.Finite,
+  status: Schema.String,
+  value_date: Schema.String,
+});
+
+const decodeStudioRows = <Decoded, Row>(
+  schema: Schema.Decoder<Decoded>,
+  table: string,
+  rows: readonly Row[]
+) =>
+  Schema.decodeUnknownEffect(schema)(rows).pipe(
+    Effect.mapError(
+      (cause) =>
+        new BankLineStoreError({
+          message: `Stored ${table} rows failed validation: ${cause.message}`,
+          repair: `Inspect the ${table} rows in D1 and fix the values the message names.`,
+        })
+    )
+  );
+
+const studioLineQuery =
+  "SELECT id, profile_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, raw_reference, raw_description, category_id, categorization, classification, applied_rule_id, classification_rule_id FROM transactions WHERE profile_id = ?";
+
+const studioRuleQuery =
+  "SELECT id, profile_id, kind, match_field, match_type, pattern, direction, min_amount_minor, max_amount_minor, priority, enabled, category_id, client_payee_id, counterpart_profile_id, obligation_kind, created_at, updated_at FROM rules WHERE profile_id = ?";
+
+const statementOf = (
+  profileId: ProfileId,
+  at: TimestampMillis,
+  write: StudioWrite
+): SqlStatement =>
+  Match.value(write).pipe(
+    Match.tagsExhaustive({
+      Applied: ({ categoryId, lineId, ruleId }) => ({
+        params: [categoryId, ruleId, at, profileId, lineId],
+        sql: "UPDATE transactions SET category_id = ?, categorization = 'applied', applied_rule_id = ?, suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE profile_id = ? AND id = ? AND categorization IN ('none', 'suggested')",
+      }),
+      Classified: (change) => ({
+        params: [
+          change.classification,
+          change.ruleId,
+          change.clientPayeeId,
+          change.counterpartProfileId,
+          at,
+          profileId,
+          change.lineId,
+        ],
+        sql: "UPDATE transactions SET classification = ?, classification_rule_id = ?, client_payee_id = ?, counterpart_profile_id = ?, updated_at = ? WHERE profile_id = ? AND id = ?",
+      }),
+      Confirmed: (change) => ({
+        params: [change.categoryId, change.at, profileId, change.lineId],
+        sql: "UPDATE transactions SET category_id = ?, categorization = 'confirmed', applied_rule_id = NULL, suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE profile_id = ? AND id = ?",
+      }),
+      DeleteAlias: ({ aliasId }) => ({
+        params: [profileId, aliasId],
+        sql: "DELETE FROM merchant_aliases WHERE profile_id = ? AND id = ?",
+      }),
+      DeleteRule: ({ ruleId }) => ({
+        params: [profileId, ruleId],
+        sql: "DELETE FROM rules WHERE profile_id = ? AND id = ?",
+      }),
+      PutAlias: ({ alias }) => ({
+        params: [
+          alias.id,
+          profileId,
+          alias.payeeId,
+          alias.matchType,
+          alias.pattern,
+          alias.createdAt,
+        ],
+        sql: "INSERT INTO merchant_aliases (id, profile_id, payee_id, match_type, pattern, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET payee_id = excluded.payee_id, match_type = excluded.match_type, pattern = excluded.pattern WHERE merchant_aliases.profile_id = excluded.profile_id",
+      }),
+      PutCategory: ({ category }) => ({
+        params: [
+          category.id,
+          profileId,
+          category.name,
+          category.parentId,
+          category.color,
+          category.spendingType,
+          category.createdAt,
+          category.archived ? at : null,
+        ],
+        sql: "INSERT INTO categories (id, profile_id, name, parent_id, color, spending_type, created_at, archived_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, parent_id = excluded.parent_id, color = excluded.color, spending_type = excluded.spending_type, archived_at = CASE WHEN excluded.archived_at IS NULL THEN NULL ELSE COALESCE(categories.archived_at, excluded.archived_at) END WHERE categories.profile_id = excluded.profile_id",
+      }),
+      PutPayee: ({ payee }) => ({
+        params: [
+          payee.id,
+          profileId,
+          payee.name,
+          payee.normalizedName,
+          payee.createdAt,
+        ],
+        sql: "INSERT INTO payees (id, profile_id, name, normalized_name, kind, default_category_id, created_at, archived_at) VALUES (?, ?, ?, ?, 'merchant', NULL, ?, NULL) ON CONFLICT (id) DO NOTHING",
+      }),
+      PutRule: ({ rule }) => ({
+        params: [
+          rule.id,
+          profileId,
+          rule.kind,
+          rule.matchField,
+          rule.matchType,
+          rule.pattern,
+          rule.direction,
+          rule.minAmountMinor,
+          rule.maxAmountMinor,
+          rule.priority,
+          rule.enabled ? 1 : 0,
+          rule.categoryId,
+          rule.clientPayeeId,
+          rule.counterpartProfileId,
+          rule.obligationKind,
+          rule.createdAt,
+          rule.updatedAt,
+        ],
+        sql: "INSERT INTO rules (id, profile_id, kind, match_field, match_type, pattern, direction, min_amount_minor, max_amount_minor, priority, enabled, category_id, client_payee_id, counterpart_profile_id, obligation_kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, match_field = excluded.match_field, match_type = excluded.match_type, pattern = excluded.pattern, direction = excluded.direction, min_amount_minor = excluded.min_amount_minor, max_amount_minor = excluded.max_amount_minor, priority = excluded.priority, enabled = excluded.enabled, category_id = excluded.category_id, client_payee_id = excluded.client_payee_id, counterpart_profile_id = excluded.counterpart_profile_id, obligation_kind = excluded.obligation_kind, updated_at = excluded.updated_at WHERE rules.profile_id = excluded.profile_id",
+      }),
+    })
+  );
 
 const SELECT_LINE_COLUMNS =
   "id, profile_id, provider_account_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, raw_reference, raw_description, note, category_id, categorization, updated_at";
@@ -231,6 +432,147 @@ export const d1BankLineStoreLayer = Layer.effect(
       return Option.some(next);
     });
 
-    return BankLineStore.of({ categories, lines, patch });
+    const studio = Effect.fn("D1BankLineStore.studio")(function* studio(
+      profileId: ProfileId
+    ) {
+      const storedCategories = yield* client
+        .query(
+          "SELECT id, profile_id, name, parent_id, color, spending_type, created_at, archived_at FROM categories WHERE profile_id = ?",
+          [profileId],
+          StoredCategorySchema
+        )
+        .pipe(Effect.mapError(storeFailed("read categories")));
+
+      const storedRules = yield* client
+        .query(studioRuleQuery, [profileId], StoredRuleSchema)
+        .pipe(Effect.mapError(storeFailed("read rules")));
+
+      const storedPayees = yield* client
+        .query(
+          "SELECT id, profile_id, name, normalized_name, created_at FROM payees WHERE profile_id = ?",
+          [profileId],
+          StoredPayeeSchema
+        )
+        .pipe(Effect.mapError(storeFailed("read payees")));
+
+      const storedAliases = yield* client
+        .query(
+          "SELECT id, profile_id, payee_id, match_type, pattern, created_at FROM merchant_aliases WHERE profile_id = ?",
+          [profileId],
+          StoredAliasSchema
+        )
+        .pipe(Effect.mapError(storeFailed("read merchant aliases")));
+
+      const storedLines = yield* client
+        .query(studioLineQuery, [profileId], StoredStudioLineSchema)
+        .pipe(Effect.mapError(storeFailed("read bank lines")));
+
+      const aliases = yield* decodeStudioRows(
+        Schema.Array(AliasRowSchema),
+        "merchant_aliases",
+        storedAliases.map((row) => ({
+          createdAt: row.created_at,
+          id: row.id,
+          matchType: row.match_type,
+          pattern: row.pattern,
+          payeeId: row.payee_id,
+          profileId: row.profile_id,
+        }))
+      );
+
+      const categories = yield* decodeStudioRows(
+        Schema.Array(CategoryRowSchema),
+        "categories",
+        storedCategories.map((row) => ({
+          archived: row.archived_at !== null,
+          color: row.color,
+          createdAt: row.created_at,
+          id: row.id,
+          name: row.name,
+          parentId: row.parent_id,
+          profileId: row.profile_id,
+          spendingType: row.spending_type,
+        }))
+      );
+
+      const lines = yield* decodeStudioRows(
+        Schema.Array(StudioLineSchema),
+        "transactions",
+        storedLines.map((row) => ({
+          amount: { currency: row.source_currency, minor: row.source_minor },
+          appliedRuleId: row.applied_rule_id,
+          baseAmount: { currency: row.base_currency, minor: row.base_minor },
+          categorization: row.categorization,
+          categoryId: row.category_id,
+          classification: row.classification,
+          classificationRuleId: row.classification_rule_id,
+          description: row.raw_description,
+          direction: row.direction,
+          id: row.id,
+          merchant: row.raw_merchant,
+          occurredAt: row.occurred_at,
+          profileId: row.profile_id,
+          reference: row.raw_reference,
+          status: row.status,
+          valueDate: row.value_date,
+        }))
+      );
+
+      const payees = yield* decodeStudioRows(
+        Schema.Array(PayeeRowSchema),
+        "payees",
+        storedPayees.map((row) => ({
+          createdAt: row.created_at,
+          id: row.id,
+          name: row.name,
+          normalizedName: row.normalized_name,
+          profileId: row.profile_id,
+        }))
+      );
+
+      const rules = yield* decodeStudioRows(
+        Schema.Array(RuleRowSchema),
+        "rules",
+        storedRules.map((row) => ({
+          categoryId: row.category_id,
+          clientPayeeId: row.client_payee_id,
+          counterpartProfileId: row.counterpart_profile_id,
+          createdAt: row.created_at,
+          direction: row.direction,
+          enabled: row.enabled === 1,
+          id: row.id,
+          kind: row.kind,
+          matchField: row.match_field,
+          matchType: row.match_type,
+          maxAmountMinor: row.max_amount_minor,
+          minAmountMinor: row.min_amount_minor,
+          obligationKind: row.obligation_kind,
+          pattern: row.pattern,
+          priority: row.priority,
+          profileId: row.profile_id,
+          updatedAt: row.updated_at,
+        }))
+      );
+
+      const book: StudioBook = { aliases, categories, lines, payees, rules };
+
+      return book;
+    });
+
+    const commit = Effect.fn("D1BankLineStore.commit")(function* commit(
+      profileId: ProfileId,
+      writes: readonly StudioWrite[],
+      at: TimestampMillis
+    ) {
+      if (writes.length === 0) {
+        return;
+      }
+
+      yield* client
+        .batch(writes.map((write) => statementOf(profileId, at, write)))
+        .pipe(Effect.mapError(storeFailed("write the categorization studio")));
+    });
+
+    return BankLineStore.of({ categories, commit, lines, patch, studio });
   })
 );

@@ -3,9 +3,18 @@ import { implement } from "@pecunia/capability/implement";
 import { Effect } from "effect";
 
 import {
+  acceptAllSuggestionsContract,
+  categorizeAndRememberContract,
+  deleteAliasContract,
+  deleteRuleContract,
   editBankLineContract,
   listBankLinesContract,
+  readCategorizationStudioContract,
+  reapplyRulesContract,
   reviewBankLineContract,
+  saveAliasContract,
+  saveCategoryContract,
+  saveRuleContract,
 } from "./contracts.js";
 import { readScopeOf, writeScopeOf } from "./scope.js";
 import { BankLineService } from "./service.js";
@@ -52,8 +61,144 @@ export const reviewBankLine = implement(
     })
 );
 
+export const readCategorizationStudio = implement(
+  readCategorizationStudioContract,
+  ({ profileId }) =>
+    Effect.gen(function* readProfileStudio() {
+      const person = yield* CurrentPerson;
+
+      const scope = yield* readScopeOf(person, profileId);
+
+      const service = yield* BankLineService;
+
+      return yield* service.readStudio(scope);
+    })
+);
+
+export const categorizeAndRemember = implement(
+  categorizeAndRememberContract,
+  ({ bankLineId, categoryId, createRule, matchPattern, profileId }) =>
+    Effect.gen(function* categorizeProfileLine() {
+      const person = yield* CurrentPerson;
+
+      const scope = yield* writeScopeOf(person, profileId);
+
+      const service = yield* BankLineService;
+
+      return yield* service.categorizeAndRemember(scope, {
+        bankLineId,
+        categoryId,
+        createRule,
+        matchPattern,
+      });
+    })
+);
+
+export const acceptAllSuggestions = implement(
+  acceptAllSuggestionsContract,
+  ({ profileId }) =>
+    Effect.gen(function* acceptProfileSuggestions() {
+      const person = yield* CurrentPerson;
+
+      const scope = yield* writeScopeOf(person, profileId);
+
+      const service = yield* BankLineService;
+
+      return yield* service.acceptAllSuggestions(scope);
+    })
+);
+
+export const saveRule = implement(saveRuleContract, (request) =>
+  Effect.gen(function* saveProfileRule() {
+    const person = yield* CurrentPerson;
+
+    const scope = yield* writeScopeOf(person, request.profileId);
+
+    const service = yield* BankLineService;
+
+    return yield* service.saveRule(scope, request);
+  })
+);
+
+export const deleteRule = implement(
+  deleteRuleContract,
+  ({ profileId, ruleId }) =>
+    Effect.gen(function* deleteProfileRule() {
+      const person = yield* CurrentPerson;
+
+      const scope = yield* writeScopeOf(person, profileId);
+
+      const service = yield* BankLineService;
+
+      return yield* service.deleteRule(scope, ruleId);
+    })
+);
+
+export const reapplyRules = implement(reapplyRulesContract, ({ profileId }) =>
+  Effect.gen(function* reapplyProfileRules() {
+    const person = yield* CurrentPerson;
+
+    const scope = yield* writeScopeOf(person, profileId);
+
+    const service = yield* BankLineService;
+
+    return yield* service.reapplyRules(scope);
+  })
+);
+
+export const saveCategory = implement(saveCategoryContract, (request) =>
+  Effect.gen(function* saveProfileCategory() {
+    const person = yield* CurrentPerson;
+
+    const scope = yield* writeScopeOf(person, request.profileId);
+
+    const service = yield* BankLineService;
+
+    return yield* service.saveCategory(scope, request);
+  })
+);
+
+export const saveAlias = implement(saveAliasContract, (request) =>
+  Effect.gen(function* saveProfileAlias() {
+    const person = yield* CurrentPerson;
+
+    const scope = yield* writeScopeOf(person, request.profileId);
+
+    const service = yield* BankLineService;
+
+    return yield* service.saveAlias(scope, request);
+  })
+);
+
+export const deleteAlias = implement(
+  deleteAliasContract,
+  ({ aliasId, profileId }) =>
+    Effect.gen(function* deleteProfileAlias() {
+      const person = yield* CurrentPerson;
+
+      const scope = yield* writeScopeOf(person, profileId);
+
+      const service = yield* BankLineService;
+
+      return yield* service.deleteAlias(scope, aliasId);
+    })
+);
+
+export const studioCapabilities = [
+  readCategorizationStudio,
+  categorizeAndRemember,
+  acceptAllSuggestions,
+  saveRule,
+  deleteRule,
+  reapplyRules,
+  saveCategory,
+  saveAlias,
+  deleteAlias,
+] as const;
+
 export const bankLineCapabilities = [
   listBankLines,
   editBankLine,
   reviewBankLine,
+  ...studioCapabilities,
 ] as const;

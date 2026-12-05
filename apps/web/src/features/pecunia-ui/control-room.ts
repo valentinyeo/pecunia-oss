@@ -8,7 +8,7 @@ import { pecuniaUiStyles, styles, sx } from "./styles.js";
 
 const subscriptionsHref = PecuniaRoute.print(PecuniaRoute.Subscriptions());
 
-const transactionsHref = PecuniaRoute.print(PecuniaRoute.Transactions());
+const reviewHref = PecuniaRoute.print(PecuniaRoute.Review());
 
 const kpiLabels = [
   "Total net worth",
@@ -161,7 +161,7 @@ export const inboxBanner = <Msg>(h: Html.H<Msg>, room: ControlRoom) => {
         `${totalNeedsAction} spend lines need a category: ${uncategorizedCount} uncategorised and ${suggestedCount} AI suggestions to confirm.`
       ),
       h.a
-        .attr("href", transactionsHref)
+        .attr("href", reviewHref)
         .class(sx(pecuniaUiStyles.headLink, styles.focus))
         .children("Categorise now")
     );
@@ -276,7 +276,7 @@ const moverRow = <Msg>(
   );
 
   const current = formatMinor(mover.currentMinor, room.currency);
-  const average = formatMinor(mover.baselineMinor, room.currency);
+  const pace = formatMinor(mover.baselineMinor, room.currency);
   const where =
     owner === undefined || room.entities.length < 2 ? "" : ` · ${owner.name}`;
 
@@ -292,7 +292,7 @@ const moverRow = <Msg>(
             .children(mover.categoryName),
           h.span
             .class(sx(pecuniaUiStyles.rowMeta))
-            .children(`${current} this month vs ${average} avg${where}`)
+            .children(`${current} so far vs ${pace} pace${where}`)
         ),
       h.span
         .class(sx(pecuniaUiStyles.pillWarn))
@@ -313,7 +313,7 @@ const leakPanel = <Msg>(h: Html.H<Msg>, room: ControlRoom) => {
           h.h2.class(sx(pecuniaUiStyles.panelTitle)).children("Leak radar"),
           h.span
             .class(sx(pecuniaUiStyles.panelMeta))
-            .children("This month vs 3-month avg")
+            .children("Month to date vs 3-month pace")
         ),
       h.div
         .class(sx(pecuniaUiStyles.panelBody))
@@ -321,7 +321,7 @@ const leakPanel = <Msg>(h: Html.H<Msg>, room: ControlRoom) => {
           room.topSpendMovers.length === 0
             ? h.p
                 .class(sx(pecuniaUiStyles.muted))
-                .children("No category is above its 3-month average yet.")
+                .children("No category is above its 3-month pace yet.")
             : h.ul
                 .class(sx(styles.accountList))
                 .children(

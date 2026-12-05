@@ -122,13 +122,22 @@ it("refuses a category change that names no category", () => {
   ).toBe("Failure");
 });
 
-it("projects the three contracts onto one RPC group", () => {
+it("projects every bank line and studio contract onto one RPC group", () => {
   const { group } = toRpcGroup(bankLineContracts);
 
   expect([...group.requests.keys()]).toEqual([
     "listBankLines",
     "editBankLine",
     "reviewBankLine",
+    "readCategorizationStudio",
+    "categorizeAndRemember",
+    "acceptAllSuggestions",
+    "saveRule",
+    "deleteRule",
+    "reapplyRules",
+    "saveCategory",
+    "saveAlias",
+    "deleteAlias",
   ]);
 
   expect(
@@ -144,6 +153,20 @@ it("marks reads read-only and leaves every bank line write approved as itself", 
   expect(annotations.listBankLines?.readOnly).toBe(true);
   expect(annotations.editBankLine?.readOnly).toBe(false);
   expect(annotations.reviewBankLine?.readOnly).toBe(false);
+  expect(annotations.readCategorizationStudio?.readOnly).toBe(true);
+  expect(annotations.categorizeAndRemember?.idempotent).toBe(false);
+
+  const studioWrites = [
+    "acceptAllSuggestions",
+    "saveRule",
+    "deleteRule",
+    "reapplyRules",
+    "saveCategory",
+    "saveAlias",
+    "deleteAlias",
+  ].map((name) => annotations[name]);
+
+  expect(studioWrites.every((entry) => entry?.readOnly === false)).toBe(true);
 
   expect(bankLineContracts.every((contract) => !contract.needsApproval)).toBe(
     true

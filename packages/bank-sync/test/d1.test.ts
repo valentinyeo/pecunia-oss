@@ -302,6 +302,23 @@ const RateRowSchema = Schema.Struct({
   rate: Schema.Number,
 });
 
+const ProfileIdRowSchema = Schema.Struct({ id: Schema.String });
+
+const SortedRowSchema = Schema.Struct({
+  applied_rule_id: Schema.NullOr(Schema.String),
+  categorization: Schema.String,
+  category_id: Schema.NullOr(Schema.String),
+  classification: Schema.String,
+  classification_rule_id: Schema.NullOr(Schema.String),
+  external_id: Schema.String,
+});
+
+const groceriesId = "0192f0c1-0a00-7000-8000-000000000001";
+
+const grocerRuleId = "0192f0c1-0a00-7000-8000-000000000002";
+
+const casinoRuleId = "0192f0c1-0a00-7000-8000-000000000003";
+
 const rateTextPattern = /^\d+(?:\.\d{1,12})?$/u;
 
 const isUuidV7 = Schema.is(Schema.String.check(Schema.isUUID(7)));
@@ -920,6 +937,109 @@ describe("@pecunia/bank-sync/d1", () => {
 
           expect(sinceOf(firstSeen)).toEqual([null]);
           expect(sinceOf(secondSeen)).toEqual(["2026-12-05T00:00:00.000Z"]);
+        })
+      )
+  );
+
+  it.effect(
+    "sorts newly synced Wise lines by the profile's enabled rules and leaves lines from earlier syncs alone",
+    () =>
+      withD1(
+        Effect.gen(function* ingestRules() {
+          const earlier = activity({
+            id: "p-grocer-1",
+            primaryAmount: "42.10 EUR",
+            title: "Demo Grocer",
+          });
+
+          yield* syncAgainst(
+            personalWise([balance(11, "EUR", null)], [earlier])
+          );
+
+          const client = yield* SqliteClient;
+
+          const [profile] = yield* client.query(
+            "SELECT id FROM profiles",
+            [],
+            ProfileIdRowSchema
+          );
+
+          expect(profile).toBeDefined();
+
+          const profileId = profile?.id ?? "";
+
+          yield* client.batch([
+            {
+              params: [groceriesId, profileId],
+              sql: "INSERT INTO categories (id, profile_id, name, parent_id, color, spending_type, created_at, archived_at) VALUES (?, ?, 'Groceries', NULL, 'ink', 'personal', 0, NULL)",
+            },
+            {
+              params: [grocerRuleId, profileId, groceriesId],
+              sql: "INSERT INTO rules (id, profile_id, kind, match_field, match_type, pattern, direction, priority, enabled, category_id, created_at, updated_at) VALUES (?, ?, 'categorize', 'merchant', 'contains', 'demo grocer', 'out', 10, 1, ?, 0, 0)",
+            },
+            {
+              params: [casinoRuleId, profileId],
+              sql: "INSERT INTO rules (id, profile_id, kind, match_field, match_type, pattern, direction, priority, enabled, created_at, updated_at) VALUES (?, ?, 'exclude', 'merchant', 'prefix', 'Demo Casino', 'any', 5, 1, 0, 0)",
+            },
+          ]);
+
+          yield* TestClock.adjust("1 minute");
+
+          yield* syncAgainst(
+            personalWise(
+              [balance(11, "EUR", null)],
+              [
+                earlier,
+                activity({
+                  id: "p-grocer-2",
+                  primaryAmount: "18.00 EUR",
+                  title: "DEMO  GROCER Market",
+                }),
+                activity({
+                  id: "p-casino",
+                  primaryAmount: "50.00 EUR",
+                  title: "Demo Casino Online",
+                }),
+                activity({
+                  id: "p-kiosk",
+                  primaryAmount: "3.00 EUR",
+                  title: "Demo Kiosk",
+                }),
+              ]
+            )
+          );
+
+          const rows = yield* client.query(
+            "SELECT external_id, categorization, category_id, applied_rule_id, classification, classification_rule_id FROM transactions ORDER BY external_id",
+            [],
+            SortedRowSchema
+          );
+
+          const untouched = {
+            applied_rule_id: null,
+            categorization: "none",
+            category_id: null,
+            classification: "none",
+            classification_rule_id: null,
+          };
+
+          expect(rows).toEqual([
+            {
+              ...untouched,
+              classification: "excluded",
+              classification_rule_id: casinoRuleId,
+              external_id: "wise-activity-p-casino",
+            },
+            { ...untouched, external_id: "wise-activity-p-grocer-1" },
+            {
+              ...untouched,
+              applied_rule_id: grocerRuleId,
+              categorization: "applied",
+              category_id: groceriesId,
+              external_id: "wise-activity-p-grocer-2",
+            },
+            { ...untouched, external_id: "wise-activity-p-kiosk" },
+          ]);
         })
       )
   );

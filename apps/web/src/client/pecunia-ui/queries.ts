@@ -6,16 +6,33 @@ import {
   ProviderAccountIdSchema,
 } from "@pecunia/bank-import/contracts";
 import {
+  AcceptAllSuggestionsResultSchema,
+  AliasIdSchema,
+  AliasItemSchema,
+  AliasMatchTypeSchema,
   BankLineIdSchema,
   BankLinePageSchema,
   BankLineSchema,
+  CategorizationStudioSchema,
+  CategorizeAndRememberResultSchema,
   CategoryChangeSchema,
   CategoryFilterSchema,
   CategoryIdSchema as BankLineCategoryIdSchema,
+  CategoryItemSchema,
+  DeletedResultSchema,
+  MatchFieldSchema,
   NoteChangeSchema,
   ProfileIdSchema as BankLineProfileIdSchema,
+  ReapplyRulesResultSchema,
   ReviewFilterSchema,
+  RuleDirectionSchema,
+  RuleIdSchema,
+  RuleItemSchema,
+  RuleKindSchema,
+  RuleMatchTypeSchema,
   SearchTextSchema,
+  SpendingTypeSchema,
+  StudioTextSchema,
 } from "@pecunia/bank-lines/model";
 import {
   AssetTypeSchema,
@@ -88,6 +105,8 @@ export const MonthsTag = Query.Tag("pecunia/Months");
 export const InvestmentsTag = Query.Tag("pecunia/Investments");
 
 export const ImportTargetsTag = Query.Tag("pecunia/ImportTargets");
+
+export const StudioTag = Query.Tag("pecunia/Studio");
 
 export const PecuniaUiError = Schema.Struct({
   message: Schema.String,
@@ -534,6 +553,41 @@ export class ListSubscriptionsQuery extends Query.Service<ListSubscriptionsQuery
   );
 }
 
+export class ReadStudioQuery extends Query.Service<ReadStudioQuery>()(
+  "pecunia/ReadStudio",
+  {
+    args: {
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    staleTime: "15 seconds",
+    success: CategorizationStudioSchema,
+    tags: [StudioTag],
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeReadStudio() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId }) =>
+        Schema.decodeEffect(BankLineProfileIdSchema)(profileId).pipe(
+          Effect.flatMap((id) =>
+            api.readCategorizationStudio({ profileId: id })
+          ),
+          Effect.mapError(toUiError)
+        );
+    })
+  );
+}
+
+const studioInvalidations = () => [
+  StudioTag,
+  ControlRoomTag,
+  DashboardTag,
+  BankLinesTag,
+  CategoriesTag,
+];
+
 export class ReviewBankLineCommand extends Command.Service<ReviewBankLineCommand>()(
   "pecunia/ReviewBankLine",
   {
@@ -689,6 +743,356 @@ export class ChangeSubscriptionStatusCommand extends Command.Service<ChangeSubsc
             change,
             profileId: decodedProfile,
             subscriptionId: decodedSub,
+          });
+        }).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export class CategorizeAndRememberCommand extends Command.Service<CategorizeAndRememberCommand>()(
+  "pecunia/CategorizeAndRemember",
+  {
+    args: {
+      bankLineId: Schema.String,
+      categoryId: Schema.String,
+      createRule: Schema.Boolean,
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: studioInvalidations,
+    mode: "queue",
+    success: CategorizeAndRememberResultSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeCategorizeAndRemember() {
+      const api = yield* PecuniaApi;
+
+      return ({ bankLineId, categoryId, createRule, profileId }) =>
+        Effect.gen(function* runCategorizeAndRemember() {
+          const decodedProfile = yield* Schema.decodeEffect(
+            BankLineProfileIdSchema
+          )(profileId);
+
+          const decodedLine =
+            yield* Schema.decodeEffect(BankLineIdSchema)(bankLineId);
+
+          const decodedCategory = yield* Schema.decodeEffect(
+            BankLineCategoryIdSchema
+          )(categoryId);
+
+          return yield* api.categorizeAndRemember({
+            bankLineId: decodedLine,
+            categoryId: decodedCategory,
+            createRule,
+            matchPattern: null,
+            profileId: decodedProfile,
+          });
+        }).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export class AcceptAllSuggestionsCommand extends Command.Service<AcceptAllSuggestionsCommand>()(
+  "pecunia/AcceptAllSuggestions",
+  {
+    args: {
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: studioInvalidations,
+    mode: "queue",
+    success: AcceptAllSuggestionsResultSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeAcceptAllSuggestions() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId }) =>
+        Schema.decodeEffect(BankLineProfileIdSchema)(profileId).pipe(
+          Effect.flatMap((id) => api.acceptAllSuggestions({ profileId: id })),
+          Effect.mapError(toUiError)
+        );
+    })
+  );
+}
+
+export class ReapplyRulesCommand extends Command.Service<ReapplyRulesCommand>()(
+  "pecunia/ReapplyRules",
+  {
+    args: {
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: studioInvalidations,
+    mode: "queue",
+    success: ReapplyRulesResultSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeReapplyRules() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId }) =>
+        Schema.decodeEffect(BankLineProfileIdSchema)(profileId).pipe(
+          Effect.flatMap((id) => api.reapplyRules({ profileId: id })),
+          Effect.mapError(toUiError)
+        );
+    })
+  );
+}
+
+export class SaveRuleCommand extends Command.Service<SaveRuleCommand>()(
+  "pecunia/SaveRule",
+  {
+    args: {
+      categoryId: Schema.String,
+      direction: RuleDirectionSchema,
+      enabled: Schema.Boolean,
+      kind: RuleKindSchema,
+      matchField: MatchFieldSchema,
+      matchType: RuleMatchTypeSchema,
+      pattern: Schema.String,
+      priority: Schema.Int,
+      profileId: Schema.String,
+      ruleId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: studioInvalidations,
+    mode: "queue",
+    success: RuleItemSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeSaveRule() {
+      const api = yield* PecuniaApi;
+
+      return ({
+        categoryId,
+        direction,
+        enabled,
+        kind,
+        matchField,
+        matchType,
+        pattern,
+        priority,
+        profileId,
+        ruleId,
+      }) =>
+        Effect.gen(function* runSaveRule() {
+          const decodedProfile = yield* Schema.decodeEffect(
+            BankLineProfileIdSchema
+          )(profileId);
+
+          const decodedPattern =
+            yield* Schema.decodeEffect(StudioTextSchema)(pattern);
+
+          const decodedCategory =
+            categoryId.length === 0
+              ? null
+              : yield* Schema.decodeEffect(BankLineCategoryIdSchema)(
+                  categoryId
+                );
+
+          const decodedRule =
+            ruleId.length === 0
+              ? null
+              : yield* Schema.decodeEffect(RuleIdSchema)(ruleId);
+
+          return yield* api.saveRule({
+            categoryId: decodedCategory,
+            direction,
+            enabled,
+            kind,
+            matchField,
+            matchType,
+            pattern: decodedPattern,
+            priority,
+            profileId: decodedProfile,
+            ruleId: decodedRule,
+          });
+        }).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export class DeleteRuleCommand extends Command.Service<DeleteRuleCommand>()(
+  "pecunia/DeleteRule",
+  {
+    args: {
+      profileId: Schema.String,
+      ruleId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: studioInvalidations,
+    mode: "queue",
+    success: DeletedResultSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeDeleteRule() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId, ruleId }) =>
+        Effect.gen(function* runDeleteRule() {
+          const decodedProfile = yield* Schema.decodeEffect(
+            BankLineProfileIdSchema
+          )(profileId);
+
+          const decodedRule = yield* Schema.decodeEffect(RuleIdSchema)(ruleId);
+
+          return yield* api.deleteRule({
+            profileId: decodedProfile,
+            ruleId: decodedRule,
+          });
+        }).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export class SaveCategoryCommand extends Command.Service<SaveCategoryCommand>()(
+  "pecunia/SaveCategory",
+  {
+    args: {
+      archived: Schema.Boolean,
+      categoryId: Schema.String,
+      color: Schema.String,
+      name: Schema.String,
+      parentId: Schema.String,
+      profileId: Schema.String,
+      spendingType: SpendingTypeSchema,
+    },
+    error: PecuniaUiError,
+    invalidates: studioInvalidations,
+    mode: "queue",
+    success: CategoryItemSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeSaveCategory() {
+      const api = yield* PecuniaApi;
+
+      return ({
+        archived,
+        categoryId,
+        color,
+        name,
+        parentId,
+        profileId,
+        spendingType,
+      }) =>
+        Effect.gen(function* runSaveCategory() {
+          const decodedProfile = yield* Schema.decodeEffect(
+            BankLineProfileIdSchema
+          )(profileId);
+
+          const decodedName =
+            yield* Schema.decodeEffect(StudioTextSchema)(name);
+
+          const decodedCategory =
+            categoryId.length === 0
+              ? null
+              : yield* Schema.decodeEffect(BankLineCategoryIdSchema)(
+                  categoryId
+                );
+
+          const decodedParent =
+            parentId.length === 0
+              ? null
+              : yield* Schema.decodeEffect(BankLineCategoryIdSchema)(parentId);
+
+          const decodedColor =
+            color.length === 0
+              ? null
+              : yield* Schema.decodeEffect(StudioTextSchema)(color);
+
+          return yield* api.saveCategory({
+            archived,
+            categoryId: decodedCategory,
+            color: decodedColor,
+            name: decodedName,
+            parentId: decodedParent,
+            profileId: decodedProfile,
+            spendingType,
+          });
+        }).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export class SaveAliasCommand extends Command.Service<SaveAliasCommand>()(
+  "pecunia/SaveAlias",
+  {
+    args: {
+      matchType: AliasMatchTypeSchema,
+      pattern: Schema.String,
+      payeeName: Schema.String,
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: studioInvalidations,
+    mode: "queue",
+    success: AliasItemSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeSaveAlias() {
+      const api = yield* PecuniaApi;
+
+      return ({ matchType, pattern, payeeName, profileId }) =>
+        Effect.gen(function* runSaveAlias() {
+          const decodedProfile = yield* Schema.decodeEffect(
+            BankLineProfileIdSchema
+          )(profileId);
+
+          const decodedPattern =
+            yield* Schema.decodeEffect(StudioTextSchema)(pattern);
+
+          const decodedPayee =
+            yield* Schema.decodeEffect(StudioTextSchema)(payeeName);
+
+          return yield* api.saveAlias({
+            aliasId: null,
+            matchType,
+            pattern: decodedPattern,
+            payeeName: decodedPayee,
+            profileId: decodedProfile,
+          });
+        }).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export class DeleteAliasCommand extends Command.Service<DeleteAliasCommand>()(
+  "pecunia/DeleteAlias",
+  {
+    args: {
+      aliasId: Schema.String,
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: studioInvalidations,
+    mode: "queue",
+    success: DeletedResultSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeDeleteAlias() {
+      const api = yield* PecuniaApi;
+
+      return ({ aliasId, profileId }) =>
+        Effect.gen(function* runDeleteAlias() {
+          const decodedProfile = yield* Schema.decodeEffect(
+            BankLineProfileIdSchema
+          )(profileId);
+
+          const decodedAlias =
+            yield* Schema.decodeEffect(AliasIdSchema)(aliasId);
+
+          return yield* api.deleteAlias({
+            aliasId: decodedAlias,
+            profileId: decodedProfile,
           });
         }).pipe(Effect.mapError(toUiError));
     })
@@ -1047,10 +1451,19 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   ListImportTargetsQuery.layer,
   ListBankLinesQuery.layer,
   ListSubscriptionsQuery.layer,
+  ReadStudioQuery.layer,
   ReviewBankLineCommand.layer,
   EditBankLineNoteCommand.layer,
   EditBankLineCategoryCommand.layer,
   ChangeSubscriptionStatusCommand.layer,
+  CategorizeAndRememberCommand.layer,
+  AcceptAllSuggestionsCommand.layer,
+  ReapplyRulesCommand.layer,
+  SaveRuleCommand.layer,
+  DeleteRuleCommand.layer,
+  SaveCategoryCommand.layer,
+  SaveAliasCommand.layer,
+  DeleteAliasCommand.layer,
   AddHoldingCommand.layer,
   DeleteHoldingCommand.layer,
   ImportBankFileCommand.layer,
@@ -1074,10 +1487,19 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   ListImportTargetsQuery.toLayer(() => Effect.never),
   ListBankLinesQuery.toLayer(() => Effect.never),
   ListSubscriptionsQuery.toLayer(() => Effect.never),
+  ReadStudioQuery.toLayer(() => Effect.never),
   ReviewBankLineCommand.toLayer(() => Effect.never),
   EditBankLineNoteCommand.toLayer(() => Effect.never),
   EditBankLineCategoryCommand.toLayer(() => Effect.never),
   ChangeSubscriptionStatusCommand.toLayer(() => Effect.never),
+  CategorizeAndRememberCommand.toLayer(() => Effect.never),
+  AcceptAllSuggestionsCommand.toLayer(() => Effect.never),
+  ReapplyRulesCommand.toLayer(() => Effect.never),
+  SaveRuleCommand.toLayer(() => Effect.never),
+  DeleteRuleCommand.toLayer(() => Effect.never),
+  SaveCategoryCommand.toLayer(() => Effect.never),
+  SaveAliasCommand.toLayer(() => Effect.never),
+  DeleteAliasCommand.toLayer(() => Effect.never),
   AddHoldingCommand.toLayer(() => Effect.never),
   DeleteHoldingCommand.toLayer(() => Effect.never),
   ImportBankFileCommand.toLayer(() => Effect.never),

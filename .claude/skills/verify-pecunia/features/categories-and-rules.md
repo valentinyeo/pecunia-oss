@@ -1,6 +1,6 @@
 # Categories and rules
 
-Status: partly built. The schema, the demo rules, the matching engine in `packages/categorize`, the D1 `Categorization` repository in `packages/database`, and the screens at `/app/categories`, `/app/rules`, `/app/aliases`, and `/app/merchants` exist on `main`. The screens read a client-side demo catalogue and write to the browser's memory. No capability contract, RPC route, CLI command, or MCP tool carries them yet.
+Status: partly built. The schema, the demo rules, the matching engine in `packages/categorize`, and the D1 `Categorization` repository in `packages/database` exist on `main`. The nine categorization studio capabilities in `packages/bank-lines` read and write categories, rules, aliases, and the review inbox against D1 and the memory store, and a Wise sync applies the profile's enabled rules to the lines it inserts. The screens at `/app/review`, `/app/rules`, `/app/aliases`, and `/app/categories` call those capabilities through the app's query layer; `/app/merchants` still reads the client-side demo catalogue.
 
 ## What it promises
 
@@ -9,6 +9,20 @@ Status: partly built. The schema, the demo rules, the matching engine in `packag
 - The first matching rule by priority wins. The same line and the same rule set always produce the same result.
 - Every rule target, alias, and line stays inside one profile.
 - Client names become rules. A new client or merchant is a database row, never a branch in the code.
+
+## Capabilities
+
+- `readCategorizationStudio` (`packages/bank-lines/src/capabilities.ts`) reads one profile's categories, rules by priority, aliases, and the review inbox: posted outgoing lines with no classification whose category is unset or only suggested, newest first, at most 100.
+- `categorizeAndRemember` (`packages/bank-lines/src/capabilities.ts`) confirms one line's category and, when asked, remembers a `contains` merchant rule at priority 100 (or retargets the same rule) and backfills every line the rule now matches.
+- `acceptAllSuggestions` (`packages/bank-lines/src/capabilities.ts`) confirms every suggested category in one profile.
+- `saveRule` (`packages/bank-lines/src/capabilities.ts`) creates or edits a rule; `income_client` and `tax_payment` rules can only be edited, because their targets are not editable here.
+- `deleteRule` (`packages/bank-lines/src/capabilities.ts`) deletes a rule after detaching its lines: an applied category becomes confirmed and a classification it set returns to `none`.
+- `reapplyRules` (`packages/bank-lines/src/capabilities.ts`) runs the enabled rules over every posted line once, never over a confirmed category or an existing classification.
+- `saveCategory` (`packages/bank-lines/src/capabilities.ts`) creates, renames, nests, or archives a category and refuses a taken name or a parent loop.
+- `saveAlias` (`packages/bank-lines/src/capabilities.ts`) maps raw bank text to a payee, reusing a payee with the same normalized name.
+- `deleteAlias` (`packages/bank-lines/src/capabilities.ts`) deletes one alias of one profile.
+
+Every write needs the owner role through `writeScopeOf`; a viewer reads the studio and gets `Forbidden` on every write.
 
 ## Sub-features
 
@@ -21,9 +35,7 @@ Status: partly built. The schema, the demo rules, the matching engine in `packag
 
 ## How to get to it (user POV)
 
-Today: nowhere durable. The demo book carries the categories, payees, aliases, and rules, and the screens at `/app/categories`, `/app/rules`, `/app/aliases`, and `/app/merchants` render and edit a separate client-side demo catalogue. Nothing a user changes there reaches the database.
-
-Planned: the categories and rules section of the app. The categories-rules slice adds the editors, and the same capabilities reach MCP and the CLI. That slice names the exact routes and tools.
+Today: `/app/review` is the inbox, `/app/rules` the rule studio, `/app/aliases` the alias list, and `/app/categories` carries a Manage categories section. `apps/api` mounts them with the other bank-line capabilities. `/app/merchants` still edits a client-side demo catalogue.
 
 ## Driving it with the demo book
 
@@ -42,6 +54,10 @@ Checks this drive runs, on top of the six cross-cutting checks (the four generic
 - `demo-rule-sweeps-its-line`: `transaction-demo-02` (`Demo Cloud Hosting`) was sorted by rule `0192f0c1-0015-...` at priority 10 into `Cloud`.
 
 The demo rule set is the fixture for ordering: the `Demo Cloud Hosting` contains-rule sets `Cloud`, `Example Ltd` sets income with a client payee, `TAX` sets a tax payment, `Moved` is an internal transfer, `Transfer to Demo Person` is a self transfer with a counterpart profile, `Refund` is a refund, and `0000` on digits only excludes a line.
+
+### The categorization studio capabilities
+
+The `categorization-studio` step runs `drive-studio.mjs` against a fresh migrated demo D1 book in memory, counting every `commit` and `patch` on the store. It reads the studio, has a viewer try to remember a category, inserts four outgoing lines (`Demo Bakery` three ways and `Demo Garage`), remembers `Meals` for the first, accepts all suggestions, saves an exclusion rule for `Demo Garage`, reapplies rules, deletes that rule, saves a `Groceries` category, and saves and deletes an alias. Each write is read back through `readCategorizationStudio`.
 
 ### The categories and rules screens
 
@@ -72,3 +88,6 @@ On the `fast` lane there is no pull request: a change lands on `main` in a small
 - The mapping is not identity: rule kind `exclude` writes classification `excluded`, and `income_client` writes `income`. A naive equality check fails on the demo book.
 - A disabled rule is not applied even if it matches. The demo check only counts enabled rules.
 - A payee, alias, or rule from another profile is a tenant leak, even when the ids resolve.
+- The schema has no `manual` state and no `regex` match type. A category the person picks is `confirmed`, with `updated_at` as the review time, and rules match by `exact`, `contains`, `prefix`, or `digits_only`.
+- A categorize rule and a classification rule apply to the same line independently, as in `packages/categorize/src/matching.ts`. A line classified as anything but `none` leaves the inbox even without a category.
+- The Wise ingest copy of the matcher lives in `packages/bank-sync/src/ingest-rules.ts`, because `bank-sync` depends on neither `bank-lines` nor `categorize`. A change to match semantics changes all three.

@@ -14,11 +14,14 @@ import {
   PecuniaRoute,
   routeTitle,
 } from "../../client/pecunia-ui/route.js";
+import { AliasesPage } from "./aliases.js";
 import { CategoriesPage } from "./categories.js";
 import { DashboardPage } from "./dashboard.js";
 import { IncomePage } from "./income.js";
 import { InvestmentsPage } from "./investments.js";
 import { MonthsPage } from "./months.js";
+import { ReviewPage } from "./review.js";
+import { RulesPage } from "./rules.js";
 import { SettingsPage } from "./settings.js";
 import { SpendingPage } from "./spending.js";
 import {
@@ -153,7 +156,11 @@ export const PecuniaApp = Html.component({
     const currentPath = PecuniaRoute.printPath(model.route);
 
     const activeScreen = PecuniaRoute.match(model.route, {
-      Aliases: () => laterScreen(h, "Aliases"),
+      Aliases: () =>
+        AliasesPage(h, {
+          key: `aliases:${activeProfileId}`,
+          props: { profileId: activeProfileId },
+        }),
       Budgets: () => laterScreen(h, "Budgets"),
       Categories: () =>
         CategoriesPage(h, {
@@ -206,15 +213,15 @@ export const PecuniaApp = Html.component({
               .children("Back to the dashboard")
           ),
       Review: () =>
-        TransactionsPage(h, {
+        ReviewPage(h, {
           key: `review:${activeProfileId}`,
-          props: {
-            initialReview: "Awaiting",
-            profileId: activeProfileId,
-            title: "Review",
-          },
+          props: { profileId: activeProfileId },
         }),
-      Rules: () => laterScreen(h, "Rules"),
+      Rules: () =>
+        RulesPage(h, {
+          key: `rules:${activeProfileId}`,
+          props: { profileId: activeProfileId },
+        }),
       Search: () => laterScreen(h, "Search"),
       Settings: () =>
         SettingsPage(h, {

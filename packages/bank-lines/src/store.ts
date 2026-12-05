@@ -8,7 +8,9 @@ import type {
   CategoryId,
   LinePatch,
   ProfileId,
+  TimestampMillis,
 } from "./model.js";
+import type { StudioBook, StudioWrite } from "./studio-model.js";
 
 export class BankLineStore extends Context.Service<
   BankLineStore,
@@ -16,6 +18,11 @@ export class BankLineStore extends Context.Service<
     readonly categories: (
       profileId: ProfileId
     ) => Effect.Effect<readonly CategoryId[], BankLineStoreError>;
+    readonly commit: (
+      profileId: ProfileId,
+      writes: readonly StudioWrite[],
+      at: TimestampMillis
+    ) => Effect.Effect<void, BankLineStoreError>;
     readonly lines: (
       profileId: ProfileId
     ) => Effect.Effect<readonly BankLine[], BankLineStoreError>;
@@ -24,5 +31,8 @@ export class BankLineStore extends Context.Service<
       lineId: BankLineId,
       patch: LinePatch
     ) => Effect.Effect<Option.Option<BankLine>, BankLineStoreError>;
+    readonly studio: (
+      profileId: ProfileId
+    ) => Effect.Effect<StudioBook, BankLineStoreError>;
   }
 >()("@pecunia/bank-lines/BankLineStore") {}

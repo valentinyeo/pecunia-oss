@@ -9,7 +9,7 @@ The map is the maintained verification source. A proof that drives one convenien
 | Feature | Status | User surface today | Demo-book drive |
 | --- | --- | --- | --- |
 | [Accounts and bank lines](accounts-and-bank-lines.md) | partly built | import capabilities and a transactions screen on client demo data, no transport | `--feature accounts-and-bank-lines` |
-| [Categories and rules](categories-and-rules.md) | partly built | category and rule screens on client demo data, no capability | `--feature categories-and-rules` |
+| [Categories and rules](categories-and-rules.md) | partly built | nine studio capabilities behind the inbox, rules, aliases, and category screens; merchants on client demo data | `--feature categories-and-rules` |
 | [Dashboard sums](dashboard-sums.md) | partly built | eight read capabilities and three tools, a dashboard screen on client demo data, no transport | `--feature dashboard-sums` |
 | [Subscriptions](subscriptions.md) | partly built | capabilities and a loaded screen on client demo data, no transport | `--feature subscriptions` |
 | [Investments](investments.md) | partly built | capabilities, demo screen, no transport | `--feature investments` |

@@ -188,6 +188,18 @@ const personalBook: MemoryReportBook = {
       suggested: true,
       valueDate: "2024-04-06",
     }),
+    transactionOf({
+      direction: "in",
+      id: 7546,
+      minor: 20_000,
+      valueDate: "2024-04-08",
+    }),
+    transactionOf({
+      direction: "in",
+      id: 7547,
+      minor: 30_000,
+      valueDate: "2024-03-20",
+    }),
   ],
 };
 
@@ -283,19 +295,19 @@ it.effect(
 );
 
 it.effect(
-  "the savings rate is net saved over income in basis points, and null with no income",
+  "the savings rate counts every unignored inflow, not only classified income, and is null with no inflow",
   () =>
     Effect.gen(function* savingsRate() {
       const room = yield* readAll;
 
-      expect(room.incomeMinor).toBe(800_000);
+      expect(room.incomeMinor).toBe(820_000);
       expect(room.spendMinor).toBe(78_000 + 100_000 + 11_700);
       expect(room.netSavedMinor).toBe(room.incomeMinor - room.spendMinor);
-      expect(room.savingsRateBps).toBe(7629);
+      expect(room.savingsRateBps).toBe(7687);
 
       const rates = room.entities.map((entity) => entity.savingsRateBps);
 
-      expect(rates).toStrictEqual([7400, 8000, null]);
+      expect(rates).toStrictEqual([7563, 8000, null]);
 
       expect(room.entities[2]?.netSavedMinor).toBe(-11_700);
     })
@@ -321,8 +333,8 @@ it.effect(
       ]);
 
       expect(room.baseline.spendMinor).toBe(108_510);
-      expect(room.baseline.incomeMinor).toBe(700_000);
-      expect(room.baseline.savingsRateBps).toBe(8450);
+      expect(room.baseline.incomeMinor).toBe(710_000);
+      expect(room.baseline.savingsRateBps).toBe(8472);
       expect(room.pace.month).toBe("2024-04");
       expect(room.pace.elapsedDays).toBe(15);
       expect(room.pace.totalDays).toBe(30);
@@ -333,7 +345,7 @@ it.effect(
 );
 
 it.effect(
-  "spend movers list only categories above their average, largest gap first",
+  "spend movers compare month-to-date spend with the prorated 3-month average, largest gap first",
   () =>
     Effect.gen(function* movers() {
       const room = yield* readAll;
@@ -346,11 +358,15 @@ it.effect(
       ]);
 
       expect(rows).toStrictEqual([
-        ["Software", 100_000, 60_000, 40_000],
-        ["Dining", 32_000, 10_000, 22_000],
-        ["Groceries", 40_000, 30_000, 10_000],
-        ["Hosting", 11_700, 3510, 8190],
+        ["Software", 100_000, 30_000, 70_000],
+        ["Dining", 32_000, 5000, 27_000],
+        ["Groceries", 40_000, 15_000, 25_000],
+        ["Hosting", 11_700, 1755, 9945],
       ]);
+
+      for (const mover of room.topSpendMovers) {
+        expect(mover.deltaMinor).toBe(mover.currentMinor - mover.baselineMinor);
+      }
 
       expect(room.topSpendMovers[0]?.profileId).toBe(businessId);
     })

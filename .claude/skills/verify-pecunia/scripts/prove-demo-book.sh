@@ -371,6 +371,14 @@ step_categories_and_rules() {
   steps_observe demo-rule-sweeps-its-line "$swept"
 }
 
+step_categorization_studio() {
+  local drive=$SCRATCH/categorization-studio-drive.json
+  steps_run_command categorization-studio-capabilities node "$SCRIPT_DIR/drive-studio.mjs" > "$drive"
+  steps_keep_artifact categorization-studio-drive.json "$drive"
+  steps_count_mutations "$(jq -r '.mutatingCalls // 0' "$drive" 2>/dev/null || printf '0')"
+  steps_observe_json "$drive"
+}
+
 step_dashboard_sums() {
   local business spend income transfers excluded pending cloud software lines
   business=$(value "SELECT id AS id FROM profiles WHERE kind = 'business'")

@@ -1,10 +1,19 @@
-import { Context, DateTime, Effect, Layer, Match, Schema } from "effect";
+import {
+  Clock,
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Match,
+  Schema,
+} from "effect";
 import type { Option } from "effect";
 
 import type { BankLineStoreError } from "./bank-line-store-error.js";
 import type { CursorFilterMismatch } from "./cursor-filter-mismatch.js";
 import {
   CategoryChangeSchema,
+  CategoryIdSchema,
   NoteChangeSchema,
   ReviewChangeSchema,
   TimestampMillisSchema,
@@ -22,10 +31,50 @@ import type {
   TimestampMillis,
 } from "./model.js";
 import { selectBankLines } from "./query.js";
+import { normalizeName, normalizeText } from "./rule-match.js";
 import type { ReadScope, WriteScope } from "./scope.js";
 import { BankLineStore } from "./store.js";
+import {
+  acceptAllOf,
+  backfillOf,
+  detachRuleOf,
+  parentMakesLoop,
+  ruleItemOf,
+  rulePassOf,
+  sameRuleMatch,
+  studioOf,
+} from "./studio.js";
+import { StudioInputRejected } from "./studio-input-rejected.js";
+import {
+  AliasIdSchema,
+  DEFAULT_CATEGORY_COLOR,
+  PayeeIdSchema,
+  REMEMBERED_RULE_PRIORITY,
+  RuleIdSchema,
+  StudioWriteSchema,
+} from "./studio-model.js";
+import type {
+  AliasId,
+  AliasItem,
+  AliasRow,
+  CategorizationStudio,
+  CategorizeAndRememberRequest,
+  CategorizeAndRememberResult,
+  CategoryItem,
+  CategoryRow,
+  PayeeRow,
+  RuleId,
+  RuleItem,
+  RuleRow,
+  SaveAliasRequest,
+  SaveCategoryRequest,
+  SaveRuleRequest,
+  StudioWrite,
+} from "./studio-model.js";
+import { UnknownAlias } from "./unknown-alias.js";
 import { UnknownBankLine } from "./unknown-bank-line.js";
 import { UnknownCategory } from "./unknown-category.js";
+import { UnknownRule } from "./unknown-rule.js";
 
 const untouched = (): LinePatch => ({
   category: CategoryChangeSchema.cases.Unchanged.make({}),
@@ -74,6 +123,166 @@ const patchedOrUnknown = (
 const reviewMark = (at: TimestampMillis) =>
   ReviewChangeSchema.cases.Mark.make({ at });
 
+type CategorizeInput = Omit<CategorizeAndRememberRequest, "profileId">;
+
+type SaveRuleInput = Omit<SaveRuleRequest, "profileId">;
+
+type SaveCategoryInput = Omit<SaveCategoryRequest, "profileId">;
+
+type SaveAliasInput = Omit<SaveAliasRequest, "profileId">;
+
+type RuleTargets = Pick<
+  RuleRow,
+  "clientPayeeId" | "counterpartProfileId" | "obligationKind"
+>;
+
+const nowStamp = Clock.currentTimeMillis.pipe(
+  Effect.flatMap(Schema.decodeEffect(TimestampMillisSchema)),
+  Effect.orDie
+);
+
+const freshText = Effect.sync(() => globalThis.crypto.randomUUID());
+
+const freshRuleId = freshText.pipe(
+  Effect.flatMap(Schema.decodeEffect(RuleIdSchema)),
+  Effect.orDie
+);
+
+const freshAliasId = freshText.pipe(
+  Effect.flatMap(Schema.decodeEffect(AliasIdSchema)),
+  Effect.orDie
+);
+
+const freshPayeeId = freshText.pipe(
+  Effect.flatMap(Schema.decodeEffect(PayeeIdSchema)),
+  Effect.orDie
+);
+
+const freshCategoryId = freshText.pipe(
+  Effect.flatMap(Schema.decodeEffect(CategoryIdSchema)),
+  Effect.orDie
+);
+
+const rejected = (scope: WriteScope, message: string, repair: string) =>
+  new StudioInputRejected({ message, profileId: scope.profileId, repair });
+
+const unknownCategoryOf = (scope: ReadScope | WriteScope, id: CategoryId) =>
+  new UnknownCategory({
+    categoryId: id,
+    message: `Category ${id} is not a live category of profile ${scope.profileId}.`,
+    profileId: scope.profileId,
+    repair: "Pick a category id `readCategorizationStudio` lists as not archived.",
+  });
+
+const requireLiveCategory = (
+  scope: WriteScope,
+  live: readonly CategoryId[],
+  categoryId: CategoryId
+) =>
+  live.includes(categoryId)
+    ? Effect.void
+    : Effect.fail(unknownCategoryOf(scope, categoryId));
+
+const unknownRuleOf = (scope: WriteScope, ruleId: RuleId) =>
+  new UnknownRule({
+    message: `Rule ${ruleId} is not in profile ${scope.profileId}.`,
+    profileId: scope.profileId,
+    repair: "Pick a rule id `readCategorizationStudio` lists, or pass null to create one.",
+  });
+
+const unknownAliasOf = (scope: WriteScope, aliasId: AliasId) =>
+  new UnknownAlias({
+    aliasId,
+    message: `Alias ${aliasId} is not in profile ${scope.profileId}.`,
+    profileId: scope.profileId,
+    repair: "Pick an alias id `readCategorizationStudio` lists, or pass null to create one.",
+  });
+
+const rememberedRuleFor = (
+  rules: readonly RuleRow[],
+  pattern: string
+): RuleRow | undefined =>
+  rules.find(
+    (rule) =>
+      rule.kind === "categorize" &&
+      rule.matchField === "merchant" &&
+      rule.matchType === "contains" &&
+      rule.direction === "out" &&
+      rule.minAmountMinor === null &&
+      rule.maxAmountMinor === null &&
+      normalizeText(rule.pattern) === normalizeText(pattern)
+  );
+
+const targetsOf = (
+  existing: RuleRow | undefined,
+  request: SaveRuleInput
+): RuleTargets => {
+  if (existing === undefined || existing.kind !== request.kind) {
+    return {
+      clientPayeeId: null,
+      counterpartProfileId: null,
+      obligationKind: null,
+    };
+  }
+
+  return {
+    clientPayeeId: existing.clientPayeeId,
+    counterpartProfileId: existing.counterpartProfileId,
+    obligationKind: existing.obligationKind,
+  };
+};
+
+const checkRuleTarget = (
+  scope: WriteScope,
+  existing: RuleRow | undefined,
+  request: SaveRuleInput,
+  live: readonly CategoryId[]
+) => {
+  if (
+    (request.kind === "income_client" || request.kind === "tax_payment") &&
+    existing?.kind !== request.kind
+  ) {
+    return Effect.fail(
+      rejected(
+        scope,
+        `A new ${request.kind} rule needs a client payee or an obligation kind, which saveRule does not carry.`,
+        "Edit an existing rule of that kind, or pick categorize, exclude, internal_transfer, refund or self_transfer."
+      )
+    );
+  }
+
+  if (request.kind !== "categorize") {
+    return request.categoryId === null
+      ? Effect.void
+      : Effect.fail(
+          rejected(
+            scope,
+            `A ${request.kind} rule sets a classification, so it takes no category.`,
+            "Pass categoryId null, or use kind categorize."
+          )
+        );
+  }
+
+  return request.categoryId === null
+    ? Effect.fail(
+        rejected(
+          scope,
+          "A categorize rule needs the category it sets.",
+          "Pass a live categoryId from `readCategorizationStudio`."
+        )
+      )
+    : requireLiveCategory(scope, live, request.categoryId);
+};
+
+const itemOfCategory = (row: CategoryRow): CategoryItem => ({
+  archived: row.archived,
+  color: row.color,
+  id: row.id,
+  name: row.name,
+  parentId: row.parentId,
+  spendingType: row.spendingType,
+});
+
 export class BankLineService extends Context.Service<
   BankLineService,
   {
@@ -92,6 +301,54 @@ export class BankLineService extends Context.Service<
       scope: WriteScope,
       review: LineReview
     ) => Effect.Effect<BankLine, BankLineStoreError | UnknownBankLine>;
+    readonly readStudio: (
+      scope: ReadScope
+    ) => Effect.Effect<CategorizationStudio, BankLineStoreError>;
+    readonly categorizeAndRemember: (
+      scope: WriteScope,
+      request: CategorizeInput
+    ) => Effect.Effect<
+      CategorizeAndRememberResult,
+      | BankLineStoreError
+      | StudioInputRejected
+      | UnknownBankLine
+      | UnknownCategory
+    >;
+    readonly acceptAllSuggestions: (
+      scope: WriteScope
+    ) => Effect.Effect<{ readonly acceptedCount: number }, BankLineStoreError>;
+    readonly saveRule: (
+      scope: WriteScope,
+      request: SaveRuleInput
+    ) => Effect.Effect<
+      RuleItem,
+      BankLineStoreError | StudioInputRejected | UnknownCategory | UnknownRule
+    >;
+    readonly deleteRule: (
+      scope: WriteScope,
+      ruleId: RuleId
+    ) => Effect.Effect<{ readonly deleted: boolean }, BankLineStoreError>;
+    readonly reapplyRules: (
+      scope: WriteScope
+    ) => Effect.Effect<{ readonly matchedCount: number }, BankLineStoreError>;
+    readonly saveCategory: (
+      scope: WriteScope,
+      request: SaveCategoryInput
+    ) => Effect.Effect<
+      CategoryItem,
+      BankLineStoreError | StudioInputRejected | UnknownCategory
+    >;
+    readonly saveAlias: (
+      scope: WriteScope,
+      request: SaveAliasInput
+    ) => Effect.Effect<
+      AliasItem,
+      BankLineStoreError | StudioInputRejected | UnknownAlias
+    >;
+    readonly deleteAlias: (
+      scope: WriteScope,
+      aliasId: AliasId
+    ) => Effect.Effect<{ readonly deleted: boolean }, BankLineStoreError>;
   }
 >()("@pecunia/bank-lines/BankLineService", {
   make: Effect.gen(function* makeBankLineService() {
@@ -142,7 +399,402 @@ export class BankLineService extends Context.Service<
       return yield* patchedOrUnknown(patched, scope, request.lineId);
     });
 
-    return { edit, list, review } as const;
+    const readStudio = Effect.fn("BankLineService.readStudio")(
+      function* readStudio(scope: ReadScope) {
+        const book = yield* store.studio(scope.profileId);
+
+        return studioOf(scope.profileId, book);
+      }
+    );
+
+    const categorizeAndRemember = Effect.fn(
+      "BankLineService.categorizeAndRemember"
+    )(function* categorizeAndRemember(
+      scope: WriteScope,
+      request: CategorizeInput
+    ) {
+      const book = yield* store.studio(scope.profileId);
+      const live = yield* store.categories(scope.profileId);
+
+      const line = book.lines.find(
+        (candidate) => candidate.id === request.bankLineId
+      );
+
+      if (line === undefined) {
+        return yield* unknownBankLine(scope, request.bankLineId);
+      }
+
+      yield* requireLiveCategory(scope, live, request.categoryId);
+
+      const at = yield* nowStamp;
+
+      const confirmed = StudioWriteSchema.cases.Confirmed.make({
+        at,
+        categoryId: request.categoryId,
+        lineId: line.id,
+      });
+
+      if (!request.createRule) {
+        yield* store.commit(scope.profileId, [confirmed], at);
+
+        return {
+          backfilledCount: 0,
+          createdRuleId: null,
+          updatedLineId: line.id,
+        };
+      }
+
+      const pattern = (request.matchPattern ?? line.merchant).trim();
+
+      if (pattern === "") {
+        return yield* rejected(
+          scope,
+          `Bank line ${line.id} has no merchant text to remember.`,
+          "Pass matchPattern with the statement text the rule should match, or set createRule to false."
+        );
+      }
+
+      const existing = rememberedRuleFor(book.rules, pattern);
+
+      const rule: RuleRow = {
+        categoryId: request.categoryId,
+        clientPayeeId: null,
+        counterpartProfileId: null,
+        createdAt: existing?.createdAt ?? at,
+        direction: "out",
+        enabled: true,
+        id: existing?.id ?? (yield* freshRuleId),
+        kind: "categorize",
+        matchField: "merchant",
+        matchType: "contains",
+        maxAmountMinor: null,
+        minAmountMinor: null,
+        obligationKind: null,
+        pattern: existing?.pattern ?? pattern,
+        priority: existing?.priority ?? REMEMBERED_RULE_PRIORITY,
+        profileId: scope.profileId,
+        updatedAt: at,
+      };
+
+      const rules = [
+        ...book.rules.filter((candidate) => candidate.id !== rule.id),
+        rule,
+      ];
+
+      const others = book.lines.filter(
+        (candidate) => candidate.id !== line.id
+      );
+
+      const backfill = backfillOf(rules, others, rule.id);
+
+      yield* store.commit(
+        scope.profileId,
+        [
+          confirmed,
+          StudioWriteSchema.cases.PutRule.make({ rule }),
+          ...backfill,
+        ],
+        at
+      );
+
+      return {
+        backfilledCount: backfill.length,
+        createdRuleId: existing === undefined ? rule.id : null,
+        updatedLineId: line.id,
+      };
+    });
+
+    const acceptAllSuggestions = Effect.fn(
+      "BankLineService.acceptAllSuggestions"
+    )(function* acceptAllSuggestions(scope: WriteScope) {
+      const book = yield* store.studio(scope.profileId);
+      const at = yield* nowStamp;
+      const writes = acceptAllOf(book.lines, at);
+
+      yield* store.commit(scope.profileId, writes, at);
+
+      return { acceptedCount: writes.length };
+    });
+
+    const saveRule = Effect.fn("BankLineService.saveRule")(function* saveRule(
+      scope: WriteScope,
+      request: SaveRuleInput
+    ) {
+      const book = yield* store.studio(scope.profileId);
+      const live = yield* store.categories(scope.profileId);
+      const { ruleId } = request;
+
+      const existing =
+        ruleId === null
+          ? undefined
+          : book.rules.find((candidate) => candidate.id === ruleId);
+
+      if (ruleId !== null && existing === undefined) {
+        return yield* unknownRuleOf(scope, ruleId);
+      }
+
+      yield* checkRuleTarget(scope, existing, request, live);
+
+      const at = yield* nowStamp;
+
+      const rule: RuleRow = {
+        ...targetsOf(existing, request),
+        categoryId: request.kind === "categorize" ? request.categoryId : null,
+        createdAt: existing?.createdAt ?? at,
+        direction: request.direction,
+        enabled: request.enabled,
+        id: existing?.id ?? (yield* freshRuleId),
+        kind: request.kind,
+        matchField: request.matchField,
+        matchType: request.matchType,
+        maxAmountMinor: existing?.maxAmountMinor ?? null,
+        minAmountMinor: existing?.minAmountMinor ?? null,
+        pattern: request.pattern,
+        priority: request.priority,
+        profileId: scope.profileId,
+        updatedAt: at,
+      };
+
+      const clash = book.rules.find(
+        (candidate) =>
+          candidate.id !== rule.id && sameRuleMatch(candidate, rule)
+      );
+
+      if (clash !== undefined) {
+        return yield* rejected(
+          scope,
+          `Rule ${clash.id} already matches ${rule.matchField} ${rule.matchType} "${rule.pattern}" for direction ${rule.direction}.`,
+          `Edit rule ${clash.id} instead, or change the pattern, match type or direction.`
+        );
+      }
+
+      yield* store.commit(
+        scope.profileId,
+        [StudioWriteSchema.cases.PutRule.make({ rule })],
+        at
+      );
+
+      return ruleItemOf(rule);
+    });
+
+    const deleteRule = Effect.fn("BankLineService.deleteRule")(
+      function* deleteRule(scope: WriteScope, ruleId: RuleId) {
+        const book = yield* store.studio(scope.profileId);
+
+        if (!book.rules.some((candidate) => candidate.id === ruleId)) {
+          return { deleted: false };
+        }
+
+        const at = yield* nowStamp;
+
+        yield* store.commit(
+          scope.profileId,
+          [
+            ...detachRuleOf(book.lines, ruleId, at),
+            StudioWriteSchema.cases.DeleteRule.make({ ruleId }),
+          ],
+          at
+        );
+
+        return { deleted: true };
+      }
+    );
+
+    const reapplyRules = Effect.fn("BankLineService.reapplyRules")(
+      function* reapplyRules(scope: WriteScope) {
+        const book = yield* store.studio(scope.profileId);
+        const at = yield* nowStamp;
+        const pass = rulePassOf(book.rules, book.lines);
+
+        yield* store.commit(scope.profileId, pass.writes, at);
+
+        return { matchedCount: pass.matchedLineIds.length };
+      }
+    );
+
+    const saveCategory = Effect.fn("BankLineService.saveCategory")(
+      function* saveCategory(scope: WriteScope, request: SaveCategoryInput) {
+        const book = yield* store.studio(scope.profileId);
+        const live = yield* store.categories(scope.profileId);
+        const { categoryId, parentId } = request;
+
+        const existing =
+          categoryId === null
+            ? undefined
+            : book.categories.find((candidate) => candidate.id === categoryId);
+
+        if (categoryId !== null && existing === undefined) {
+          return yield* unknownCategoryOf(scope, categoryId);
+        }
+
+        const id = existing?.id ?? (yield* freshCategoryId);
+        const name = request.name.toLowerCase();
+
+        const taken = book.categories.some(
+          (candidate) =>
+            candidate.id !== id && candidate.name.toLowerCase() === name
+        );
+
+        if (taken) {
+          return yield* rejected(
+            scope,
+            `Profile ${scope.profileId} already has a category named "${request.name}".`,
+            "Pick another name, or edit the existing category."
+          );
+        }
+
+        if (parentId !== null) {
+          yield* requireLiveCategory(scope, live, parentId);
+
+          if (parentMakesLoop(book.categories, id, parentId)) {
+            return yield* rejected(
+              scope,
+              `Category ${parentId} cannot be the parent of ${id}: the tree would loop.`,
+              "Pick a parent that is not this category or one of its children."
+            );
+          }
+        }
+
+        const at = yield* nowStamp;
+
+        const category: CategoryRow = {
+          archived: request.archived,
+          color: request.color ?? existing?.color ?? DEFAULT_CATEGORY_COLOR,
+          createdAt: existing?.createdAt ?? at,
+          id,
+          name: request.name,
+          parentId,
+          profileId: scope.profileId,
+          spendingType: request.spendingType,
+        };
+
+        yield* store.commit(
+          scope.profileId,
+          [StudioWriteSchema.cases.PutCategory.make({ category })],
+          at
+        );
+
+        return itemOfCategory(category);
+      }
+    );
+
+    const saveAlias = Effect.fn("BankLineService.saveAlias")(
+      function* saveAlias(scope: WriteScope, request: SaveAliasInput) {
+        const book = yield* store.studio(scope.profileId);
+        const { aliasId } = request;
+
+        const existing =
+          aliasId === null
+            ? undefined
+            : book.aliases.find((candidate) => candidate.id === aliasId);
+
+        if (aliasId !== null && existing === undefined) {
+          return yield* unknownAliasOf(scope, aliasId);
+        }
+
+        const normalizedName = normalizeName(request.payeeName);
+
+        if (normalizedName === "") {
+          return yield* rejected(
+            scope,
+            `Payee name "${request.payeeName}" has no letters or digits.`,
+            "Name the payee with at least one letter or digit."
+          );
+        }
+
+        const id = existing?.id ?? (yield* freshAliasId);
+
+        const clash = book.aliases.find(
+          (candidate) =>
+            candidate.id !== id &&
+            candidate.matchType === request.matchType &&
+            candidate.pattern === request.pattern
+        );
+
+        if (clash !== undefined) {
+          return yield* rejected(
+            scope,
+            `Alias ${clash.id} already maps ${request.matchType} "${request.pattern}" to a payee.`,
+            `Edit alias ${clash.id} instead, or change the text or match kind.`
+          );
+        }
+
+        const at = yield* nowStamp;
+
+        const known = book.payees.find(
+          (candidate) => candidate.normalizedName === normalizedName
+        );
+
+        const payee: PayeeRow = known ?? {
+          createdAt: at,
+          id: yield* freshPayeeId,
+          name: request.payeeName,
+          normalizedName,
+          profileId: scope.profileId,
+        };
+
+        const alias: AliasRow = {
+          createdAt: existing?.createdAt ?? at,
+          id,
+          matchType: request.matchType,
+          pattern: request.pattern,
+          payeeId: payee.id,
+          profileId: scope.profileId,
+        };
+
+        const writes: StudioWrite[] = [
+          ...(known === undefined
+            ? [StudioWriteSchema.cases.PutPayee.make({ payee })]
+            : []),
+          StudioWriteSchema.cases.PutAlias.make({ alias }),
+        ];
+
+        yield* store.commit(scope.profileId, writes, at);
+
+        return {
+          id: alias.id,
+          matchType: alias.matchType,
+          pattern: alias.pattern,
+          payeeId: payee.id,
+          payeeName: payee.name,
+        };
+      }
+    );
+
+    const deleteAlias = Effect.fn("BankLineService.deleteAlias")(
+      function* deleteAlias(scope: WriteScope, aliasId: AliasId) {
+        const book = yield* store.studio(scope.profileId);
+
+        if (!book.aliases.some((candidate) => candidate.id === aliasId)) {
+          return { deleted: false };
+        }
+
+        const at = yield* nowStamp;
+
+        yield* store.commit(
+          scope.profileId,
+          [StudioWriteSchema.cases.DeleteAlias.make({ aliasId })],
+          at
+        );
+
+        return { deleted: true };
+      }
+    );
+
+    return {
+      acceptAllSuggestions,
+      categorizeAndRemember,
+      deleteAlias,
+      deleteRule,
+      edit,
+      list,
+      readStudio,
+      reapplyRules,
+      review,
+      saveAlias,
+      saveCategory,
+      saveRule,
+    } as const;
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make);

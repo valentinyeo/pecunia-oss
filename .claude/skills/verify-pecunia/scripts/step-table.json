@@ -96,6 +96,7 @@
       "bank-line-edit",
       "bank-line-review",
       "categories-and-rules",
+      "categorization-studio",
       "dashboard-sums",
       "subscriptions",
       "investments",
@@ -130,10 +131,12 @@
     ],
     "categories-and-rules": [
       "seed",
+      "build",
       "feature-map",
       "parity",
       "generic",
-      "categories-and-rules"
+      "categories-and-rules",
+      "categorization-studio"
     ],
     "dashboard-sums": [
       "seed",
@@ -596,6 +599,133 @@
           "id": "demo-rule-sweeps-its-line",
           "equalsDemoNumber": "demoRuleSweep"
         }
+      ]
+    },
+    {
+      "id": "categorization-studio",
+      "commands": ["categorization-studio-capabilities"],
+      "outputs": [],
+      "artifacts": ["categorization-studio-drive.json"],
+      "capabilities": [
+        "readCategorizationStudio",
+        "categorizeAndRemember",
+        "acceptAllSuggestions",
+        "saveRule",
+        "deleteRule",
+        "reapplyRules",
+        "saveCategory",
+        "saveAlias",
+        "deleteAlias"
+      ],
+      "writes": true,
+      "expectations": [
+        {
+          "id": "studio-reads-the-demo-book",
+          "equals": "categories=7 rules=7 aliases=4 suggested=1 uncategorized=0 total=1 top=Meals",
+          "capability": "readCategorizationStudio"
+        },
+        {
+          "id": "studio-refuses-a-viewer",
+          "equals": "Forbidden"
+        },
+        {
+          "id": "studio-viewer-stores-nothing",
+          "readback": true,
+          "readOperation": "readCategorizationStudio",
+          "equals": "categories=7 rules=7 aliases=4 suggested=1 uncategorized=0 total=1"
+        },
+        {
+          "id": "studio-remembers-and-backfills",
+          "equals": "updated=true backfilled=2 created=true",
+          "capability": "categorizeAndRemember"
+        },
+        {
+          "id": "studio-remember-reads-back",
+          "readback": true,
+          "readOperation": "readCategorizationStudio",
+          "equals": "categories=7 rules=8 aliases=4 suggested=1 uncategorized=1 total=2"
+        },
+        {
+          "id": "studio-accepts-suggestions",
+          "equals": "accepted=1",
+          "capability": "acceptAllSuggestions"
+        },
+        {
+          "id": "studio-accept-reads-back",
+          "readback": true,
+          "readOperation": "readCategorizationStudio",
+          "equals": "categories=7 rules=8 aliases=4 suggested=0 uncategorized=1 total=1"
+        },
+        {
+          "id": "studio-saves-a-rule",
+          "equals": "kind=exclude enabled=true priority=5",
+          "capability": "saveRule"
+        },
+        {
+          "id": "studio-reapplies-rules",
+          "equals": "matched=1",
+          "capability": "reapplyRules"
+        },
+        {
+          "id": "studio-reapply-reads-back",
+          "readback": true,
+          "readOperation": "readCategorizationStudio",
+          "equals": "categories=7 rules=9 aliases=4 suggested=0 uncategorized=0 total=0"
+        },
+        {
+          "id": "studio-deletes-a-rule",
+          "equals": "deleted=true",
+          "capability": "deleteRule"
+        },
+        {
+          "id": "studio-delete-rule-reads-back",
+          "readback": true,
+          "readOperation": "readCategorizationStudio",
+          "equals": "categories=7 rules=8 aliases=4 suggested=0 uncategorized=1 total=1"
+        },
+        {
+          "id": "studio-saves-a-category",
+          "equals": "name=Groceries color=ink archived=false",
+          "capability": "saveCategory"
+        },
+        {
+          "id": "studio-category-reads-back",
+          "readback": true,
+          "readOperation": "readCategorizationStudio",
+          "equals": "categories=8 rules=8 aliases=4 suggested=0 uncategorized=1 total=1"
+        },
+        {
+          "id": "studio-saves-an-alias",
+          "equals": "pattern=BAKERY payee=Demo Bakery",
+          "capability": "saveAlias"
+        },
+        {
+          "id": "studio-alias-reads-back",
+          "readback": true,
+          "readOperation": "readCategorizationStudio",
+          "equals": "categories=8 rules=8 aliases=5 suggested=0 uncategorized=1 total=1"
+        },
+        {
+          "id": "studio-deletes-an-alias",
+          "equals": "deleted=true",
+          "capability": "deleteAlias"
+        },
+        {
+          "id": "studio-delete-alias-reads-back",
+          "readback": true,
+          "readOperation": "readCategorizationStudio",
+          "equals": "categories=8 rules=8 aliases=4 suggested=0 uncategorized=1 total=1"
+        }
+      ],
+      "writeOperations": [
+        "categorizeAndRemember",
+        "acceptAllSuggestions",
+        "saveRule",
+        "deleteRule",
+        "reapplyRules",
+        "saveCategory",
+        "saveAlias",
+        "deleteAlias"
       ]
     },
     {

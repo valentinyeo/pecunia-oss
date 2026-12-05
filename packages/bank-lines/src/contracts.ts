@@ -11,8 +11,30 @@ import {
   ListBankLinesRequestSchema,
   ReviewBankLineRequestSchema,
 } from "./model.js";
+import { StudioInputRejected } from "./studio-input-rejected.js";
+import {
+  AcceptAllSuggestionsRequestSchema,
+  AcceptAllSuggestionsResultSchema,
+  AliasItemSchema,
+  CategorizationStudioSchema,
+  CategorizeAndRememberRequestSchema,
+  CategorizeAndRememberResultSchema,
+  CategoryItemSchema,
+  DeleteAliasRequestSchema,
+  DeletedResultSchema,
+  DeleteRuleRequestSchema,
+  ReadCategorizationStudioRequestSchema,
+  ReapplyRulesRequestSchema,
+  ReapplyRulesResultSchema,
+  RuleItemSchema,
+  SaveAliasRequestSchema,
+  SaveCategoryRequestSchema,
+  SaveRuleRequestSchema,
+} from "./studio-model.js";
+import { UnknownAlias } from "./unknown-alias.js";
 import { UnknownBankLine } from "./unknown-bank-line.js";
 import { UnknownCategory } from "./unknown-category.js";
+import { UnknownRule } from "./unknown-rule.js";
 
 export const listBankLinesContract = defineContract("listBankLines", {
   annotations: { idempotent: true, readOnly: true },
@@ -46,8 +68,133 @@ export const reviewBankLineContract = defineContract("reviewBankLine", {
   output: BankLineSchema,
 });
 
+export const readCategorizationStudioContract = defineContract(
+  "readCategorizationStudio",
+  {
+    annotations: { idempotent: true, readOnly: true },
+    description:
+      "Read one profile's categorization studio: every category, rule and merchant alias, and the inbox of up to 100 posted outgoing lines that still need a category, newest first. An inbox line has no category or only a suggestion, and is not classified as a transfer, an exclusion, a refund or a tax payment. Each inbox line counts the other inbox lines with the same merchant text, ignoring case and spacing. Amounts are integer minor units. Confidence is null because no stored suggestion carries one yet.",
+    failure: Schema.Union([BankLineStoreError, Forbidden]),
+    input: ReadCategorizationStudioRequestSchema,
+    output: CategorizationStudioSchema,
+  }
+);
+
+export const categorizeAndRememberContract = defineContract(
+  "categorizeAndRemember",
+  {
+    annotations: { idempotent: false },
+    description:
+      "Confirm one bank line's category and, when asked, remember it as a merchant contains-rule for outgoing lines at priority 100. The pattern is the given text or the line's merchant, trimmed. A rule with the same match is reused and pointed at the category instead of duplicated. The rule then sorts every other posted outgoing line in the profile that has no category or only a suggestion. A confirmed line is never changed. Everything happens in one write. Only an owner may do this.",
+    failure: Schema.Union([
+      BankLineStoreError,
+      Forbidden,
+      StudioInputRejected,
+      UnknownBankLine,
+      UnknownCategory,
+    ]),
+    input: CategorizeAndRememberRequestSchema,
+    output: CategorizeAndRememberResultSchema,
+  }
+);
+
+export const acceptAllSuggestionsContract = defineContract(
+  "acceptAllSuggestions",
+  {
+    annotations: { idempotent: true },
+    description:
+      "Confirm every suggested category in one profile and return how many lines were confirmed. Running it again confirms nothing more. Only an owner may do this.",
+    failure: Schema.Union([BankLineStoreError, Forbidden]),
+    input: AcceptAllSuggestionsRequestSchema,
+    output: AcceptAllSuggestionsResultSchema,
+  }
+);
+
+export const saveRuleContract = defineContract("saveRule", {
+  annotations: { idempotent: true },
+  description:
+    "Create a rule, or update one by id, and return it. A categorize rule needs a live category of the same profile; every other kind takes none. A new income_client or tax_payment rule needs a client or an obligation this form does not carry, so only an existing one of the same kind can be edited. Two rules with the same kind, field, match type, pattern, direction and amount band are refused. A higher priority wins. Only an owner may do this.",
+  failure: Schema.Union([
+    BankLineStoreError,
+    Forbidden,
+    StudioInputRejected,
+    UnknownCategory,
+    UnknownRule,
+  ]),
+  input: SaveRuleRequestSchema,
+  output: RuleItemSchema,
+});
+
+export const deleteRuleContract = defineContract("deleteRule", {
+  annotations: { idempotent: true },
+  description:
+    "Delete one rule of the profile. Lines the rule categorized keep their category as confirmed; lines it classified go back to unclassified. Returns deleted false when the profile holds no such rule. Only an owner may do this.",
+  failure: Schema.Union([BankLineStoreError, Forbidden]),
+  input: DeleteRuleRequestSchema,
+  output: DeletedResultSchema,
+});
+
+export const reapplyRulesContract = defineContract("reapplyRules", {
+  annotations: { idempotent: true },
+  description:
+    "Run the profile's enabled rules over its posted lines, highest priority first and then by id. The first matching categorize rule sets the category of a line with no category or only a suggestion; the first matching classification rule classifies an unclassified line. Confirmed categories are never overwritten. Returns how many lines changed. Only an owner may do this.",
+  failure: Schema.Union([BankLineStoreError, Forbidden]),
+  input: ReapplyRulesRequestSchema,
+  output: ReapplyRulesResultSchema,
+});
+
+export const saveCategoryContract = defineContract("saveCategory", {
+  annotations: { idempotent: true },
+  description:
+    "Create a category, or update one by id, and return it. A name is unique per profile. A parent must be a live category of the same profile and must not make a loop. A null colour keeps the stored one, or uses ink for a new category. Only an owner may do this.",
+  failure: Schema.Union([
+    BankLineStoreError,
+    Forbidden,
+    StudioInputRejected,
+    UnknownCategory,
+  ]),
+  input: SaveCategoryRequestSchema,
+  output: CategoryItemSchema,
+});
+
+export const saveAliasContract = defineContract("saveAlias", {
+  annotations: { idempotent: true },
+  description:
+    "Map statement text to a payee by contains, exact or prefix match, creating the payee by name when the profile has none, and return the alias. One match kind and pattern maps to one payee per profile. Only an owner may do this.",
+  failure: Schema.Union([
+    BankLineStoreError,
+    Forbidden,
+    StudioInputRejected,
+    UnknownAlias,
+  ]),
+  input: SaveAliasRequestSchema,
+  output: AliasItemSchema,
+});
+
+export const deleteAliasContract = defineContract("deleteAlias", {
+  annotations: { idempotent: true },
+  description:
+    "Delete one merchant alias of the profile. Returns deleted false when the profile holds no such alias. Only an owner may do this.",
+  failure: Schema.Union([BankLineStoreError, Forbidden]),
+  input: DeleteAliasRequestSchema,
+  output: DeletedResultSchema,
+});
+
+export const studioContracts = [
+  readCategorizationStudioContract,
+  categorizeAndRememberContract,
+  acceptAllSuggestionsContract,
+  saveRuleContract,
+  deleteRuleContract,
+  reapplyRulesContract,
+  saveCategoryContract,
+  saveAliasContract,
+  deleteAliasContract,
+] as const;
+
 export const bankLineContracts = [
   listBankLinesContract,
   editBankLineContract,
   reviewBankLineContract,
+  ...studioContracts,
 ] as const;

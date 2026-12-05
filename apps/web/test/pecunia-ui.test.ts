@@ -78,6 +78,31 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
   );
 
   it.effect(
+    "server-renders the Inbox, Rules and Aliases studio screens with their actions from D1",
+    () =>
+      Effect.gen(function* testStudioSsr() {
+        const render = (path: string) =>
+          Effect.gen(function* renderStudioPath() {
+            const layer = yield* acquireLivePecuniaLayer(path);
+
+            return yield* HtmlServer.renderToHtml(
+              PecuniaApp,
+              Router.props(PecuniaRoute),
+              { budget: "2 seconds" }
+            ).pipe(Effect.provide(layer));
+          });
+
+        const inbox = yield* render("/app/review");
+        const rules = yield* render("/app/rules");
+        const aliases = yield* render("/app/aliases");
+
+        expect(inbox.html).toContain("Re-apply rules");
+        expect(rules.html).toContain("New rule");
+        expect(aliases.html).toContain("New alias");
+      })
+  );
+
+  it.effect(
     "renders Spending split, drills down into Software payments, and marks a payment reviewed in D1",
     () =>
       Effect.gen(function* testSpendingPlay() {

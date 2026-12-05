@@ -7,6 +7,11 @@ import type {
 import { Clock, DateTime, Effect, Option, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import {
+  IngestLineRowSchema,
+  IngestRuleRowSchema,
+  ingestStatementsOf,
+} from "./ingest-rules.js";
 import { ProviderUnavailable } from "./provider-unavailable.js";
 import { StoreUnavailable } from "./store-unavailable.js";
 import {
@@ -880,6 +885,43 @@ const syncWindowOf = (
       : { ...options, since: `${sinceDate}T00:00:00.000Z` };
   });
 
+const applyRulesToNewLines = (
+  profileId: string,
+  insertedAt: number
+): Effect.Effect<number, StoreUnavailable, SqliteClient> =>
+  Effect.gen(function* applyProfileRules() {
+    const rules = yield* query(
+      "SELECT id, kind, match_field, match_type, pattern, direction, min_amount_minor, max_amount_minor, category_id, client_payee_id, counterpart_profile_id FROM rules WHERE profile_id = ? AND enabled = 1 ORDER BY priority DESC, id ASC",
+      [profileId],
+      IngestRuleRowSchema
+    );
+
+    if (rules.length === 0) {
+      return 0;
+    }
+
+    const lines = yield* query(
+      "SELECT id, direction, source_minor, raw_merchant, raw_description, raw_reference FROM transactions WHERE profile_id = ? AND created_at = ? AND categorization = 'none' AND classification = 'none'",
+      [profileId, insertedAt],
+      IngestLineRowSchema
+    );
+
+    const statements = ingestStatementsOf(rules, lines, insertedAt);
+
+    if (statements.length === 0) {
+      return 0;
+    }
+
+    const client = yield* SqliteClient;
+
+    const results = yield* Effect.mapError(
+      client.batch(statements),
+      storeFailed
+    );
+
+    return results.filter((result) => result.changes > 0).length;
+  });
+
 const syncProfile = (
   options: WiseD1SyncOptions,
   profile: WiseProfile,
@@ -987,6 +1029,10 @@ const syncProfile = (
       seenCursors.add(page.nextCursor);
 
       cursor = page.nextCursor;
+    }
+
+    if (tally.inserted > 0) {
+      yield* applyRulesToNewLines(stored.profileId, now);
     }
 
     for (const account of accounts) {
