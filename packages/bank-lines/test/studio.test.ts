@@ -570,8 +570,12 @@ describe("categorization studio over the migrated demo D1 book", () => {
           profileId: demoProfileId,
         });
 
+        const missingAliasId = yield* Schema.decodeEffect(AliasIdSchema)(
+          "alias-missing"
+        );
+
         const missing = yield* deleteAlias.handler({
-          aliasId: Schema.decodeSync(AliasIdSchema)("alias-missing"),
+          aliasId: missingAliasId,
           profileId: demoProfileId,
         });
 
