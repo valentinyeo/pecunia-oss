@@ -287,11 +287,16 @@ const sendFreeAgent = <A, E>(
   Effect.gen(function* executeFreeAgentRequest() {
     const http = yield* HttpClient.HttpClient;
 
-    const response = yield* http.execute(request).pipe(
-      Effect.mapError(() =>
-        backfillError("Unreachable", `FreeAgent ${step} failed: network error.`)
-      )
-    );
+    const response = yield* http
+      .execute(request)
+      .pipe(
+        Effect.mapError(() =>
+          backfillError(
+            "Unreachable",
+            `FreeAgent ${step} failed: network error.`
+          )
+        )
+      );
 
     if (response.status < 200 || response.status > 299) {
       return yield* backfillError(

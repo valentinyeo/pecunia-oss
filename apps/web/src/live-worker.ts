@@ -19,9 +19,7 @@ import {
   backfillFreeAgentAttachmentsToD1,
   FreeAgentBackfillError,
 } from "@pecunia/invoices/freeagent-backfill";
-import type {
-  FreeAgentBackfillSummary,
-} from "@pecunia/invoices/freeagent-backfill";
+import type { FreeAgentBackfillSummary } from "@pecunia/invoices/freeagent-backfill";
 import { syncFreeAgentToD1 } from "@pecunia/tax/d1";
 import type { FreeAgentD1SyncSummary } from "@pecunia/tax/d1";
 import {

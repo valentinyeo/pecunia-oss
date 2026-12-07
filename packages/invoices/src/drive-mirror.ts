@@ -210,14 +210,16 @@ const sendDrive = <A, E>(
   Effect.gen(function* executeDriveRequest() {
     const http = yield* HttpClient.HttpClient;
 
-    const response = yield* http.execute(request).pipe(
-      Effect.mapError(() =>
-        mirrorError(
-          "Unreachable",
-          `Google Drive ${step} failed: network error.`
+    const response = yield* http
+      .execute(request)
+      .pipe(
+        Effect.mapError(() =>
+          mirrorError(
+            "Unreachable",
+            `Google Drive ${step} failed: network error.`
+          )
         )
-      )
-    );
+      );
 
     if (response.status < 200 || response.status > 299) {
       return yield* mirrorError(

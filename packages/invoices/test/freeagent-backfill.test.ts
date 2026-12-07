@@ -191,25 +191,22 @@ const makeMockFreeAgent = () => {
 };
 
 describe("FreeAgent read-only attachment backfill", () => {
-  it(
-    "parses decimal strings into exact positive integer minor units without float math",
-    () => {
-      expect(parsePositiveMinorUnits("-42.50", "GBP")).toEqual({
-        currency: "GBP",
-        minor: 4250,
-      });
-      expect(parsePositiveMinorUnits("120.00", "gbp")).toEqual({
-        currency: "GBP",
-        minor: 12_000,
-      });
-      expect(parsePositiveMinorUnits("1000", "JPY")).toEqual({
-        currency: "JPY",
-        minor: 1000,
-      });
-      expect(parsePositiveMinorUnits("12.345", "GBP")).toBeNull();
-      expect(parsePositiveMinorUnits("0.00", "GBP")).toBeNull();
-    }
-  );
+  it("parses decimal strings into exact positive integer minor units without float math", () => {
+    expect(parsePositiveMinorUnits("-42.50", "GBP")).toEqual({
+      currency: "GBP",
+      minor: 4250,
+    });
+    expect(parsePositiveMinorUnits("120.00", "gbp")).toEqual({
+      currency: "GBP",
+      minor: 12_000,
+    });
+    expect(parsePositiveMinorUnits("1000", "JPY")).toEqual({
+      currency: "JPY",
+      minor: 1000,
+    });
+    expect(parsePositiveMinorUnits("12.345", "GBP")).toBeNull();
+    expect(parsePositiveMinorUnits("0.00", "GBP")).toBeNull();
+  });
 
   it.effect(
     "stays strictly read-only on FreeAgent, links unique matches, leaves ambiguous ones unlinked, and is idempotent",
