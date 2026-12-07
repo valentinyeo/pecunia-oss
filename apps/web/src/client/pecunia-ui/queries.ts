@@ -1758,6 +1758,7 @@ export class UploadInvoiceFileCommand extends Command.Service<UploadInvoiceFileC
               "Could not reach /app/invoices/upload. Reload and try again.",
           }),
           try: () =>
+            // @effect-diagnostics-next-line globalFetchInEffect:off -- browser upload posts directly to the same-origin Worker endpoint.
             globalThis.fetch("/app/invoices/upload", {
               body: JSON.stringify({
                 contentType:
