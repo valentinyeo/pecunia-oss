@@ -427,12 +427,14 @@ const renderDocumentViewer = ({
                   .children("No missing outgoing payments waiting for a PDF.")
           )
       : null,
-    h.div.class(sx(pecuniaUiStyles.panelBody)).children(
-      h.iframe
-        .attr("src", fileUrlOf(document.id))
-        .attr("title", document.originalFilename)
-        .class(sx(pecuniaUiStyles.pdfFrame))
-    )
+    h.div
+      .class(sx(pecuniaUiStyles.panelBody))
+      .children(
+        h.iframe
+          .attr("src", fileUrlOf(document.id))
+          .attr("title", document.originalFilename)
+          .class(sx(pecuniaUiStyles.pdfFrame))
+      )
   );
 };
 
@@ -454,16 +456,18 @@ const renderExceptionForm = ({
     .on("submit", InvoicesMessage.SubmittedException({ transactionId }))
     .children(
       h.h3.class(sx(pecuniaUiStyles.panelTitle)).children(heading),
-      h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-        quickExceptionReasons.map((reason) =>
-          h.button
-            .key(reason)
-            .attr("type", "button")
-            .class(sx(pecuniaUiStyles.button))
-            .on("click", InvoicesMessage.ClickedQuickReason({ reason }))
-            .children(reason)
-        )
-      ),
+      h.div
+        .class(sx(pecuniaUiStyles.actionRow))
+        .children(
+          quickExceptionReasons.map((reason) =>
+            h.button
+              .key(reason)
+              .attr("type", "button")
+              .class(sx(pecuniaUiStyles.button))
+              .on("click", InvoicesMessage.ClickedQuickReason({ reason }))
+              .children(reason)
+          )
+        ),
       h.label.class(sx(pecuniaUiStyles.field)).children(
         h.span
           .class(sx(pecuniaUiStyles.fieldLabel))
@@ -477,12 +481,14 @@ const renderExceptionForm = ({
             InvoicesMessage.UpdatedExceptionDraft({ value })
           )
       ),
-      h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-        h.button
-          .attr("type", "submit")
-          .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary))
-          .children("Save exception")
-      )
+      h.div
+        .class(sx(pecuniaUiStyles.actionRow))
+        .children(
+          h.button
+            .attr("type", "submit")
+            .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary))
+            .children("Save exception")
+        )
     );
 
 const renderUploadForPayment = (h: InvoicesHtml, row: InvoiceStatusRow) =>
@@ -550,19 +556,21 @@ const renderMissingOrExceptedPane = ({
     : null;
 
   return h.div.class(sx(pecuniaUiStyles.stackCol)).children(
-    h.div.class(sx(pecuniaUiStyles.panelHead)).children(
-      h.div.children(
-        h.h2.class(sx(pecuniaUiStyles.panelTitle)).children(row.merchant),
+    h.div
+      .class(sx(pecuniaUiStyles.panelHead))
+      .children(
+        h.div.children(
+          h.h2.class(sx(pecuniaUiStyles.panelTitle)).children(row.merchant),
+          h.span
+            .class(sx(pecuniaUiStyles.rowMeta))
+            .children(
+              `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
+            )
+        ),
         h.span
-          .class(sx(pecuniaUiStyles.rowMeta))
-          .children(
-            `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
-          )
+          .class(sx(statusPillStyleOf(row.status)))
+          .children(statusLabelOf(row.status))
       ),
-      h.span
-        .class(sx(statusPillStyleOf(row.status)))
-        .children(statusLabelOf(row.status))
-    ),
     h.div
       .class(sx(pecuniaUiStyles.panelBody, pecuniaUiStyles.stackCol))
       .children(
@@ -708,9 +716,7 @@ const renderLeftPane = ({
                       : formatDay(doc.documentDate)
                   )
               ),
-              h.span
-                .class(sx(pecuniaUiStyles.pillMuted))
-                .children("Unlinked")
+              h.span.class(sx(pecuniaUiStyles.pillMuted)).children("Unlinked")
             )
         );
       })
@@ -743,9 +749,7 @@ const renderLeftPane = ({
           )
           .children(
             h.div.children(
-              h.span
-                .class(sx(pecuniaUiStyles.rowTitle))
-                .children(row.merchant),
+              h.span.class(sx(pecuniaUiStyles.rowTitle)).children(row.merchant),
               h.span
                 .class(sx(pecuniaUiStyles.rowMeta))
                 .children(
@@ -1356,9 +1360,7 @@ export const InvoicesPage = Html.component({
               .class(sx(pecuniaUiStyles.feedback))
               .children(`Could not load invoices: ${String(cause)}`),
           onInitial: () =>
-            h.p
-              .class(sx(pecuniaUiStyles.muted))
-              .children("Loading invoices…"),
+            h.p.class(sx(pecuniaUiStyles.muted)).children("Loading invoices…"),
           onSuccess: () =>
             h.div.class(sx(pecuniaUiStyles.stack)).children(
               h.ul.class(sx(styles.cardGrid)).children(

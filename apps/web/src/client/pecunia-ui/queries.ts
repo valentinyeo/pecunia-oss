@@ -1664,8 +1664,9 @@ export class RecordInvoiceExceptionCommand extends Command.Service<RecordInvoice
             InvoiceTransactionIdSchema
           )(transactionId);
 
-          const decodedReason =
-            yield* Schema.decodeEffect(ExceptionReasonSchema)(reason);
+          const decodedReason = yield* Schema.decodeEffect(
+            ExceptionReasonSchema
+          )(reason);
 
           return yield* api.recordInvoiceException({
             profileId: decodedProfile,

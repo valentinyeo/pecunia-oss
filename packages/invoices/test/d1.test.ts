@@ -245,9 +245,8 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
         const savedFile = yield* saveInvoiceFile.handler({
           amount: Option.none(),
           contentType: "application/pdf",
-          documentDate: yield* Schema.decodeEffect(DateOnlySchema)(
-            "2025-11-03"
-          ),
+          documentDate:
+            yield* Schema.decodeEffect(DateOnlySchema)("2025-11-03"),
           documentType: "receipt",
           originalFilename: "demo-coffee-2025-11.pdf",
           profileId: demoProfileId,
@@ -267,9 +266,8 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
             {
               amount: Option.none(),
               contentType: "application/pdf",
-              documentDate: yield* Schema.decodeEffect(DateOnlySchema)(
-                "2024-12-01"
-              ),
+              documentDate:
+                yield* Schema.decodeEffect(DateOnlySchema)("2024-12-01"),
               documentType: "invoice",
               originalFilename: "demo-legacy-2024-12.pdf",
               r2Key: "archive/demo-legacy-2024-12.pdf",
@@ -299,9 +297,9 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
           profileId: demoProfileId,
         });
 
-        expect(
-          afterRemove.documents.some((doc) => doc.id === receiptId)
-        ).toBe(false);
+        expect(afterRemove.documents.some((doc) => doc.id === receiptId)).toBe(
+          false
+        );
       }).pipe(Effect.provide(demoD1Layer()))
   );
 });
