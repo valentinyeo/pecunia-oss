@@ -35,6 +35,16 @@
       "import": "./dist/demo.js",
       "default": "./dist/demo.js"
     },
+    "./drive-mirror": {
+      "types": "./src/drive-mirror.ts",
+      "import": "./dist/drive-mirror.js",
+      "default": "./dist/drive-mirror.js"
+    },
+    "./freeagent-backfill": {
+      "types": "./src/freeagent-backfill.ts",
+      "import": "./dist/freeagent-backfill.js",
+      "default": "./dist/freeagent-backfill.js"
+    },
     "./memory": {
       "types": "./src/memory.js",
       "import": "./dist/memory.js",

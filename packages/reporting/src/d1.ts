@@ -20,6 +20,7 @@ import {
   Schema,
 } from "effect";
 
+import { addDays, monthOfDate, ordinalOf, startOfMonth } from "./date.js";
 import { ReportSourceError } from "./errors.js";
 import type {
   AccountBalance,
@@ -32,13 +33,16 @@ import type {
 } from "./model.js";
 import {
   AccountBalanceSchema,
+  CancelledRebillSchema,
   CurrencyCodeSchema,
   DateOnlySchema,
   EntityProfileSchema,
   HoldingPositionSchema,
   RecurringChargeSchema,
+  StaleFeedAccountSchema,
 } from "./model.js";
 import { ReportSource } from "./source.js";
+import type { EntityComplianceSnapshot } from "./source.js";
 
 const ProfileCurrencyRowSchema = Schema.Struct({
   base_currency: CurrencyCodeSchema,
@@ -154,6 +158,32 @@ const ExchangeRateRowSchema = Schema.Struct({
   rate: Schema.Finite,
 });
 
+const MissingInvoicesCountRowSchema = Schema.Struct({
+  month_count: Schema.Int,
+  ninety_day_count: Schema.Int,
+});
+
+const CancelledRebillRowSchema = Schema.Struct({
+  amount_minor: Schema.Int,
+  currency: Schema.String,
+  merchant: Schema.String,
+  occurred_on: Schema.String,
+  profile_id: Schema.String,
+  subscription_id: Schema.String,
+});
+
+const StaleFeedRowSchema = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  last_synced_at: Schema.NullOr(Schema.Int),
+});
+
+const MS_PER_DAY = 86_400_000;
+
+const STALE_FEED_DAYS = 7;
+
+const MISSING_INVOICES_WINDOW_DAYS = 90;
+
 type ObligationRow = typeof ObligationRowSchema.Type;
 
 type TransactionRow = typeof TransactionRowSchema.Type;
@@ -168,6 +198,20 @@ const decodeProfile = Schema.decodeUnknownEffect(EntityProfileSchema);
 const decodeHolding = Schema.decodeUnknownEffect(HoldingPositionSchema);
 
 const decodeCharge = Schema.decodeUnknownEffect(RecurringChargeSchema);
+
+const decodeCancelledRebill = Schema.decodeUnknownEffect(CancelledRebillSchema);
+
+const decodeStaleFeedAccount = Schema.decodeUnknownEffect(
+  StaleFeedAccountSchema
+);
+
+const daysSinceSyncOf = (
+  todayEndMs: number,
+  lastSyncedAt: number | null
+): number | null =>
+  lastSyncedAt === null
+    ? null
+    : Math.max(0, Math.floor((todayEndMs - lastSyncedAt) / MS_PER_DAY));
 
 const holdingWireOf = (row: HoldingRow) => ({
   costBasis: moneyWireOf(row.cost_basis_currency, row.cost_basis_minor),
@@ -343,6 +387,7 @@ export const d1ReportSourceLayer = (
     Effect.gen(function* makeD1ReportSource() {
       const sqlite = yield* SqliteClient;
       const rateCache = new Map<string, Rate>();
+      const resolveToday = todayOf(options);
 
       const refreshRates = sqlite
         .query(
@@ -795,10 +840,131 @@ export const d1ReportSourceLayer = (
             )
           );
 
+      const compliance = (
+        profileId: ProfileId
+      ): Effect.Effect<EntityComplianceSnapshot, ReportSourceError> =>
+        Effect.gen(function* loadCompliance() {
+          const today = yield* resolveToday();
+          const monthStart = startOfMonth(monthOfDate(today));
+          const ninetyDaysAgo = addDays(today, -MISSING_INVOICES_WINDOW_DAYS);
+          const todayStartMs = ordinalOf(today) * MS_PER_DAY;
+          const todayEndMs = (ordinalOf(today) + 1) * MS_PER_DAY;
+          const sevenDaysAgoMs = todayStartMs - STALE_FEED_DAYS * MS_PER_DAY;
+
+          const missingRows = yield* sqlite
+            .query(
+              `SELECT
+                 COALESCE(SUM(CASE WHEN t.value_date >= ? THEN 1 ELSE 0 END), 0) AS month_count,
+                 COUNT(*) AS ninety_day_count
+               FROM transactions t
+               WHERE t.profile_id = ?
+                 AND t.status = 'posted'
+                 AND t.direction = 'out'
+                 AND t.value_date >= ?
+                 AND NOT EXISTS (
+                   SELECT 1 FROM invoice_documents d
+                   WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id
+                 )
+                 AND NOT EXISTS (
+                   SELECT 1 FROM invoice_exceptions e
+                   WHERE e.profile_id = t.profile_id AND e.transaction_id = t.id
+                 )`,
+              [monthStart, profileId, ninetyDaysAgo],
+              MissingInvoicesCountRowSchema
+            )
+            .pipe(Effect.mapError(sourceFailed("count missing invoices")));
+
+          const missing = missingRows.at(0);
+
+          const rebillRows = yield* sqlite
+            .query(
+              `SELECT
+                 t.source_minor AS amount_minor,
+                 t.source_currency AS currency,
+                 p.name AS merchant,
+                 t.value_date AS occurred_on,
+                 t.profile_id AS profile_id,
+                 s.id AS subscription_id
+               FROM transactions t
+               INNER JOIN subscriptions s
+                 ON s.profile_id = t.profile_id
+                 AND s.payee_id = t.payee_id
+                 AND s.status = 'cancelled'
+               INNER JOIN payees p
+                 ON p.profile_id = s.profile_id
+                 AND p.id = s.payee_id
+               WHERE t.profile_id = ?
+                 AND t.status = 'posted'
+                 AND t.direction = 'out'
+                 AND t.occurred_at > s.status_changed_at
+               ORDER BY t.occurred_at DESC, t.id ASC
+               LIMIT 10`,
+              [profileId],
+              CancelledRebillRowSchema
+            )
+            .pipe(
+              Effect.mapError(
+                sourceFailed("read cancelled subscription re-bills")
+              )
+            );
+
+          const cancelledRebills = yield* pipe(
+            rebillRows,
+            Effect.forEach((row) =>
+              decodeCancelledRebill({
+                amountMinor: row.amount_minor,
+                currency: row.currency,
+                merchant: row.merchant,
+                occurredOn: row.occurred_on,
+                profileId: row.profile_id,
+                subscriptionId: row.subscription_id,
+              }).pipe(
+                Effect.mapError(
+                  decodeFailed(`cancelled re-bill ${row.subscription_id}`)
+                )
+              )
+            )
+          );
+
+          const staleRows = yield* sqlite
+            .query(
+              `SELECT id, label, last_synced_at
+               FROM provider_accounts
+               WHERE profile_id = ?
+                 AND archived_at IS NULL
+                 AND kind = 'bank'
+                 AND (last_synced_at IS NULL OR last_synced_at < ?)
+               ORDER BY label ASC, id ASC`,
+              [profileId, sevenDaysAgoMs],
+              StaleFeedRowSchema
+            )
+            .pipe(Effect.mapError(sourceFailed("read stale bank feeds")));
+
+          const staleAccounts = yield* pipe(
+            staleRows,
+            Effect.forEach((row) =>
+              decodeStaleFeedAccount({
+                accountId: row.id,
+                daysSinceSync: daysSinceSyncOf(todayEndMs, row.last_synced_at),
+                label: row.label,
+                profileId,
+              }).pipe(Effect.mapError(decodeFailed(`stale feed ${row.id}`)))
+            )
+          );
+
+          return {
+            cancelledRebills,
+            missingInvoices90dCount: missing?.ninety_day_count ?? 0,
+            missingInvoicesMonthCount: missing?.month_count ?? 0,
+            staleAccounts,
+          };
+        });
+
       return {
         accounts,
         baseCurrency,
         categories,
+        compliance,
         holdings,
         obligations,
         payees,
@@ -806,7 +972,7 @@ export const d1ReportSourceLayer = (
         rates: () => (query) =>
           Option.fromNullishOr(rateCache.get(rateKey(query.from, query.to))),
         recurring,
-        today: todayOf(options),
+        today: resolveToday,
         transactions,
       };
     })

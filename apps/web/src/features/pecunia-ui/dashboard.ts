@@ -15,6 +15,7 @@ import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { dailyBarChart, horizontalShareBar, paletteColor } from "./charts.js";
 import {
+  complianceWatchdogs,
   controlRoomGrid,
   controlRoomPending,
   controlRoomStrip,
@@ -542,7 +543,8 @@ export const DashboardPage = Html.component({
                     weeklyPulse(h, room),
                     controlRoomGrid(h, room, (profileId) =>
                       DashboardMessage.ClickedScope({ profileId })
-                    )
+                    ),
+                    complianceWatchdogs(h, room)
                   ),
               }),
               h.div

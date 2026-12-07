@@ -11,13 +11,22 @@ import type { Effect } from "effect";
 import type { ReportSourceError } from "./errors.js";
 import type {
   AccountBalance,
+  CancelledRebill,
   CurrencyCode,
   DateOnly,
   EntityProfile,
   HoldingPosition,
   ProfileId,
   RecurringCharge,
+  StaleFeedAccount,
 } from "./model.js";
+
+export interface EntityComplianceSnapshot {
+  readonly cancelledRebills: readonly CancelledRebill[];
+  readonly missingInvoices90dCount: number;
+  readonly missingInvoicesMonthCount: number;
+  readonly staleAccounts: readonly StaleFeedAccount[];
+}
 
 export class ReportSource extends Context.Service<
   ReportSource,
@@ -31,6 +40,9 @@ export class ReportSource extends Context.Service<
     readonly categories: (
       profileId: ProfileId
     ) => Effect.Effect<readonly Category[], ReportSourceError>;
+    readonly compliance?: (
+      profileId: ProfileId
+    ) => Effect.Effect<EntityComplianceSnapshot, ReportSourceError>;
     readonly holdings: (
       profileId: ProfileId
     ) => Effect.Effect<readonly HoldingPosition[], ReportSourceError>;

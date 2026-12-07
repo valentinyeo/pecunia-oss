@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { CurrentPerson } from "@pecunia/access";
 import { openDemoSqliteLayer } from "@pecunia/database/node-sqlite";
+import { SqliteClient } from "@pecunia/database/sqlite-client";
 import { Effect, Layer, Option, Predicate, Schema } from "effect";
 
 import {
@@ -37,12 +38,9 @@ import { InvoiceService } from "../src/service.js";
 
 const demoD1Layer = () =>
   Layer.mergeAll(
-    InvoiceService.layer.pipe(
-      Layer.provide(d1InvoiceStoreLayer),
-      Layer.provide(openDemoSqliteLayer())
-    ),
+    InvoiceService.layer.pipe(Layer.provide(d1InvoiceStoreLayer)),
     Layer.succeed(CurrentPerson, demoPerson)
-  );
+  ).pipe(Layer.provideMerge(openDemoSqliteLayer()));
 
 describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
   it.effect(
@@ -300,6 +298,48 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
         expect(afterRemove.documents.some((doc) => doc.id === receiptId)).toBe(
           false
         );
+      }).pipe(Effect.provide(demoD1Layer()))
+  );
+
+  it.effect(
+    "decodes legacy invoice_sources rows with blank portal_url, login_hint, and notes as Option.none()",
+    () =>
+      Effect.gen(function* testLegacyBlankSourceColumns() {
+        const client = yield* SqliteClient;
+
+        yield* client.execute(
+          "INSERT INTO invoice_sources (id, profile_id, vendor_payee_id, pattern, retrieval_portal, retrieval_email, retrieval_bookkeeper, retrieval_two_factor, portal_url, login_hint, notes, created_at, updated_at) VALUES (?, ?, NULL, ?, 1, 0, 0, 0, '', '', '   ', ?, ?)",
+          [
+            "src-legacy-blank-1",
+            demoProfileId,
+            "Demo Legacy Blank Vendor",
+            1_740_000_000_000,
+            1_740_000_000_000,
+          ]
+        );
+
+        const sources = yield* readInvoiceSources.handler({
+          profileId: demoProfileId,
+        });
+
+        const legacy = sources.sources.find(
+          (source) => source.id === "src-legacy-blank-1"
+        );
+
+        expect(legacy).toBeDefined();
+
+        if (legacy !== undefined) {
+          expect(Option.isNone(legacy.portalUrl)).toBe(true);
+          expect(Option.isNone(legacy.loginHint)).toBe(true);
+          expect(Option.isNone(legacy.notes)).toBe(true);
+        }
+
+        const status = yield* listInvoiceStatus.handler({
+          month: Option.none(),
+          profileId: demoProfileId,
+        });
+
+        expect(status.rows).toHaveLength(8);
       }).pipe(Effect.provide(demoD1Layer()))
   );
 });

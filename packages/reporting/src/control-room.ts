@@ -1,5 +1,5 @@
-import type { RateLookup } from "@pecunia/core/model";
-import { Effect, Predicate } from "effect";
+import type { RateLookup, TaxObligation } from "@pecunia/core/model";
+import { Effect, Option, Predicate, Schema } from "effect";
 
 import { convertedOf, totalBalanceOf } from "./balance.js";
 import type { BalanceFailure } from "./balance.js";
@@ -7,6 +7,7 @@ import { categoryRowsOf } from "./categories.js";
 import type { CategoryTree } from "./categories.js";
 import {
   addDays,
+  boundOf,
   monthBound,
   monthLength,
   monthOfDate,
@@ -18,9 +19,12 @@ import { flowsIn, totalsOf } from "./flows.js";
 import type { Flow } from "./flows.js";
 import type {
   AccountBalance,
+  BankFeedsWatchdog,
   Bound,
+  CancelledRebill,
   CategoryId,
   ChargeFrequency,
+  ComplianceWatchdogs,
   ControlRoom,
   CurrencyCode,
   DateOnly,
@@ -29,6 +33,7 @@ import type {
   HoldingPosition,
   InboxCounts,
   MinorUnits,
+  MissingInvoicesWatchdog,
   Money,
   Period,
   ProfileId,
@@ -36,14 +41,19 @@ import type {
   RecurringDrain,
   SavingsRate,
   SpendMover,
+  StaleFeedAccount,
+  VatThresholdWatchdog,
+  WatchdogSeverity,
   YearMonth,
 } from "./model.js";
+import { CurrencyCodeSchema } from "./model.js";
 import {
   compareText,
   minorOrOverflow,
   moneyOf,
   roundHalfAwayFromZero,
 } from "./money.js";
+import type { EntityComplianceSnapshot } from "./source.js";
 
 export const BASELINE_MONTHS = 3;
 
@@ -55,6 +65,19 @@ const BASIS_POINTS = 10_000n;
 
 const MONTHS_IN_YEAR = 12n;
 
+const UK_VAT_THRESHOLD_MINOR = 9_000_000n;
+
+const MAX_CANCELLED_REBILLS = 10;
+
+const gbpCurrency = Schema.decodeSync(CurrencyCodeSchema)("GBP");
+
+const emptyCompliance: EntityComplianceSnapshot = {
+  cancelledRebills: [],
+  missingInvoices90dCount: 0,
+  missingInvoicesMonthCount: 0,
+  staleAccounts: [],
+};
+
 const chargesPerYear: Readonly<Record<ChargeFrequency, bigint>> = {
   annual: 1n,
   monthly: 12n,
@@ -65,9 +88,11 @@ const chargesPerYear: Readonly<Record<ChargeFrequency, bigint>> = {
 export interface EntityBook {
   readonly accounts: readonly AccountBalance[];
   readonly charges: readonly RecurringCharge[];
+  readonly compliance?: EntityComplianceSnapshot | undefined;
   readonly currency: CurrencyCode;
   readonly flows: readonly Flow[];
   readonly holdings: readonly HoldingPosition[];
+  readonly obligations?: readonly TaxObligation[] | undefined;
   readonly profile: EntityProfile;
   readonly profileId: ProfileId;
   readonly rates: RateLookup;
@@ -79,11 +104,15 @@ export interface EntitySummary {
   readonly baselineIncomeMinor: MinorUnits;
   readonly baselineSpendMinor: MinorUnits;
   readonly card: EntityCard;
+  readonly compliance?: EntityComplianceSnapshot | undefined;
   readonly holdingCount: number;
   readonly inbox: InboxCounts;
   readonly monthSpendMinor: MinorUnits;
   readonly movers: readonly SpendMover[];
+  readonly obligations?: readonly TaxObligation[] | undefined;
   readonly recurring: RecurringDrain;
+  readonly rolling12mGbpMinor?: Option.Option<MinorUnits> | undefined;
+  readonly rolling12mRoomMinor?: MinorUnits | undefined;
   readonly unpricedCount: number;
 }
 
@@ -389,6 +418,35 @@ export const entityOf = (
     const income = BigInt(incomeMinor);
     const spend = BigInt(spendMinor);
 
+    const rollingTotals = yield* totalsOf(
+      flowsIn(book.flows, boundOf(addDays(book.today, -364), book.today)),
+      book.currency
+    );
+
+    const rollingRaw =
+      BigInt(rollingTotals.incomeMinor) + BigInt(rollingTotals.otherInMinor);
+
+    const rolling12mRoomMinor = yield* inCurrency(
+      book,
+      currency,
+      rollingRaw,
+      "rolling 12-month turnover"
+    );
+
+    const rollingBookMinor = yield* minorOrOverflow(
+      rollingRaw,
+      "rolling 12-month turnover"
+    );
+
+    const rolling12mGbpMinor = yield* convertedOf(
+      moneyOf(book.currency, rollingBookMinor),
+      gbpCurrency,
+      book.rates
+    ).pipe(
+      Effect.map((converted) => converted.minor),
+      Effect.option
+    );
+
     return {
       baselineIncomeMinor: yield* inCurrency(
         book,
@@ -415,6 +473,7 @@ export const entityOf = (
         savingsRateBps: savingsRateOf(income, spend),
         spendMinor,
       },
+      compliance: book.compliance ?? emptyCompliance,
       holdingCount: invested.holdingCount,
       inbox,
       monthSpendMinor: yield* inCurrency(
@@ -424,7 +483,10 @@ export const entityOf = (
         "spend this month"
       ),
       movers: yield* spendMoversOf(book, currency),
+      obligations: book.obligations ?? [],
       recurring,
+      rolling12mGbpMinor,
+      rolling12mRoomMinor,
       unpricedCount: invested.unpricedCount,
     };
   });
@@ -446,6 +508,179 @@ const byDeltaDescending = (left: SpendMover, right: SpendMover): number => {
 
   return compareText(left.categoryName, right.categoryName);
 };
+
+const vatStatusOf = (percent: number): WatchdogSeverity => {
+  if (percent >= 100) {
+    return "alert";
+  }
+
+  if (percent >= 80) {
+    return "warning";
+  }
+
+  return "ok";
+};
+
+const vatWatchdogOf = (
+  entities: readonly EntitySummary[],
+  currency: CurrencyCode
+): Effect.Effect<VatThresholdWatchdog, ReportOverflow> =>
+  Effect.gen(function* computeVatWatchdog() {
+    const business = entities.filter(
+      (entity) => entity.card.kind === "business"
+    );
+
+    const allHaveGbp = business.every((entity) =>
+      Option.isSome(entity.rolling12mGbpMinor ?? Option.none())
+    );
+
+    let rolling = 0n;
+
+    for (const entity of business) {
+      if (allHaveGbp) {
+        const gbpAmount = entity.rolling12mGbpMinor ?? Option.none();
+
+        if (Option.isSome(gbpAmount)) {
+          rolling += BigInt(gbpAmount.value);
+        }
+      } else {
+        rolling += BigInt(entity.rolling12mRoomMinor ?? 0);
+      }
+    }
+
+    const clamped = rolling < 0n ? 0n : rolling;
+
+    const percentOfThreshold = Number(
+      (clamped * 100n) / UK_VAT_THRESHOLD_MINOR
+    );
+
+    return {
+      currency: allHaveGbp ? gbpCurrency : currency,
+      percentOfThreshold,
+      rolling12mIncomeMinor: yield* minorOrOverflow(
+        clamped,
+        "rolling 12-month turnover"
+      ),
+      status: vatStatusOf(percentOfThreshold),
+      thresholdMinor: yield* minorOrOverflow(
+        UK_VAT_THRESHOLD_MINOR,
+        "UK VAT threshold"
+      ),
+    };
+  });
+
+const missingInvoicesWatchdogOf = (
+  entities: readonly EntitySummary[]
+): MissingInvoicesWatchdog => {
+  const business = entities.filter((entity) => entity.card.kind === "business");
+  const scope = business.length > 0 ? business : entities;
+
+  let currentMonthCount = 0;
+  let last90DaysCount = 0;
+
+  for (const entity of scope) {
+    const snapshot = entity.compliance ?? emptyCompliance;
+
+    currentMonthCount += snapshot.missingInvoicesMonthCount;
+    last90DaysCount += snapshot.missingInvoices90dCount;
+  }
+
+  return {
+    currentMonthCount,
+    last90DaysCount,
+    status: currentMonthCount > 0 || last90DaysCount > 0 ? "warning" : "ok",
+  };
+};
+
+const byRebillNewest = (
+  left: CancelledRebill,
+  right: CancelledRebill
+): number => {
+  if (left.occurredOn !== right.occurredOn) {
+    return compareText(right.occurredOn, left.occurredOn);
+  }
+
+  return compareText(left.subscriptionId, right.subscriptionId);
+};
+
+const cancelledRebillsOf = (
+  entities: readonly EntitySummary[]
+): readonly CancelledRebill[] => {
+  const rebills: CancelledRebill[] = [];
+
+  for (const entity of entities) {
+    const snapshot = entity.compliance ?? emptyCompliance;
+
+    for (const item of snapshot.cancelledRebills) {
+      rebills.push(item);
+    }
+  }
+
+  return rebills.toSorted(byRebillNewest).slice(0, MAX_CANCELLED_REBILLS);
+};
+
+const byStaleAccount = (
+  left: StaleFeedAccount,
+  right: StaleFeedAccount
+): number => {
+  const labelOrder = compareText(left.label, right.label);
+
+  return labelOrder === 0
+    ? compareText(left.accountId, right.accountId)
+    : labelOrder;
+};
+
+const bankFeedsWatchdogOf = (
+  entities: readonly EntitySummary[]
+): BankFeedsWatchdog => {
+  const staleAccounts: StaleFeedAccount[] = [];
+  let upcomingObligationsCount = 0;
+  let nextObligationDueOn: DateOnly | null = null;
+
+  for (const entity of entities) {
+    const snapshot = entity.compliance ?? emptyCompliance;
+
+    for (const account of snapshot.staleAccounts) {
+      staleAccounts.push(account);
+    }
+
+    for (const obligation of entity.obligations ?? []) {
+      if (Predicate.isTagged(obligation.status, "Estimated")) {
+        upcomingObligationsCount += 1;
+
+        if (
+          nextObligationDueOn === null ||
+          obligation.dueOn < nextObligationDueOn
+        ) {
+          nextObligationDueOn = obligation.dueOn;
+        }
+      }
+    }
+  }
+
+  const sorted = staleAccounts.toSorted(byStaleAccount);
+
+  return {
+    nextObligationDueOn,
+    staleAccounts: sorted,
+    staleCount: sorted.length,
+    status: sorted.length > 0 ? "warning" : "ok",
+    upcomingObligationsCount,
+  };
+};
+
+const watchdogsOf = (
+  entities: readonly EntitySummary[],
+  currency: CurrencyCode
+): Effect.Effect<ComplianceWatchdogs, ReportOverflow> =>
+  Effect.gen(function* buildWatchdogs() {
+    return {
+      bankFeeds: bankFeedsWatchdogOf(entities),
+      cancelledRebills: cancelledRebillsOf(entities),
+      missingInvoices: missingInvoicesWatchdogOf(entities),
+      vatThreshold: yield* vatWatchdogOf(entities, currency),
+    };
+  });
 
 export interface ControlRoomInput {
   readonly currency: CurrencyCode;
@@ -570,5 +805,6 @@ export const controlRoomOf = (
       unpricedCount: Number(
         totalOf(entities.map((entity) => entity.unpricedCount))
       ),
+      watchdogs: yield* watchdogsOf(entities, input.currency),
     };
   });

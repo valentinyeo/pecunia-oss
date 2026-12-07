@@ -120,8 +120,10 @@ export {
 export {
   AccountBalanceSchema,
   AccountKindSchema,
+  BankFeedsWatchdogSchema,
   BoundSchema,
   BurnPaceSchema,
+  CancelledRebillSchema,
   CategoryPaymentsSchema,
   CategoryReferenceSchema,
   CategoryReportSchema,
@@ -130,6 +132,7 @@ export {
   ChargeStatusSchema,
   ClientIncomeSchema,
   ClientRecordSchema,
+  ComplianceWatchdogsSchema,
   ControlRoomRequestSchema,
   ControlRoomSchema,
   CurrencyCodeSchema,
@@ -148,6 +151,7 @@ export {
   IncomeSummarySchema,
   MerchantSpendSchema,
   MinorUnitsSchema,
+  MissingInvoicesWatchdogSchema,
   MoneySchema,
   MonthListSchema,
   MonthStatementSchema,
@@ -171,8 +175,11 @@ export {
   SpendingSummarySchema,
   SpendSplitSchema,
   StackedMonthSchema,
+  StaleFeedAccountSchema,
   TimestampSchema,
   TotalsSchema,
+  VatThresholdWatchdogSchema,
+  WatchdogSeveritySchema,
   YearMonthSchema,
 } from "./model.js";
 
@@ -180,8 +187,10 @@ export type {
   AccountBalance,
   AccountKind,
   BalanceRow,
+  BankFeedsWatchdog,
   Bound,
   BurnPace,
+  CancelledRebill,
   CategoryId,
   CategoryPayments,
   CategoryReference,
@@ -192,6 +201,7 @@ export type {
   ClientIncome,
   ClientMonth,
   ClientRecord,
+  ComplianceWatchdogs,
   ControlRoom,
   ControlRoomRequest,
   CurrencyCode,
@@ -211,6 +221,7 @@ export type {
   IncomeSummary,
   MerchantSpend,
   MinorUnits,
+  MissingInvoicesWatchdog,
   Money,
   MonthList,
   MonthStatement,
@@ -235,14 +246,19 @@ export type {
   SpendingType,
   SpendSplit,
   StackedMonth,
+  StaleFeedAccount,
   Timestamp,
   TotalBalance,
   Totals,
   TransactionId,
+  VatThresholdWatchdog,
+  WatchdogSeverity,
   YearMonth,
 } from "./model.js";
 
 export { ReportSource } from "./source.js";
+
+export type { EntityComplianceSnapshot } from "./source.js";
 
 export { readScopeOf, ReadScopeSchema } from "./scope.js";
 

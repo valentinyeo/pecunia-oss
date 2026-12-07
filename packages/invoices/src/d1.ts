@@ -125,10 +125,10 @@ type ExceptionRow = typeof ExceptionRowSchema.Type;
 
 const SourceRowSchema = Schema.Struct({
   id: InvoiceSourceIdSchema,
-  login_hint: Schema.NullOr(LoginHintSchema),
-  notes: Schema.NullOr(SourceNotesSchema),
+  login_hint: Schema.NullOr(Schema.String),
+  notes: Schema.NullOr(Schema.String),
   pattern: SourcePatternSchema,
-  portal_url: Schema.NullOr(PortalUrlSchema),
+  portal_url: Schema.NullOr(Schema.String),
   profile_id: ProfileIdSchema,
   retrieval_bookkeeper: Schema.Int,
   retrieval_email: Schema.Int,
@@ -180,6 +180,16 @@ const decodeFailed =
       operation,
       `Stored ${context} failed validation: ${cause.message}`
     );
+
+const nonBlankOrNull = (value: string | null): string | null => {
+  if (value === null) {
+    return null;
+  }
+
+  const trimmed = value.trim();
+
+  return trimmed.length > 0 ? trimmed : null;
+};
 
 const merchantOf = (row: TransactionRow): string => {
   const candidate =
@@ -336,7 +346,7 @@ const toDocument = (
       sha256: row.sha256,
       sizeBytes: row.size_bytes,
       source: row.source,
-      sourceRef: Option.fromNullishOr(row.source_ref),
+      sourceRef: Option.fromNullishOr(nonBlankOrNull(row.source_ref)),
       transactionId: Option.fromNullishOr(row.transaction_id),
       vendorPayeeId: Option.fromNullishOr(row.vendor_payee_id),
     };
@@ -363,21 +373,63 @@ const toException = (row: ExceptionRow): InvoiceException => ({
   transactionId: row.transaction_id,
 });
 
-const toSource = (row: SourceRow): InvoiceSource => ({
-  id: row.id,
-  loginHint: Option.fromNullishOr(row.login_hint),
-  notes: Option.fromNullishOr(row.notes),
-  pattern: row.pattern,
-  portalUrl: Option.fromNullishOr(row.portal_url),
-  profileId: row.profile_id,
-  retrieval: {
-    bookkeeper: row.retrieval_bookkeeper === 1,
-    email: row.retrieval_email === 1,
-    portal: row.retrieval_portal === 1,
-    twoFactor: row.retrieval_two_factor === 1,
-  },
-  vendorPayeeId: Option.fromNullishOr(row.vendor_payee_id),
-});
+const toSource = (
+  row: SourceRow
+): Effect.Effect<InvoiceSource, InvoiceStoreError> =>
+  Effect.gen(function* decodeSourceRow() {
+    const rawLoginHint = nonBlankOrNull(row.login_hint);
+    const rawNotes = nonBlankOrNull(row.notes);
+    const rawPortalUrl = nonBlankOrNull(row.portal_url);
+
+    const loginHint =
+      rawLoginHint === null
+        ? Option.none()
+        : Option.some(
+            yield* Schema.decodeEffect(LoginHintSchema)(rawLoginHint).pipe(
+              Effect.mapError(
+                decodeFailed("sources", `login hint on source ${row.id}`)
+              )
+            )
+          );
+
+    const notes =
+      rawNotes === null
+        ? Option.none()
+        : Option.some(
+            yield* Schema.decodeEffect(SourceNotesSchema)(rawNotes).pipe(
+              Effect.mapError(
+                decodeFailed("sources", `notes on source ${row.id}`)
+              )
+            )
+          );
+
+    const portalUrl =
+      rawPortalUrl === null
+        ? Option.none()
+        : Option.some(
+            yield* Schema.decodeEffect(PortalUrlSchema)(rawPortalUrl).pipe(
+              Effect.mapError(
+                decodeFailed("sources", `portal url on source ${row.id}`)
+              )
+            )
+          );
+
+    return {
+      id: row.id,
+      loginHint,
+      notes,
+      pattern: row.pattern,
+      portalUrl,
+      profileId: row.profile_id,
+      retrieval: {
+        bookkeeper: row.retrieval_bookkeeper === 1,
+        email: row.retrieval_email === 1,
+        portal: row.retrieval_portal === 1,
+        twoFactor: row.retrieval_two_factor === 1,
+      },
+      vendorPayeeId: Option.fromNullishOr(row.vendor_payee_id),
+    };
+  });
 
 interface ArchiveColumns {
   readonly archivedAt: number | null;
@@ -807,7 +859,13 @@ export const d1InvoiceStoreLayer = Layer.effect(
         )
         .pipe(Effect.mapError(sqlFailed("sources", "read invoice sources")));
 
-      return rows.map(toSource);
+      const decoded: InvoiceSource[] = [];
+
+      for (const row of rows) {
+        decoded.push(yield* toSource(row));
+      }
+
+      return decoded;
     });
 
     const saveSource = Effect.fn("D1InvoiceStore.saveSource")(

@@ -170,4 +170,32 @@ describe("live Worker", () => {
         });
       })
   );
+
+  it.effect(
+    "refuses to run Drive mirror or FreeAgent backfill without an Access token",
+    () =>
+      Effect.gen(function* rejectInvoiceSyncRoutes() {
+        const driveResponse = yield* send(
+          new Request(`${origin}/app/sync/invoices/drive`, { method: "POST" })
+        );
+
+        expect(driveResponse.status).toBe(401);
+        expect(yield* readErrorBody(driveResponse)).toEqual({
+          error: "Unauthenticated",
+          reason: "missing",
+        });
+
+        const backfillResponse = yield* send(
+          new Request(`${origin}/app/sync/invoices/freeagent-backfill`, {
+            method: "POST",
+          })
+        );
+
+        expect(backfillResponse.status).toBe(401);
+        expect(yield* readErrorBody(backfillResponse)).toEqual({
+          error: "Unauthenticated",
+          reason: "missing",
+        });
+      })
+  );
 });

@@ -10,6 +10,18 @@ import {
 import type { D1DatabaseLike } from "@pecunia/database/sqlite-client";
 import { refreshLivePricesInD1 } from "@pecunia/investments/d1";
 import type { LivePriceRefreshSummary } from "@pecunia/investments/d1";
+import {
+  DriveMirrorError,
+  mirrorInvoicesToDrive,
+} from "@pecunia/invoices/drive-mirror";
+import type { DriveMirrorSummary } from "@pecunia/invoices/drive-mirror";
+import {
+  backfillFreeAgentAttachmentsToD1,
+  FreeAgentBackfillError,
+} from "@pecunia/invoices/freeagent-backfill";
+import type {
+  FreeAgentBackfillSummary,
+} from "@pecunia/invoices/freeagent-backfill";
 import { syncFreeAgentToD1 } from "@pecunia/tax/d1";
 import type { FreeAgentD1SyncSummary } from "@pecunia/tax/d1";
 import {
@@ -52,6 +64,9 @@ interface LiveEnv {
   readonly FREEAGENT_CLIENT_ID?: string;
   readonly FREEAGENT_CLIENT_SECRET?: string;
   readonly FREEAGENT_REFRESH_TOKEN?: string;
+  readonly GOOGLE_DRIVE_CLIENT_ID?: string;
+  readonly GOOGLE_DRIVE_CLIENT_SECRET?: string;
+  readonly GOOGLE_DRIVE_REFRESH_TOKEN?: string;
   readonly INVOICES_BUCKET?: R2BucketLike;
   readonly OWNER_EMAILS?: string;
   readonly WISE_API_TOKEN?: string;
@@ -93,6 +108,9 @@ const LiveBindingsSchema = Schema.Struct({
   FREEAGENT_CLIENT_ID: Schema.optional(Schema.String),
   FREEAGENT_CLIENT_SECRET: Schema.optional(Schema.String),
   FREEAGENT_REFRESH_TOKEN: Schema.optional(Schema.String),
+  GOOGLE_DRIVE_CLIENT_ID: Schema.optional(Schema.String),
+  GOOGLE_DRIVE_CLIENT_SECRET: Schema.optional(Schema.String),
+  GOOGLE_DRIVE_REFRESH_TOKEN: Schema.optional(Schema.String),
   INVOICES_BUCKET: Schema.optional(Schema.declare<R2BucketLike>(isR2Bucket)),
   OWNER_EMAILS: Schema.optional(Schema.String),
   WISE_API_TOKEN: Schema.optional(Schema.String),
@@ -170,7 +188,7 @@ const wiseTokenOf = (bindings: LiveBindings): string | undefined => {
   return token.length > 0 ? token : undefined;
 };
 
-interface FreeAgentSecrets {
+interface OAuthSecrets {
   readonly clientId: string;
   readonly clientSecret: string;
   readonly refreshToken: string;
@@ -180,11 +198,23 @@ const secretOf = (value: string | undefined): string => value?.trim() ?? "";
 
 const freeAgentSecretsOf = (
   bindings: LiveBindings
-): FreeAgentSecrets | undefined => {
+): OAuthSecrets | undefined => {
   const secrets = {
     clientId: secretOf(bindings.FREEAGENT_CLIENT_ID),
     clientSecret: secretOf(bindings.FREEAGENT_CLIENT_SECRET),
     refreshToken: secretOf(bindings.FREEAGENT_REFRESH_TOKEN),
+  };
+
+  return Object.values(secrets).every((secret) => secret.length > 0)
+    ? secrets
+    : undefined;
+};
+
+const driveSecretsOf = (bindings: LiveBindings): OAuthSecrets | undefined => {
+  const secrets = {
+    clientId: secretOf(bindings.GOOGLE_DRIVE_CLIENT_ID),
+    clientSecret: secretOf(bindings.GOOGLE_DRIVE_CLIENT_SECRET),
+    refreshToken: secretOf(bindings.GOOGLE_DRIVE_REFRESH_TOKEN),
   };
 
   return Object.values(secrets).every((secret) => secret.length > 0)
@@ -235,11 +265,30 @@ interface InvoiceUploadBody {
 }
 
 type LiveJsonBody =
+  | DriveMirrorSummary
+  | FreeAgentBackfillSummary
   | FreeAgentD1SyncSummary
   | InvoiceUploadBody
   | LiveErrorBody
   | LivePriceRefreshSummary
   | SanitizedWiseSyncSummary;
+
+const DriveMirrorRequestSchema = Schema.Struct({
+  limit: Schema.optional(Schema.Int),
+  profileId: Schema.optional(Schema.NonEmptyString),
+});
+
+type DriveMirrorRequest = typeof DriveMirrorRequestSchema.Type;
+
+const FreeAgentBackfillRequestSchema = Schema.Struct({
+  fromDate: Schema.optional(
+    Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u))
+  ),
+  limit: Schema.optional(Schema.Int),
+  profileId: Schema.optional(Schema.NonEmptyString),
+});
+
+type FreeAgentBackfillRequest = typeof FreeAgentBackfillRequestSchema.Type;
 
 const MAX_INVOICE_UPLOAD_BYTES = 15_000_000;
 
@@ -321,7 +370,7 @@ const runPriceSync = (bindings: LiveBindings) =>
     )
   );
 
-const runFreeAgentSync = (bindings: LiveBindings, secrets: FreeAgentSecrets) =>
+const runFreeAgentSync = (bindings: LiveBindings, secrets: OAuthSecrets) =>
   syncFreeAgentToD1({
     config: {
       clientId: Redacted.make(secrets.clientId),
@@ -330,6 +379,94 @@ const runFreeAgentSync = (bindings: LiveBindings, secrets: FreeAgentSecrets) =>
     },
   }).pipe(
     Effect.map(sanitizedFreeAgentSummaryOf),
+    Effect.provide(
+      Layer.mergeAll(d1SqliteClientLayer(bindings.DB), FetchHttpClient.layer)
+    )
+  );
+
+const readR2ObjectBytes = (
+  bucket: R2BucketLike,
+  r2Key: string
+): Effect.Effect<Uint8Array | null, DriveMirrorError> =>
+  Effect.tryPromise({
+    catch: () =>
+      new DriveMirrorError({
+        message: "Could not read invoice object from R2.",
+        reason: "BucketReadFailed",
+      }),
+    try: () => bucket.get(r2Key),
+  }).pipe(
+    Effect.flatMap((object) =>
+      object === null
+        ? Effect.succeed(null)
+        : Effect.tryPromise({
+            catch: () =>
+              new DriveMirrorError({
+                message: "Could not buffer invoice object bytes from R2.",
+                reason: "BucketStreamFailed",
+              }),
+            try: () => new Response(object.body).arrayBuffer(),
+          }).pipe(Effect.map((buffer) => new Uint8Array(buffer)))
+    )
+  );
+
+const writeR2ObjectBytes = (
+  bucket: R2BucketLike,
+  r2Key: string,
+  bytes: Uint8Array,
+  contentType: string
+): Effect.Effect<void, FreeAgentBackfillError> =>
+  Effect.tryPromise({
+    catch: () =>
+      new FreeAgentBackfillError({
+        message: "Could not store invoice object in R2.",
+        reason: "BucketPutFailed",
+      }),
+    try: () =>
+      bucket.put(r2Key, bytes, {
+        httpMetadata: { contentType },
+      }),
+  }).pipe(Effect.asVoid);
+
+const runDriveMirror = (
+  bindings: LiveBindings,
+  bucket: R2BucketLike,
+  secrets: OAuthSecrets,
+  options: DriveMirrorRequest = {}
+) =>
+  mirrorInvoicesToDrive({
+    config: {
+      clientId: Redacted.make(secrets.clientId),
+      clientSecret: Redacted.make(secrets.clientSecret),
+      refreshToken: Redacted.make(secrets.refreshToken),
+    },
+    limit: options.limit,
+    profileId: options.profileId,
+    readObject: (r2Key) => readR2ObjectBytes(bucket, r2Key),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(d1SqliteClientLayer(bindings.DB), FetchHttpClient.layer)
+    )
+  );
+
+const runFreeAgentBackfill = (
+  bindings: LiveBindings,
+  bucket: R2BucketLike,
+  secrets: OAuthSecrets,
+  options: FreeAgentBackfillRequest = {}
+) =>
+  backfillFreeAgentAttachmentsToD1({
+    config: {
+      clientId: Redacted.make(secrets.clientId),
+      clientSecret: Redacted.make(secrets.clientSecret),
+      refreshToken: Redacted.make(secrets.refreshToken),
+    },
+    fromDate: options.fromDate,
+    limit: options.limit,
+    profileId: options.profileId,
+    writeObject: (r2Key, bytes, contentType) =>
+      writeR2ObjectBytes(bucket, r2Key, bytes, contentType),
+  }).pipe(
     Effect.provide(
       Layer.mergeAll(d1SqliteClientLayer(bindings.DB), FetchHttpClient.layer)
     )
@@ -458,6 +595,162 @@ const syncFreeAgentResponse = (
     }
 
     return jsonResponse(synced.success, 200);
+  });
+
+const parseOptionalDriveRequest = (
+  request: Request
+): Effect.Effect<DriveMirrorRequest, Response> =>
+  Effect.gen(function* readDriveRequest() {
+    const textResult = yield* Effect.tryPromise({
+      catch: () => "BodyReadFailed" as const,
+      try: () => request.text(),
+    }).pipe(Effect.result);
+
+    if (Result.isFailure(textResult)) {
+      return yield* Effect.fail(jsonResponse({ error: "InvalidRequest" }, 400));
+    }
+
+    const trimmed = textResult.success.trim();
+
+    if (trimmed.length === 0) {
+      return {};
+    }
+
+    const parsed = yield* Schema.decodeEffect(
+      Schema.fromJsonString(DriveMirrorRequestSchema)
+    )(trimmed).pipe(Effect.result);
+
+    if (Result.isFailure(parsed)) {
+      return yield* Effect.fail(jsonResponse({ error: "InvalidRequest" }, 400));
+    }
+
+    return parsed.success;
+  });
+
+const parseOptionalBackfillRequest = (
+  request: Request
+): Effect.Effect<FreeAgentBackfillRequest, Response> =>
+  Effect.gen(function* readBackfillRequest() {
+    const textResult = yield* Effect.tryPromise({
+      catch: () => "BodyReadFailed" as const,
+      try: () => request.text(),
+    }).pipe(Effect.result);
+
+    if (Result.isFailure(textResult)) {
+      return yield* Effect.fail(jsonResponse({ error: "InvalidRequest" }, 400));
+    }
+
+    const trimmed = textResult.success.trim();
+
+    if (trimmed.length === 0) {
+      return {};
+    }
+
+    const parsed = yield* Schema.decodeEffect(
+      Schema.fromJsonString(FreeAgentBackfillRequestSchema)
+    )(trimmed).pipe(Effect.result);
+
+    if (Result.isFailure(parsed)) {
+      return yield* Effect.fail(jsonResponse({ error: "InvalidRequest" }, 400));
+    }
+
+    return parsed.success;
+  });
+
+const syncDriveResponse = (
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> =>
+  Effect.gen(function* handleDriveSync() {
+    const refused = yield* accessRefusal(request, bindings);
+
+    if (Option.isSome(refused)) {
+      return refused.value;
+    }
+
+    const bucket = bindings.INVOICES_BUCKET;
+
+    if (bucket === undefined) {
+      return jsonResponse({ error: "InvoicesBucketNotConfigured" }, 503);
+    }
+
+    const secrets = driveSecretsOf(bindings);
+
+    if (secrets === undefined) {
+      return jsonResponse({ error: "DriveNotConfigured" }, 503);
+    }
+
+    const optionsResult = yield* parseOptionalDriveRequest(request).pipe(
+      Effect.result
+    );
+
+    if (Result.isFailure(optionsResult)) {
+      return optionsResult.failure;
+    }
+
+    const mirrored = yield* runDriveMirror(
+      bindings,
+      bucket,
+      secrets,
+      optionsResult.success
+    ).pipe(Effect.result);
+
+    if (Result.isFailure(mirrored)) {
+      return jsonResponse(
+        { error: mirrored.failure._tag, reason: mirrored.failure.reason },
+        502
+      );
+    }
+
+    return jsonResponse(mirrored.success, 200);
+  });
+
+const syncFreeAgentBackfillResponse = (
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> =>
+  Effect.gen(function* handleFreeAgentBackfill() {
+    const refused = yield* accessRefusal(request, bindings);
+
+    if (Option.isSome(refused)) {
+      return refused.value;
+    }
+
+    const bucket = bindings.INVOICES_BUCKET;
+
+    if (bucket === undefined) {
+      return jsonResponse({ error: "InvoicesBucketNotConfigured" }, 503);
+    }
+
+    const secrets = freeAgentSecretsOf(bindings);
+
+    if (secrets === undefined) {
+      return jsonResponse({ error: "FreeAgentNotConfigured" }, 503);
+    }
+
+    const optionsResult = yield* parseOptionalBackfillRequest(request).pipe(
+      Effect.result
+    );
+
+    if (Result.isFailure(optionsResult)) {
+      return optionsResult.failure;
+    }
+
+    const backfilled = yield* runFreeAgentBackfill(
+      bindings,
+      bucket,
+      secrets,
+      optionsResult.success
+    ).pipe(Effect.result);
+
+    if (Result.isFailure(backfilled)) {
+      return jsonResponse(
+        { error: backfilled.failure._tag, reason: backfilled.failure.reason },
+        502
+      );
+    }
+
+    return jsonResponse(backfilled.success, 200);
   });
 
 const invoiceFileResponse = (
@@ -813,6 +1106,50 @@ const scheduledPriceSync = (bindings: LiveBindings) =>
     Effect.asVoid
   );
 
+const scheduledDriveMirror = (
+  bindings: LiveBindings,
+  bucket: R2BucketLike,
+  secrets: OAuthSecrets
+) =>
+  runDriveMirror(bindings, bucket, secrets).pipe(
+    Effect.matchEffect({
+      onFailure: (failure) =>
+        Effect.logWarning("Scheduled Drive mirror failed", failure._tag),
+      onSuccess: (summary) =>
+        Effect.logInfo("Scheduled Drive mirror finished", summary.archived),
+    }),
+    Effect.exit,
+    Effect.asVoid
+  );
+
+const routePostSync = (
+  pathname: string,
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> | null => {
+  if (pathname === "/app/sync/wise") {
+    return syncWiseResponse(request, bindings);
+  }
+
+  if (pathname === "/app/sync/prices") {
+    return syncPricesResponse(request, bindings);
+  }
+
+  if (pathname === "/app/sync/freeagent") {
+    return syncFreeAgentResponse(request, bindings);
+  }
+
+  if (pathname === "/app/sync/invoices/drive") {
+    return syncDriveResponse(request, bindings);
+  }
+
+  if (pathname === "/app/sync/invoices/freeagent-backfill") {
+    return syncFreeAgentBackfillResponse(request, bindings);
+  }
+
+  return null;
+};
+
 export default {
   // @effect-diagnostics-next-line asyncFunction:off -- Cloudflare Worker fetch boundary returns a Promise.
   async fetch(request: Request, env: LiveEnv): Promise<Response> {
@@ -843,20 +1180,18 @@ export default {
       }
     }
 
-    if (url.pathname === "/app/sync/wise" && request.method === "POST") {
-      return await Effect.runPromise(syncWiseResponse(request, bindings));
-    }
+    if (request.method === "POST") {
+      const syncEffect = routePostSync(url.pathname, request, bindings);
 
-    if (url.pathname === "/app/sync/prices" && request.method === "POST") {
-      return await Effect.runPromise(syncPricesResponse(request, bindings));
-    }
+      if (syncEffect !== null) {
+        return await Effect.runPromise(syncEffect);
+      }
 
-    if (url.pathname === "/app/sync/freeagent" && request.method === "POST") {
-      return await Effect.runPromise(syncFreeAgentResponse(request, bindings));
-    }
-
-    if (url.pathname === "/app/invoices/upload" && request.method === "POST") {
-      return await Effect.runPromise(invoiceUploadResponse(request, bindings));
+      if (url.pathname === "/app/invoices/upload") {
+        return await Effect.runPromise(
+          invoiceUploadResponse(request, bindings)
+        );
+      }
     }
 
     const invoiceFileId = invoiceFileIdFrom(url.pathname);
@@ -887,10 +1222,17 @@ export default {
 
     const wiseToken = wiseTokenOf(bindings);
 
-    if (wiseToken === undefined) {
-      return;
+    if (wiseToken !== undefined) {
+      ctx.waitUntil(Effect.runPromise(scheduledWiseSync(bindings, wiseToken)));
     }
 
-    ctx.waitUntil(Effect.runPromise(scheduledWiseSync(bindings, wiseToken)));
+    const bucket = bindings.INVOICES_BUCKET;
+    const driveSecrets = driveSecretsOf(bindings);
+
+    if (bucket !== undefined && driveSecrets !== undefined) {
+      ctx.waitUntil(
+        Effect.runPromise(scheduledDriveMirror(bindings, bucket, driveSecrets))
+      );
+    }
   },
 };

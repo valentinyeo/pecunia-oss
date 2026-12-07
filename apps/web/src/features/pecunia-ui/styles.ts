@@ -839,6 +839,17 @@ export const pecuniaUiStyles = stylex.create({
     height: "640px",
     width: "100%",
   },
+  pillAlert: {
+    backgroundColor: workstation.warningBg,
+    borderRadius: "999px",
+    color: pecunia.negative,
+    display: "inline-block",
+    fontSize: "0.75rem",
+    fontWeight: 600,
+    paddingBlock: "0.1rem",
+    paddingInline: "0.5rem",
+    whiteSpace: "nowrap",
+  },
   pillInfo: {
     backgroundColor: pecunia.chartTrack,
     borderRadius: "999px",

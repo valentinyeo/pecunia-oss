@@ -48,6 +48,12 @@ jobs:
           PECUNIA_LIVE_ACCESS_CLIENT_ID: ${{ secrets.PECUNIA_LIVE_ACCESS_CLIENT_ID }}
           PECUNIA_LIVE_ACCESS_CLIENT_SECRET: ${{ secrets.PECUNIA_LIVE_ACCESS_CLIENT_SECRET }}
           PECUNIA_LIVE_R2_BUCKET: ${{ secrets.PECUNIA_LIVE_R2_BUCKET }}
+          PECUNIA_LIVE_FREEAGENT_CLIENT_ID: ${{ secrets.PECUNIA_LIVE_FREEAGENT_CLIENT_ID }}
+          PECUNIA_LIVE_FREEAGENT_CLIENT_SECRET: ${{ secrets.PECUNIA_LIVE_FREEAGENT_CLIENT_SECRET }}
+          PECUNIA_LIVE_FREEAGENT_REFRESH_TOKEN: ${{ secrets.PECUNIA_LIVE_FREEAGENT_REFRESH_TOKEN }}
+          PECUNIA_LIVE_GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.PECUNIA_LIVE_GOOGLE_DRIVE_CLIENT_ID }}
+          PECUNIA_LIVE_GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.PECUNIA_LIVE_GOOGLE_DRIVE_CLIENT_SECRET }}
+          PECUNIA_LIVE_GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.PECUNIA_LIVE_GOOGLE_DRIVE_REFRESH_TOKEN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$PECUNIA_LIVE_WORKER_NAME" ]; then
             echo "Private live deploy skipped: set the PECUNIA_LIVE_* repository secrets to deploy the private workspace." >> "$GITHUB_STEP_SUMMARY"
@@ -141,6 +147,24 @@ jobs:
           fi
           if [ -n "$PECUNIA_LIVE_OWNER_EMAILS" ]; then
             put_secret OWNER_EMAILS "$PECUNIA_LIVE_OWNER_EMAILS"
+          fi
+          if [ -n "$PECUNIA_LIVE_FREEAGENT_CLIENT_ID" ]; then
+            put_secret FREEAGENT_CLIENT_ID "$PECUNIA_LIVE_FREEAGENT_CLIENT_ID"
+          fi
+          if [ -n "$PECUNIA_LIVE_FREEAGENT_CLIENT_SECRET" ]; then
+            put_secret FREEAGENT_CLIENT_SECRET "$PECUNIA_LIVE_FREEAGENT_CLIENT_SECRET"
+          fi
+          if [ -n "$PECUNIA_LIVE_FREEAGENT_REFRESH_TOKEN" ]; then
+            put_secret FREEAGENT_REFRESH_TOKEN "$PECUNIA_LIVE_FREEAGENT_REFRESH_TOKEN"
+          fi
+          if [ -n "$PECUNIA_LIVE_GOOGLE_DRIVE_CLIENT_ID" ]; then
+            put_secret GOOGLE_DRIVE_CLIENT_ID "$PECUNIA_LIVE_GOOGLE_DRIVE_CLIENT_ID"
+          fi
+          if [ -n "$PECUNIA_LIVE_GOOGLE_DRIVE_CLIENT_SECRET" ]; then
+            put_secret GOOGLE_DRIVE_CLIENT_SECRET "$PECUNIA_LIVE_GOOGLE_DRIVE_CLIENT_SECRET"
+          fi
+          if [ -n "$PECUNIA_LIVE_GOOGLE_DRIVE_REFRESH_TOKEN" ]; then
+            put_secret GOOGLE_DRIVE_REFRESH_TOKEN "$PECUNIA_LIVE_GOOGLE_DRIVE_REFRESH_TOKEN"
           fi
           echo "Worker secrets uploaded."
 

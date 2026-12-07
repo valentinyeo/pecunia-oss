@@ -243,12 +243,19 @@ export class ReportService extends Context.Service<
       function* entityBookOf(scope: ReadScope) {
         const book = yield* load(scope);
 
+        const compliance =
+          source.compliance === undefined
+            ? undefined
+            : yield* source.compliance(scope.profileId);
+
         return {
           accounts: book.accounts,
           charges: yield* source.recurring(scope.profileId),
+          compliance,
           currency: book.currency,
           flows: book.flows,
           holdings: yield* source.holdings(scope.profileId),
+          obligations: book.obligations,
           profile: yield* source.profile(scope.profileId),
           profileId: scope.profileId,
           rates: ratesOf(scope),

@@ -1,10 +1,17 @@
 import type { Html } from "@effect/ui/html";
-import type { ControlRoom, EntityCard, SpendMover } from "@pecunia/reporting";
+import type {
+  ControlRoom,
+  EntityCard,
+  SpendMover,
+  WatchdogSeverity,
+} from "@pecunia/reporting";
 
 import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { sharePercentOf } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
+
+const invoicesHref = PecuniaRoute.print(PecuniaRoute.Invoices());
 
 const subscriptionsHref = PecuniaRoute.print(PecuniaRoute.Subscriptions());
 
@@ -462,3 +469,178 @@ export const controlRoomGrid = <Msg>(
   h.div
     .class(sx(pecuniaUiStyles.splitBot))
     .children(entityPanel(h, room, drillInto), leakPanel(h, room));
+
+const watchdogPill = <Msg>(h: Html.H<Msg>, status: WatchdogSeverity) => {
+  if (status === "alert") {
+    return h.span.class(sx(pecuniaUiStyles.pillAlert)).children("Alert");
+  }
+
+  if (status === "warning") {
+    return h.span.class(sx(pecuniaUiStyles.pillWarn)).children("Warning");
+  }
+
+  return h.span.class(sx(pecuniaUiStyles.pillOk)).children("OK");
+};
+
+const vatWatchdogRow = <Msg>(h: Html.H<Msg>, room: ControlRoom) => {
+  const { vatThreshold } = room.watchdogs;
+
+  const rolling = formatMinor(
+    vatThreshold.rolling12mIncomeMinor,
+    vatThreshold.currency
+  );
+
+  const limit = formatMinor(vatThreshold.thresholdMinor, vatThreshold.currency);
+
+  return h.li
+    .key("vat-threshold")
+    .class(sx(styles.accountRow))
+    .children(
+      h.span
+        .class(sx(styles.accountName))
+        .children(
+          h.span
+            .class(sx(pecuniaUiStyles.rowTitle))
+            .children("UK VAT threshold (rolling 12m)"),
+          h.span
+            .class(sx(pecuniaUiStyles.rowMeta))
+            .children(
+              `${rolling} of ${limit} (${vatThreshold.percentOfThreshold}%)`
+            )
+        ),
+      watchdogPill(h, vatThreshold.status)
+    );
+};
+
+const missingInvoicesRow = <Msg>(h: Html.H<Msg>, room: ControlRoom) => {
+  const { missingInvoices } = room.watchdogs;
+
+  return h.li
+    .key("missing-invoices")
+    .class(sx(styles.accountRow))
+    .children(
+      h.span
+        .class(sx(styles.accountName))
+        .children(
+          h.span
+            .class(sx(pecuniaUiStyles.rowTitle))
+            .children("Missing invoices"),
+          h.span
+            .class(sx(pecuniaUiStyles.rowMeta))
+            .children(
+              `${missingInvoices.currentMonthCount} this month · ${missingInvoices.last90DaysCount} in last 90d · `,
+              h.a
+                .attr("href", invoicesHref)
+                .class(sx(pecuniaUiStyles.headLink, styles.focus))
+                .children("Open invoice vault")
+            )
+        ),
+      watchdogPill(h, missingInvoices.status)
+    );
+};
+
+const cancelledRebillsRow = <Msg>(h: Html.H<Msg>, room: ControlRoom) => {
+  const { cancelledRebills } = room.watchdogs;
+  const latest = cancelledRebills.at(0);
+
+  if (latest === undefined) {
+    return h.li
+      .key("cancelled-rebills")
+      .class(sx(styles.accountRow))
+      .children(
+        h.span
+          .class(sx(styles.accountName))
+          .children(
+            h.span
+              .class(sx(pecuniaUiStyles.rowTitle))
+              .children("Cancelled subscription re-bills"),
+            h.span.class(sx(pecuniaUiStyles.rowMeta)).children("All clear")
+          ),
+        watchdogPill(h, "ok")
+      );
+  }
+
+  const amount = formatMinor(latest.amountMinor, latest.currency);
+
+  return h.li
+    .key("cancelled-rebills")
+    .class(sx(styles.accountRow))
+    .children(
+      h.span
+        .class(sx(styles.accountName))
+        .children(
+          h.span
+            .class(sx(pecuniaUiStyles.rowTitle))
+            .children("Cancelled subscription re-bills"),
+          h.span
+            .class(sx(pecuniaUiStyles.rowMeta))
+            .children(
+              `${cancelledRebills.length} detected · ${latest.merchant} ${amount} on ${latest.occurredOn} · `,
+              h.a
+                .attr("href", subscriptionsHref)
+                .class(sx(pecuniaUiStyles.headLink, styles.focus))
+                .children("Review subscriptions")
+            )
+        ),
+      watchdogPill(h, "alert")
+    );
+};
+
+const bankFeedsRow = <Msg>(h: Html.H<Msg>, room: ControlRoom) => {
+  const { bankFeeds } = room.watchdogs;
+
+  const feedSummary =
+    bankFeeds.staleCount === 0
+      ? "All feeds fresh"
+      : `${bankFeeds.staleCount} stale bank feed${bankFeeds.staleCount === 1 ? "" : "s"} (>7d)`;
+
+  const filingSummary =
+    bankFeeds.nextObligationDueOn === null
+      ? ""
+      : ` · Next filing due ${bankFeeds.nextObligationDueOn} (${bankFeeds.upcomingObligationsCount} open)`;
+
+  return h.li
+    .key("bank-feeds")
+    .class(sx(styles.accountRow))
+    .children(
+      h.span
+        .class(sx(styles.accountName))
+        .children(
+          h.span
+            .class(sx(pecuniaUiStyles.rowTitle))
+            .children("Bank feeds & filing deadlines"),
+          h.span
+            .class(sx(pecuniaUiStyles.rowMeta))
+            .children(`${feedSummary}${filingSummary}`)
+        ),
+      watchdogPill(h, bankFeeds.status)
+    );
+};
+
+export const complianceWatchdogs = <Msg>(h: Html.H<Msg>, room: ControlRoom) =>
+  h.div
+    .class(sx(pecuniaUiStyles.panel))
+    .children(
+      h.div
+        .class(sx(pecuniaUiStyles.panelHead))
+        .children(
+          h.h2
+            .class(sx(pecuniaUiStyles.panelTitle))
+            .children("Compliance watchdogs"),
+          h.span
+            .class(sx(pecuniaUiStyles.panelMeta))
+            .children("VAT threshold, invoices, re-bills & feeds")
+        ),
+      h.div
+        .class(sx(pecuniaUiStyles.panelBody))
+        .children(
+          h.ul
+            .class(sx(styles.accountList))
+            .children(
+              vatWatchdogRow(h, room),
+              missingInvoicesRow(h, room),
+              cancelledRebillsRow(h, room),
+              bankFeedsRow(h, room)
+            )
+        )
+    );

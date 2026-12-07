@@ -17,6 +17,14 @@ import type {
   RecurringCharge,
 } from "./model.js";
 import { ReportSource } from "./source.js";
+import type { EntityComplianceSnapshot } from "./source.js";
+
+const emptyCompliance: EntityComplianceSnapshot = {
+  cancelledRebills: [],
+  missingInvoices90dCount: 0,
+  missingInvoicesMonthCount: 0,
+  staleAccounts: [],
+};
 
 export interface MemoryRate {
   readonly from: CurrencyCode;
@@ -28,6 +36,7 @@ export interface MemoryReportBook {
   readonly accounts: readonly AccountBalance[];
   readonly baseCurrency: CurrencyCode;
   readonly categories: readonly Category[];
+  readonly compliance?: EntityComplianceSnapshot;
   readonly holdings?: readonly HoldingPosition[];
   readonly obligations: readonly TaxObligation[];
   readonly payees: readonly Payee[];
@@ -73,6 +82,8 @@ export const memoryReportSourceLayer = (seed: MemoryReportSeed) => {
     accounts: (profileId) => Effect.succeed(bookOf(profileId).accounts),
     baseCurrency: (profileId) => Effect.succeed(bookOf(profileId).baseCurrency),
     categories: (profileId) => Effect.succeed(bookOf(profileId).categories),
+    compliance: (profileId) =>
+      Effect.succeed(bookOf(profileId).compliance ?? emptyCompliance),
     holdings: (profileId) => Effect.succeed(bookOf(profileId).holdings ?? []),
     obligations: (profileId) => Effect.succeed(bookOf(profileId).obligations),
     payees: (profileId) => Effect.succeed(bookOf(profileId).payees),

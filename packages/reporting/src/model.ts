@@ -626,6 +626,71 @@ export const EntityCardSchema = Schema.Struct({
 
 export type EntityCard = typeof EntityCardSchema.Type;
 
+export const WatchdogSeveritySchema = Schema.Literals([
+  "alert",
+  "ok",
+  "warning",
+]);
+
+export type WatchdogSeverity = typeof WatchdogSeveritySchema.Type;
+
+export const VatThresholdWatchdogSchema = Schema.Struct({
+  currency: CurrencyCodeSchema,
+  percentOfThreshold: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  rolling12mIncomeMinor: MinorUnitsSchema,
+  status: WatchdogSeveritySchema,
+  thresholdMinor: MinorUnitsSchema,
+});
+
+export type VatThresholdWatchdog = typeof VatThresholdWatchdogSchema.Type;
+
+export const MissingInvoicesWatchdogSchema = Schema.Struct({
+  currentMonthCount: CountSchema,
+  last90DaysCount: CountSchema,
+  status: WatchdogSeveritySchema,
+});
+
+export type MissingInvoicesWatchdog = typeof MissingInvoicesWatchdogSchema.Type;
+
+export const CancelledRebillSchema = Schema.Struct({
+  amountMinor: MinorUnitsSchema,
+  currency: CurrencyCodeSchema,
+  merchant: Schema.String,
+  occurredOn: DateOnlySchema,
+  profileId: ProfileIdSchema,
+  subscriptionId: Schema.String,
+});
+
+export type CancelledRebill = typeof CancelledRebillSchema.Type;
+
+export const StaleFeedAccountSchema = Schema.Struct({
+  accountId: Schema.String,
+  daysSinceSync: Schema.NullOr(CountSchema),
+  label: Schema.String,
+  profileId: ProfileIdSchema,
+});
+
+export type StaleFeedAccount = typeof StaleFeedAccountSchema.Type;
+
+export const BankFeedsWatchdogSchema = Schema.Struct({
+  nextObligationDueOn: Schema.NullOr(DateOnlySchema),
+  staleAccounts: Schema.Array(StaleFeedAccountSchema),
+  staleCount: CountSchema,
+  status: WatchdogSeveritySchema,
+  upcomingObligationsCount: CountSchema,
+});
+
+export type BankFeedsWatchdog = typeof BankFeedsWatchdogSchema.Type;
+
+export const ComplianceWatchdogsSchema = Schema.Struct({
+  bankFeeds: BankFeedsWatchdogSchema,
+  cancelledRebills: Schema.Array(CancelledRebillSchema),
+  missingInvoices: MissingInvoicesWatchdogSchema,
+  vatThreshold: VatThresholdWatchdogSchema,
+});
+
+export type ComplianceWatchdogs = typeof ComplianceWatchdogsSchema.Type;
+
 export const ControlRoomSchema = Schema.Struct({
   baseline: SpendBaselineSchema,
   cashMinor: MinorUnitsSchema,
@@ -644,6 +709,7 @@ export const ControlRoomSchema = Schema.Struct({
   spendMinor: MinorUnitsSchema,
   topSpendMovers: Schema.Array(SpendMoverSchema),
   unpricedCount: CountSchema,
+  watchdogs: ComplianceWatchdogsSchema,
 });
 
 export type ControlRoom = typeof ControlRoomSchema.Type;

@@ -27,7 +27,9 @@ export const segmentsOf = (reference: string): readonly string[] =>
       (segment) => segment.length > 0 && segment !== "." && segment !== ".."
     );
 
-const cleanedName = (document: InvoiceDocument): string => {
+const cleanedName = (
+  document: Pick<InvoiceDocument, "originalFilename">
+): string => {
   const cleaned = document.originalFilename
     .replaceAll(SEPARATORS, "-")
     .replaceAll(CONTROL, "-")
@@ -42,7 +44,9 @@ const cleanedName = (document: InvoiceDocument): string => {
   return cleaned.length > 0 ? cleaned : "invoice.pdf";
 };
 
-export const archiveFilenameOf = (document: InvoiceDocument): string =>
+export const archiveFilenameOf = (
+  document: Pick<InvoiceDocument, "originalFilename" | "sha256">
+): string =>
   `${document.sha256.slice(0, SHA_PREFIX_LENGTH)}-${cleanedName(document)}`;
 
 export const archivePathOf = (
