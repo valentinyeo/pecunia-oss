@@ -257,6 +257,8 @@ const ExistingUploadRowSchema = Schema.Struct({
   transaction_id: Schema.NullOr(Schema.String),
 });
 
+type ExistingUploadRow = typeof ExistingUploadRowSchema.Type;
+
 const UploadInvoiceRequestSchema = Schema.Struct({
   amountCurrency: Schema.optional(Schema.NullOr(Schema.String)),
   amountMinor: Schema.optional(Schema.NullOr(Schema.Int)),
@@ -270,6 +272,8 @@ const UploadInvoiceRequestSchema = Schema.Struct({
   profileId: Schema.NonEmptyString,
   transactionId: Schema.optional(Schema.NullOr(Schema.String)),
 });
+
+type UploadInvoiceRequest = typeof UploadInvoiceRequestSchema.Type;
 
 const invoiceFileIdFrom = (pathname: string): string | null => {
   const match = /^\/app\/invoices\/(?<id>[^/]+)\/file$/u.exec(pathname);
@@ -535,6 +539,208 @@ const invoiceFileResponse = (
     });
   });
 
+interface OptionalAmount {
+  readonly amountCurrency: string | null;
+  readonly amountMinor: number | null;
+}
+
+interface PreparedUpload {
+  readonly amountCurrency: string | null;
+  readonly amountMinor: number | null;
+  readonly bytes: Uint8Array;
+  readonly contentType: string;
+  readonly documentDate: string;
+  readonly documentType: string;
+  readonly profileId: string;
+  readonly r2Key: string;
+  readonly safeName: string;
+  readonly sha256: string;
+  readonly transactionId: string | null;
+}
+
+const optionalTrimmed = (value: string | null | undefined): string | null => {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  const trimmed = value.trim();
+
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const optionalAmountOf = (body: UploadInvoiceRequest): OptionalAmount => {
+  const { amountCurrency, amountMinor } = body;
+
+  if (
+    amountMinor === undefined ||
+    amountMinor === null ||
+    amountCurrency === undefined ||
+    amountCurrency === null ||
+    !/^[A-Z]{3}$/u.test(amountCurrency)
+  ) {
+    return { amountCurrency: null, amountMinor: null };
+  }
+
+  return { amountCurrency, amountMinor };
+};
+
+const prepareInvoiceUpload = (
+  request: Request
+): Effect.Effect<PreparedUpload, Response> =>
+  Effect.gen(function* parseUploadRequest() {
+    const bodyTextResult = yield* Effect.tryPromise({
+      catch: () => "BodyReadFailed" as const,
+      try: () => request.text(),
+    }).pipe(Effect.result);
+
+    if (Result.isFailure(bodyTextResult)) {
+      return yield* Effect.fail(
+        jsonResponse({ error: "InvalidUploadRequest" }, 400)
+      );
+    }
+
+    const parsedBody = yield* Schema.decodeEffect(
+      Schema.fromJsonString(UploadInvoiceRequestSchema)
+    )(bodyTextResult.success).pipe(Effect.result);
+
+    if (Result.isFailure(parsedBody)) {
+      return yield* Effect.fail(
+        jsonResponse({ error: "InvalidUploadRequest" }, 400)
+      );
+    }
+
+    const body = parsedBody.success;
+    const decodedBytes = Base64.decode(body.dataBase64.replaceAll(/\s+/gu, ""));
+
+    if (Result.isFailure(decodedBytes)) {
+      return yield* Effect.fail(jsonResponse({ error: "InvalidBase64" }, 400));
+    }
+
+    const bytes = new Uint8Array(decodedBytes.success);
+
+    if (bytes.byteLength > MAX_INVOICE_UPLOAD_BYTES) {
+      return yield* Effect.fail(jsonResponse({ error: "FileTooLarge" }, 413));
+    }
+
+    const digestBuffer = yield* Effect.promise(() =>
+      crypto.subtle.digest("SHA-256", bytes)
+    );
+
+    const sha256 = Hex.encode(new Uint8Array(digestBuffer));
+    const safeName = safeStorageFilename(body.filename);
+
+    const r2Key = `archive/${body.profileId}/${body.documentDate.slice(0, 7)}/${sha256.slice(0, 12)}-${safeName}`;
+
+    const contentType = optionalTrimmed(body.contentType) ?? "application/pdf";
+    const transactionId = optionalTrimmed(body.transactionId);
+    const amount = optionalAmountOf(body);
+
+    return {
+      amountCurrency: amount.amountCurrency,
+      amountMinor: amount.amountMinor,
+      bytes,
+      contentType,
+      documentDate: body.documentDate,
+      documentType: body.documentType ?? "invoice",
+      profileId: body.profileId,
+      r2Key,
+      safeName,
+      sha256,
+      transactionId,
+    };
+  });
+
+const attachExistingUpload = (
+  bindings: LiveBindings,
+  upload: PreparedUpload,
+  existing: ExistingUploadRow
+): Effect.Effect<Response> =>
+  Effect.gen(function* attachExisting() {
+    if (upload.transactionId !== null && existing.transaction_id === null) {
+      const attachResult = yield* Effect.gen(function* updateExistingUpload() {
+        const sql = yield* SqliteClient;
+
+        return yield* sql.execute(
+          "UPDATE invoice_documents SET transaction_id = ? WHERE profile_id = ? AND id = ? AND transaction_id IS NULL",
+          [upload.transactionId, upload.profileId, existing.id]
+        );
+      }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)), Effect.result);
+
+      if (Result.isFailure(attachResult)) {
+        return jsonResponse({ error: "InvoiceAttachFailed" }, 502);
+      }
+    }
+
+    return jsonResponse(
+      {
+        documentId: existing.id,
+        r2Key: existing.r2_key,
+        sha256: upload.sha256,
+        status: "existing",
+      },
+      200
+    );
+  });
+
+const persistNewUpload = (
+  bindings: LiveBindings,
+  bucket: R2BucketLike,
+  upload: PreparedUpload
+): Effect.Effect<Response> =>
+  Effect.gen(function* storeNewUpload() {
+    const putResult = yield* Effect.tryPromise({
+      catch: () => "BucketPutFailed" as const,
+      try: () =>
+        bucket.put(upload.r2Key, upload.bytes, {
+          httpMetadata: { contentType: upload.contentType },
+        }),
+    }).pipe(Effect.result);
+
+    if (Result.isFailure(putResult)) {
+      return jsonResponse({ error: "InvoiceStorageUnavailable" }, 502);
+    }
+
+    const documentId = `doc-${upload.profileId.slice(0, 12)}-${upload.sha256.slice(0, 24)}`;
+    const now = yield* Clock.currentTimeMillis;
+
+    const insertResult = yield* Effect.gen(function* storeUploadedInvoice() {
+      const sql = yield* SqliteClient;
+
+      return yield* sql.execute(
+        "INSERT INTO invoice_documents (id, profile_id, transaction_id, vendor_payee_id, document_type, document_date, amount_minor, amount_currency, original_filename, content_type, size_bytes, sha256, r2_key, source, source_ref, archive_state, archive_target_id, archive_file_id, archived_at, archive_failure_reason, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload', NULL, 'unarchived', NULL, NULL, NULL, NULL, ?)",
+        [
+          documentId,
+          upload.profileId,
+          upload.transactionId,
+          upload.documentType,
+          upload.documentDate,
+          upload.amountMinor,
+          upload.amountCurrency,
+          upload.safeName,
+          upload.contentType,
+          upload.bytes.byteLength,
+          upload.sha256,
+          upload.r2Key,
+          now,
+        ]
+      );
+    }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)), Effect.result);
+
+    if (Result.isFailure(insertResult)) {
+      return jsonResponse({ error: "InvoiceStoreUnavailable" }, 502);
+    }
+
+    return jsonResponse(
+      {
+        documentId,
+        r2Key: upload.r2Key,
+        sha256: upload.sha256,
+        status: "stored",
+      },
+      200
+    );
+  });
+
 const invoiceUploadResponse = (
   request: Request,
   bindings: LiveBindings
@@ -552,63 +758,20 @@ const invoiceUploadResponse = (
       return jsonResponse({ error: "InvoicesBucketNotConfigured" }, 503);
     }
 
-    const bodyTextResult = yield* Effect.tryPromise({
-      catch: () => "BodyReadFailed" as const,
-      try: () => request.text(),
-    }).pipe(Effect.result);
+    const prepared = yield* prepareInvoiceUpload(request).pipe(Effect.result);
 
-    if (Result.isFailure(bodyTextResult)) {
-      return jsonResponse({ error: "InvalidUploadRequest" }, 400);
+    if (Result.isFailure(prepared)) {
+      return prepared.failure;
     }
 
-    const parsedBody = yield* Schema.decodeEffect(
-      Schema.fromJsonString(UploadInvoiceRequestSchema)
-    )(bodyTextResult.success).pipe(Effect.result);
-
-    if (Result.isFailure(parsedBody)) {
-      return jsonResponse({ error: "InvalidUploadRequest" }, 400);
-    }
-
-    const body = parsedBody.success;
-    const decodedBytes = Base64.decode(body.dataBase64.replaceAll(/\s+/gu, ""));
-
-    if (Result.isFailure(decodedBytes)) {
-      return jsonResponse({ error: "InvalidBase64" }, 400);
-    }
-
-    const bytes = new Uint8Array(decodedBytes.success);
-
-    if (bytes.byteLength > MAX_INVOICE_UPLOAD_BYTES) {
-      return jsonResponse({ error: "FileTooLarge" }, 413);
-    }
-
-    const digestBuffer = yield* Effect.promise(() =>
-      crypto.subtle.digest("SHA-256", bytes)
-    );
-
-    const sha256 = Hex.encode(new Uint8Array(digestBuffer));
-    const safeName = safeStorageFilename(body.filename);
-
-    const r2Key = `archive/${body.profileId}/${body.documentDate.slice(0, 7)}/${sha256.slice(0, 12)}-${safeName}`;
-
-    const contentType =
-      body.contentType !== undefined && body.contentType.trim().length > 0
-        ? body.contentType.trim()
-        : "application/pdf";
-
-    const transactionId =
-      body.transactionId !== undefined &&
-      body.transactionId !== null &&
-      body.transactionId.trim().length > 0
-        ? body.transactionId.trim()
-        : null;
+    const upload = prepared.success;
 
     const existingResult = yield* Effect.gen(function* checkExistingUpload() {
       const sql = yield* SqliteClient;
 
       return yield* sql.query(
         "SELECT id, r2_key, transaction_id FROM invoice_documents WHERE profile_id = ? AND sha256 = ?",
-        [body.profileId, sha256],
+        [upload.profileId, upload.sha256],
         ExistingUploadRowSchema
       );
     }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)), Effect.result);
@@ -620,99 +783,10 @@ const invoiceUploadResponse = (
     const existing = existingResult.success.at(0);
 
     if (existing !== undefined) {
-      if (transactionId !== null && existing.transaction_id === null) {
-        const attachResult = yield* Effect.gen(function* attachExisting() {
-          const sql = yield* SqliteClient;
-
-          return yield* sql.execute(
-            "UPDATE invoice_documents SET transaction_id = ? WHERE profile_id = ? AND id = ? AND transaction_id IS NULL",
-            [transactionId, body.profileId, existing.id]
-          );
-        }).pipe(
-          Effect.provide(d1SqliteClientLayer(bindings.DB)),
-          Effect.result
-        );
-
-        if (Result.isFailure(attachResult)) {
-          return jsonResponse({ error: "InvoiceAttachFailed" }, 502);
-        }
-      }
-
-      return jsonResponse(
-        {
-          documentId: existing.id,
-          r2Key: existing.r2_key,
-          sha256,
-          status: "existing",
-        },
-        200
-      );
+      return yield* attachExistingUpload(bindings, upload, existing);
     }
 
-    const putResult = yield* Effect.tryPromise({
-      catch: () => "BucketPutFailed" as const,
-      try: () =>
-        bucket.put(r2Key, bytes, {
-          httpMetadata: { contentType },
-        }),
-    }).pipe(Effect.result);
-
-    if (Result.isFailure(putResult)) {
-      return jsonResponse({ error: "InvoiceStorageUnavailable" }, 502);
-    }
-
-    const documentId = `doc-${body.profileId.slice(0, 12)}-${sha256.slice(0, 24)}`;
-    const now = yield* Clock.currentTimeMillis;
-
-    const hasValidAmount =
-      body.amountMinor !== undefined &&
-      body.amountMinor !== null &&
-      body.amountCurrency !== undefined &&
-      body.amountCurrency !== null &&
-      /^[A-Z]{3}$/u.test(body.amountCurrency);
-
-    const amountMinor = hasValidAmount ? (body.amountMinor ?? null) : null;
-
-    const amountCurrency = hasValidAmount
-      ? (body.amountCurrency ?? null)
-      : null;
-
-    const insertResult = yield* Effect.gen(function* storeUploadedInvoice() {
-      const sql = yield* SqliteClient;
-
-      return yield* sql.execute(
-        "INSERT INTO invoice_documents (id, profile_id, transaction_id, vendor_payee_id, document_type, document_date, amount_minor, amount_currency, original_filename, content_type, size_bytes, sha256, r2_key, source, source_ref, archive_state, archive_target_id, archive_file_id, archived_at, archive_failure_reason, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload', NULL, 'unarchived', NULL, NULL, NULL, NULL, ?)",
-        [
-          documentId,
-          body.profileId,
-          transactionId,
-          body.documentType ?? "invoice",
-          body.documentDate,
-          amountMinor,
-          amountCurrency,
-          safeName,
-          contentType,
-          bytes.byteLength,
-          sha256,
-          r2Key,
-          now,
-        ]
-      );
-    }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)), Effect.result);
-
-    if (Result.isFailure(insertResult)) {
-      return jsonResponse({ error: "InvoiceStoreUnavailable" }, 502);
-    }
-
-    return jsonResponse(
-      {
-        documentId,
-        r2Key,
-        sha256,
-        status: "stored",
-      },
-      200
-    );
+    return yield* persistNewUpload(bindings, bucket, upload);
   });
 
 const scheduledWiseSync = (bindings: LiveBindings, wiseToken: string) =>

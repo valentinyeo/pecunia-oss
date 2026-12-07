@@ -500,7 +500,7 @@ const renderUploadForPayment = (h: InvoicesHtml, row: InvoiceStatusRow) =>
           .attr("type", "file")
           .class(sx(pecuniaUiStyles.input))
           .on("change", ({ files }) => {
-            const file = files[0];
+            const [file] = files;
 
             return file === undefined
               ? undefined
@@ -859,6 +859,116 @@ const renderRightPane = ({
   });
 };
 
+const resolveActiveSelection = (
+  filter: InvoiceFilter,
+  selectedId: string | null,
+  selectedDocId: string | null,
+  filteredPayments: readonly InvoiceStatusRow[],
+  filteredUnlinked: readonly InvoiceDocument[],
+  documentsById: ReadonlyMap<string, InvoiceDocument>
+) => {
+  const activeRow =
+    filter === "Unlinked"
+      ? undefined
+      : (filteredPayments.find((row) => row.transactionId === selectedId) ??
+        filteredPayments[0]);
+
+  const activeUnlinkedDoc =
+    filter === "Unlinked"
+      ? (filteredUnlinked.find((doc) => doc.id === selectedId) ??
+        filteredUnlinked[0])
+      : undefined;
+
+  const activeAttachedDocs =
+    activeRow === undefined
+      ? []
+      : attachedDocumentsFor(activeRow, documentsById);
+
+  const activeAttachedDoc =
+    activeAttachedDocs.find((doc) => doc.id === selectedDocId) ??
+    activeAttachedDocs[0];
+
+  return {
+    activeAttachedDoc,
+    activeAttachedDocs,
+    activeRow,
+    activeUnlinkedDoc,
+  };
+};
+
+const uploadDrawerPanel = (
+  h: InvoicesHtml,
+  uploadDate: string,
+  uploadTargetId: string,
+  missingRows: readonly InvoiceStatusRow[]
+) => {
+  const resolvedTargetId =
+    uploadTargetId.length > 0 &&
+    missingRows.some((row) => row.transactionId === uploadTargetId)
+      ? uploadTargetId
+      : "";
+
+  return h.div.class(sx(styles.card, pecuniaUiStyles.stackCol)).children(
+    h.h2.class(sx(styles.sectionTitle)).children("Upload PDF to invoice vault"),
+    h.div.class(sx(pecuniaUiStyles.formGrid)).children(
+      h.label.class(sx(pecuniaUiStyles.field)).children(
+        h.span
+          .class(sx(pecuniaUiStyles.fieldLabel))
+          .children("Document date (optional)"),
+        h.input
+          .attr("aria-label", "Upload document date")
+          .attr("type", "date")
+          .class(sx(pecuniaUiStyles.input))
+          .value(uploadDate)
+          .on("input", ({ value }) =>
+            InvoicesMessage.ChangedUploadDate({ value })
+          )
+      ),
+      h.label.class(sx(pecuniaUiStyles.field)).children(
+        h.span
+          .class(sx(pecuniaUiStyles.fieldLabel))
+          .children("Link to payment (optional)"),
+        h.select
+          .attr("aria-label", "Attach upload to payment")
+          .class(sx(pecuniaUiStyles.input))
+          .value(resolvedTargetId)
+          .on("change", ({ value }) =>
+            InvoicesMessage.ChangedUploadTarget({ value })
+          )
+          .children(
+            h.option.attr("value", "").children("Keep unlinked in vault"),
+            ...missingRows.map((row) =>
+              h.option
+                .key(row.transactionId)
+                .attr("value", row.transactionId)
+                .children(`${row.merchant} · ${formatDay(row.paidOn)}`)
+            )
+          )
+      ),
+      h.label.class(sx(pecuniaUiStyles.field)).children(
+        h.span.class(sx(pecuniaUiStyles.fieldLabel)).children("PDF file"),
+        h.input
+          .attr("accept", "application/pdf")
+          .attr("aria-label", "Choose PDF to upload")
+          .attr("type", "file")
+          .class(sx(pecuniaUiStyles.input))
+          .on("change", ({ files }) => {
+            const [file] = files;
+
+            return file === undefined
+              ? undefined
+              : InvoicesMessage.SelectedUploadFile({
+                  documentDate: uploadDate,
+                  file,
+                  transactionId:
+                    resolvedTargetId.length === 0 ? null : resolvedTargetId,
+                });
+          })
+      )
+    )
+  );
+};
+
 export const InvoicesPage = Html.component({
   message: InvoicesMessage,
   model: Schema.Struct({
@@ -1162,33 +1272,19 @@ export const InvoicesPage = Html.component({
       model.search
     );
 
-    const activeRow =
-      model.filter === "Unlinked"
-        ? undefined
-        : (filteredPayments.find(
-            (row) => row.transactionId === model.selectedId
-          ) ?? filteredPayments[0]);
-
-    const activeUnlinkedDoc =
-      model.filter === "Unlinked"
-        ? (filteredUnlinked.find((doc) => doc.id === model.selectedId) ??
-          filteredUnlinked[0])
-        : undefined;
-
-    const activeAttachedDocs =
-      activeRow === undefined
-        ? []
-        : attachedDocumentsFor(activeRow, documentsById);
-
-    const activeAttachedDoc =
-      activeAttachedDocs.find((doc) => doc.id === model.selectedDocId) ??
-      activeAttachedDocs[0];
-
-    const uploadTargetId =
-      model.uploadTargetId.length > 0 &&
-      missingRows.some((row) => row.transactionId === model.uploadTargetId)
-        ? model.uploadTargetId
-        : "";
+    const {
+      activeAttachedDoc,
+      activeAttachedDocs,
+      activeRow,
+      activeUnlinkedDoc,
+    } = resolveActiveSelection(
+      model.filter,
+      model.selectedId,
+      model.selectedDocId,
+      filteredPayments,
+      filteredUnlinked,
+      documentsById
+    );
 
     return h.section
       .attr("aria-label", "Invoices")
@@ -1246,74 +1342,11 @@ export const InvoicesPage = Html.component({
               .class(sx(pecuniaUiStyles.feedback))
               .children(model.feedback),
         model.uploadOpen
-          ? h.div.class(sx(styles.card, pecuniaUiStyles.stackCol)).children(
-              h.h2
-                .class(sx(styles.sectionTitle))
-                .children("Upload PDF to invoice vault"),
-              h.div.class(sx(pecuniaUiStyles.formGrid)).children(
-                h.label.class(sx(pecuniaUiStyles.field)).children(
-                  h.span
-                    .class(sx(pecuniaUiStyles.fieldLabel))
-                    .children("Document date (optional)"),
-                  h.input
-                    .attr("aria-label", "Upload document date")
-                    .attr("type", "date")
-                    .class(sx(pecuniaUiStyles.input))
-                    .value(model.uploadDate)
-                    .on("input", ({ value }) =>
-                      InvoicesMessage.ChangedUploadDate({ value })
-                    )
-                ),
-                h.label.class(sx(pecuniaUiStyles.field)).children(
-                  h.span
-                    .class(sx(pecuniaUiStyles.fieldLabel))
-                    .children("Link to payment (optional)"),
-                  h.select
-                    .attr("aria-label", "Attach upload to payment")
-                    .class(sx(pecuniaUiStyles.input))
-                    .value(uploadTargetId)
-                    .on("change", ({ value }) =>
-                      InvoicesMessage.ChangedUploadTarget({ value })
-                    )
-                    .children(
-                      h.option
-                        .attr("value", "")
-                        .children("Keep unlinked in vault"),
-                      ...missingRows.map((row) =>
-                        h.option
-                          .key(row.transactionId)
-                          .attr("value", row.transactionId)
-                          .children(
-                            `${row.merchant} · ${formatDay(row.paidOn)}`
-                          )
-                      )
-                    )
-                ),
-                h.label.class(sx(pecuniaUiStyles.field)).children(
-                  h.span
-                    .class(sx(pecuniaUiStyles.fieldLabel))
-                    .children("PDF file"),
-                  h.input
-                    .attr("accept", "application/pdf")
-                    .attr("aria-label", "Choose PDF to upload")
-                    .attr("type", "file")
-                    .class(sx(pecuniaUiStyles.input))
-                    .on("change", ({ files }) => {
-                      const file = files[0];
-
-                      return file === undefined
-                        ? undefined
-                        : InvoicesMessage.SelectedUploadFile({
-                            documentDate: model.uploadDate,
-                            file,
-                            transactionId:
-                              uploadTargetId.length === 0
-                                ? null
-                                : uploadTargetId,
-                          });
-                    })
-                )
-              )
+          ? uploadDrawerPanel(
+              h,
+              model.uploadDate,
+              model.uploadTargetId,
+              missingRows
             )
           : null,
         AsyncResult.match(h.queries.status, {

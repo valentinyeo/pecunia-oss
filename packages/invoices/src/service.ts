@@ -540,12 +540,12 @@ export class InvoiceService extends Context.Service<
       scope: ReadScope,
       request: ListArchivedDocuments
     ) {
-      const documents = yield* store.documents(scope.profileId);
+      const storedDocuments = yield* store.documents(scope.profileId);
       const placesOfProfile = yield* store.places(scope.profileId);
 
       return archivedPageOf({
         cursor: request.cursor,
-        documents,
+        documents: storedDocuments,
         limit: request.limit,
         places: placesOfProfile,
       });
