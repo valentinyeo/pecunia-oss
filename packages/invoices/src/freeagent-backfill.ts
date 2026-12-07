@@ -16,9 +16,9 @@ export class FreeAgentBackfillError extends Schema.TaggedError<
 
 export interface FreeAgentBackfillConfig {
   readonly baseUrl?: string | undefined;
-  readonly clientId: Redacted.Redacted<string>;
-  readonly clientSecret: Redacted.Redacted<string>;
-  readonly refreshToken: Redacted.Redacted<string>;
+  readonly clientId: Redacted.Redacted;
+  readonly clientSecret: Redacted.Redacted;
+  readonly refreshToken: Redacted.Redacted;
 }
 
 export interface FreeAgentBackfillOptions {
@@ -395,6 +395,7 @@ interface AttachmentCandidate {
 interface ScanAccumulator {
   readonly candidates: AttachmentCandidate[];
   existing: number;
+  hasMore: boolean;
   scanned: number;
   readonly seenRefs: Set<string>;
   skippedNoAttachment: number;
@@ -455,7 +456,8 @@ const scanBills = (
   accessToken: string,
   fromDate: string,
   knownRefs: ReadonlySet<string>,
-  acc: ScanAccumulator
+  acc: ScanAccumulator,
+  targetCandidates: number
 ): Effect.Effect<void, FreeAgentBackfillError, HttpClient.HttpClient> =>
   Effect.gen(function* scanBillPages() {
     for (let page = 1; page <= MAX_PAGES; page += 1) {
@@ -480,6 +482,11 @@ const scanBills = (
         });
       }
 
+      if (acc.candidates.length >= targetCandidates) {
+        acc.hasMore = true;
+        break;
+      }
+
       if (result.bills.length < PAGE_SIZE) {
         break;
       }
@@ -491,9 +498,16 @@ const scanBankExplanations = (
   accessToken: string,
   fromDate: string,
   knownRefs: ReadonlySet<string>,
-  acc: ScanAccumulator
+  acc: ScanAccumulator,
+  targetCandidates: number
 ): Effect.Effect<void, FreeAgentBackfillError, HttpClient.HttpClient> =>
   Effect.gen(function* scanAccountExplanations() {
+    if (acc.candidates.length >= targetCandidates) {
+      acc.hasMore = true;
+
+      return;
+    }
+
     const accountsResult = yield* getFreeAgentJson(
       config,
       accessToken,
@@ -523,6 +537,12 @@ const scanBankExplanations = (
             prefix: "explanation",
             url: explanation.url,
           });
+        }
+
+        if (acc.candidates.length >= targetCandidates) {
+          acc.hasMore = true;
+
+          return;
         }
 
         if (result.bank_transaction_explanations.length < PAGE_SIZE) {
@@ -750,32 +770,47 @@ export const backfillFreeAgentAttachmentsToD1 = (
         : DEFAULT_FROM_DATE;
 
     const limit = clampLimit(options.limit);
+    const targetCandidates = limit + 1;
     const accessToken = yield* refreshAccessToken(options.config);
 
     const acc: ScanAccumulator = {
       candidates: [],
       existing: 0,
+      hasMore: false,
       scanned: 0,
       seenRefs: new Set<string>(),
       skippedNoAttachment: 0,
     };
 
-    yield* scanBills(options.config, accessToken, fromDate, knownRefs, acc);
+    yield* scanBills(
+      options.config,
+      accessToken,
+      fromDate,
+      knownRefs,
+      acc,
+      targetCandidates
+    );
     yield* scanBankExplanations(
       options.config,
       accessToken,
       fromDate,
       knownRefs,
-      acc
+      acc,
+      targetCandidates
     );
 
     const toProcess = acc.candidates.slice(0, limit);
-    const remaining = Math.max(0, acc.candidates.length - toProcess.length);
+
+    const remaining = Math.max(
+      acc.hasMore ? 1 : 0,
+      acc.candidates.length - toProcess.length
+    );
+
     const baseUrl = baseUrlOf(options.config);
 
     let downloaded = 0;
     let errors = 0;
-    let existing = acc.existing;
+    let { existing } = acc;
     let linked = 0;
 
     for (const candidate of toProcess) {

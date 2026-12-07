@@ -45,13 +45,7 @@ const ArchiveRowSchema = Schema.Struct({
   id: Schema.String,
 });
 
-const parseDriveQuery = (
-  query: string
-): {
-  readonly isFolder: boolean;
-  readonly name: string | undefined;
-  readonly parentId: string | undefined;
-} => {
+const parseDriveQuery = (query: string) => {
   const nameMatch = /name = '(?<name>(?:\\.|[^'])*)'/u.exec(query);
   const parentMatch = /'(?<parent>(?:\\.|[^'])*)' in parents/u.exec(query);
 
@@ -66,9 +60,7 @@ const parseDriveQuery = (
   };
 };
 
-const parseMultipartName = (
-  body: Uint8Array
-): { readonly name: string; readonly parentId: string } => {
+const parseMultipartName = (body: Uint8Array) => {
   const text = new TextDecoder().decode(body);
 
   const match =

@@ -19,9 +19,9 @@ export class DriveMirrorError extends Schema.TaggedError<
 }) {}
 
 export interface DriveOAuthConfig {
-  readonly clientId: Redacted.Redacted<string>;
-  readonly clientSecret: Redacted.Redacted<string>;
-  readonly refreshToken: Redacted.Redacted<string>;
+  readonly clientId: Redacted.Redacted;
+  readonly clientSecret: Redacted.Redacted;
+  readonly refreshToken: Redacted.Redacted;
 }
 
 export interface DriveMirrorOptions {
@@ -419,9 +419,11 @@ const markFailed = (
       .pipe(Effect.mapError(sqlError("mark document failed")));
   });
 
+const emptyBlocklist: readonly string[] = [];
+
 const parseBlocklist = (raw: string): Effect.Effect<readonly string[]> =>
   Schema.decodeEffect(BlocklistJsonSchema)(raw).pipe(
-    Effect.orElseSucceed(() => [] as readonly string[])
+    Effect.orElseSucceed(() => emptyBlocklist)
   );
 
 const clampLimit = (raw: number | undefined): number => {
