@@ -1,0 +1,307 @@
+import { describe, expect, it } from "@effect/vitest";
+import { CurrentPerson } from "@pecunia/access";
+import { openDemoSqliteLayer } from "@pecunia/database/node-sqlite";
+import { Effect, Layer, Option, Predicate, Schema } from "effect";
+
+import {
+  attachInvoice,
+  countInvoiceCoverage,
+  deleteInvoiceSource,
+  listArchivedDocuments,
+  listInvoiceDocuments,
+  listInvoiceStatus,
+  matchInvoices,
+  readArchivePlaces,
+  readInvoiceDocument,
+  readInvoiceSources,
+  recordInvoiceArchive,
+  recordInvoiceException,
+  registerLegacyInvoices,
+  removeInvoiceDocument,
+  reserveInvoiceArchive,
+  saveArchivePlace,
+  saveInvoiceFile,
+  saveInvoiceSource,
+} from "../src/capabilities.js";
+import { d1InvoiceStoreLayer } from "../src/d1.js";
+import { demoPerson, demoProfileId } from "../src/demo.js";
+import {
+  ArchiveOutcomeSchema,
+  DateOnlySchema,
+  DocumentIdSchema,
+  MonthSchema,
+  PayeeIdSchema,
+  TransactionIdSchema,
+} from "../src/model.js";
+import { InvoiceService } from "../src/service.js";
+
+const demoD1Layer = () =>
+  Layer.mergeAll(
+    InvoiceService.layer.pipe(
+      Layer.provide(d1InvoiceStoreLayer),
+      Layer.provide(openDemoSqliteLayer())
+    ),
+    Layer.succeed(CurrentPerson, demoPerson)
+  );
+
+describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
+  it.effect(
+    "drives all 18 invoice capabilities end-to-end against migrated SQLite",
+    () =>
+      Effect.gen(function* testAllCapabilities() {
+        const status = yield* listInvoiceStatus.handler({
+          month: Option.none(),
+          profileId: demoProfileId,
+        });
+
+        expect(status.rows).toHaveLength(8);
+        expect(status.missingCount).toBe(6);
+
+        const february = yield* Schema.decodeEffect(MonthSchema)("2025-02");
+
+        const februaryStatus = yield* listInvoiceStatus.handler({
+          month: Option.some(february),
+          profileId: demoProfileId,
+        });
+
+        expect(februaryStatus.rows).toHaveLength(1);
+        expect(februaryStatus.rows[0]?.merchant).toBe("Demo Cloud Hosting");
+        expect(
+          Predicate.isTagged(februaryStatus.rows[0]?.status, "Archived")
+        ).toBe(true);
+
+        const allDocs = yield* listInvoiceDocuments.handler({
+          profileId: demoProfileId,
+        });
+
+        expect(allDocs.documents).toHaveLength(2);
+        expect(allDocs.documents[0]?.originalFilename).toBe(
+          "demo-design-tool-2025-03.pdf"
+        );
+        expect(allDocs.documents[1]?.originalFilename).toBe(
+          "demo-cloud-hosting-2025-02.pdf"
+        );
+
+        const coverage = yield* countInvoiceCoverage.handler({
+          profileId: demoProfileId,
+        });
+
+        expect(coverage.months.length).toBeGreaterThanOrEqual(3);
+
+        for (const month of coverage.months) {
+          expect(month.invoiced + month.excepted + month.missing).toBe(
+            month.payments
+          );
+        }
+
+        const places = yield* readArchivePlaces.handler({
+          profileId: demoProfileId,
+        });
+
+        expect(places.places).toHaveLength(1);
+        expect(places.places[0]?.rootRef).toBe("demo-archive");
+
+        const savedPlace = yield* saveArchivePlace.handler({
+          blocklist: ["*.tmp", "drafts"],
+          profileId: demoProfileId,
+          provider: "local",
+          rootRef: "  demo-archive-d1  ",
+        });
+
+        expect(savedPlace.id).toBe(places.places[0]?.id);
+        expect(savedPlace.rootRef).toBe("demo-archive-d1");
+
+        const drivePlace = yield* saveArchivePlace.handler({
+          blocklist: [],
+          profileId: demoProfileId,
+          provider: "drive",
+          rootRef: "drive-folder-demo",
+        });
+
+        expect(drivePlace.provider).toBe("drive");
+
+        const proposals = yield* matchInvoices.handler({
+          profileId: demoProfileId,
+        });
+
+        expect(proposals.proposals).toHaveLength(1);
+
+        const receiptId = yield* Schema.decodeEffect(DocumentIdSchema)(
+          "0192f0c1-0038-7d36-85ce-5ceb83cb9775"
+        );
+
+        const designPaymentId = yield* Schema.decodeEffect(TransactionIdSchema)(
+          "0192f0c1-0029-768c-8adb-adbefc188d19"
+        );
+
+        const attached = yield* attachInvoice.handler({
+          documentId: receiptId,
+          profileId: demoProfileId,
+          transactionId: designPaymentId,
+        });
+
+        expect(Option.getOrNull(attached.transactionId)).toBe(designPaymentId);
+
+        const readBack = yield* readInvoiceDocument.handler({
+          documentId: receiptId,
+          profileId: demoProfileId,
+        });
+
+        expect(Option.getOrNull(readBack.document.transactionId)).toBe(
+          designPaymentId
+        );
+
+        const reserved = yield* reserveInvoiceArchive.handler({
+          documentId: receiptId,
+          fileId: "demo-d1-file-2",
+          placeId: savedPlace.id,
+          profileId: demoProfileId,
+        });
+
+        expect(Predicate.isTagged(reserved.archive, "Reserved")).toBe(true);
+
+        const archived = yield* recordInvoiceArchive.handler({
+          documentId: receiptId,
+          outcome: ArchiveOutcomeSchema.cases.Archived.make({}),
+          profileId: demoProfileId,
+        });
+
+        expect(Predicate.isTagged(archived.archive, "Archived")).toBe(true);
+
+        const archivedPage = yield* listArchivedDocuments.handler({
+          cursor: Option.none(),
+          limit: 10,
+          profileId: demoProfileId,
+        });
+
+        expect(archivedPage.total).toBe(2);
+        expect(archivedPage.documents).toHaveLength(2);
+
+        const railPaymentId = yield* Schema.decodeEffect(TransactionIdSchema)(
+          "0192f0c1-002b-79a6-8b1a-b1ab7e790030"
+        );
+
+        const exception = yield* recordInvoiceException.handler({
+          profileId: demoProfileId,
+          reason: "  Rail ticket paid in cash.  ",
+          transactionId: railPaymentId,
+        });
+
+        expect(exception.reason).toBe("Rail ticket paid in cash.");
+
+        const sources = yield* readInvoiceSources.handler({
+          profileId: demoProfileId,
+        });
+
+        expect(sources.sources).toHaveLength(1);
+
+        const designPayeeId = yield* Schema.decodeEffect(PayeeIdSchema)(
+          "0192f0c1-000b-7839-88f7-8f744744f3e0"
+        );
+
+        const updatedSource = yield* saveInvoiceSource.handler({
+          loginHint: Option.some("demo@example.com"),
+          notes: Option.some("Updated in D1 test."),
+          pattern: "demo design tool",
+          portalUrl: Option.some("https://portal.example.com/billing"),
+          profileId: demoProfileId,
+          retrieval: {
+            bookkeeper: false,
+            email: true,
+            portal: true,
+            twoFactor: false,
+          },
+          vendorPayeeId: Option.some(designPayeeId),
+        });
+
+        expect(updatedSource.id).toBe(sources.sources[0]?.id);
+
+        const newSource = yield* saveInvoiceSource.handler({
+          loginHint: Option.none(),
+          notes: Option.none(),
+          pattern: "Demo Rail",
+          portalUrl: Option.some("https://rail.example.com"),
+          profileId: demoProfileId,
+          retrieval: {
+            bookkeeper: false,
+            email: true,
+            portal: false,
+            twoFactor: false,
+          },
+          vendorPayeeId: Option.none(),
+        });
+
+        const deletedSource = yield* deleteInvoiceSource.handler({
+          profileId: demoProfileId,
+          sourceId: newSource.id,
+        });
+
+        expect(deletedSource.sourceId).toBe(newSource.id);
+
+        const coffeePaymentId = yield* Schema.decodeEffect(TransactionIdSchema)(
+          "0192f0c1-0031-7ab6-8c3b-c3bb339364f8"
+        );
+
+        const savedFile = yield* saveInvoiceFile.handler({
+          amount: Option.none(),
+          contentType: "application/pdf",
+          documentDate: yield* Schema.decodeEffect(DateOnlySchema)(
+            "2025-11-03"
+          ),
+          documentType: "receipt",
+          originalFilename: "demo-coffee-2025-11.pdf",
+          profileId: demoProfileId,
+          r2Key: "archive/demo-coffee-2025-11.pdf",
+          sha256: "a".repeat(64),
+          sizeBytes: 4096,
+          source: "upload",
+          sourceRef: Option.none(),
+          transactionId: coffeePaymentId,
+          vendorPayeeId: Option.none(),
+        });
+
+        expect(Option.getOrNull(savedFile.transactionId)).toBe(coffeePaymentId);
+
+        const legacy = yield* registerLegacyInvoices.handler({
+          files: [
+            {
+              amount: Option.none(),
+              contentType: "application/pdf",
+              documentDate: yield* Schema.decodeEffect(DateOnlySchema)(
+                "2024-12-01"
+              ),
+              documentType: "invoice",
+              originalFilename: "demo-legacy-2024-12.pdf",
+              r2Key: "archive/demo-legacy-2024-12.pdf",
+              sha256: "b".repeat(64),
+              sizeBytes: 8192,
+              source: "legacy_upload",
+              sourceRef: Option.none(),
+              vendorPayeeId: Option.none(),
+            },
+          ],
+          profileId: demoProfileId,
+        });
+
+        expect(legacy.files).toHaveLength(1);
+        expect(Predicate.isTagged(legacy.files[0]?.outcome, "Stored")).toBe(
+          true
+        );
+
+        const removed = yield* removeInvoiceDocument.handler({
+          documentId: receiptId,
+          profileId: demoProfileId,
+        });
+
+        expect(removed.documentId).toBe(receiptId);
+
+        const afterRemove = yield* listInvoiceDocuments.handler({
+          profileId: demoProfileId,
+        });
+
+        expect(
+          afterRemove.documents.some((doc) => doc.id === receiptId)
+        ).toBe(false);
+      }).pipe(Effect.provide(demoD1Layer()))
+  );
+});

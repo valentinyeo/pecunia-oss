@@ -57,6 +57,7 @@ jobs:
           const routes = [
             { id: "dashboard", path: "/app", expectText: "Cashflow overview" },
             { id: "transactions", path: "/app/transactions", expectText: "Transactions" },
+            { id: "invoices", path: "/app/invoices", expectText: "Invoices" },
             { id: "subscriptions", path: "/app/subscriptions", expectText: "Subscriptions" },
             { id: "investments", path: "/app/investments", expectText: "Investments" },
             { id: "spending", path: "/app/spending", expectText: "Spending" },
@@ -82,6 +83,8 @@ jobs:
             "dashboard-390-dark",
             "transactions-1440-light",
             "transactions-1440-dark",
+            "invoices-1440-light",
+            "invoices-1440-dark",
             "subscriptions-1440-light",
             "investments-1440-light",
             "spending-1440-light",

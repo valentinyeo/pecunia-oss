@@ -1116,6 +1116,7 @@
       "artifacts": ["invoices-drive.json"],
       "capabilities": [
         "listInvoiceStatus",
+        "listInvoiceDocuments",
         "countInvoiceCoverage",
         "readArchivePlaces",
         "readInvoiceSources",
@@ -1162,6 +1163,11 @@
           "id": "invoices-capability-lists-status",
           "equals": "missing=1 Demo Coffee:Excepted,Demo Design Tool:Missing,Demo Cloud Hosting:Archived",
           "capability": "listInvoiceStatus"
+        },
+        {
+          "id": "invoices-capability-lists-documents",
+          "equals": "count=2 files=demo-design-tool-2025-03.pdf,demo-cloud-hosting-2025-02.pdf",
+          "capability": "listInvoiceDocuments"
         },
         {
           "id": "invoices-capability-counts-coverage",

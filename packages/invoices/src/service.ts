@@ -28,6 +28,7 @@ import type {
   DocumentId,
   InvoiceCoverage,
   InvoiceDocument,
+  InvoiceDocuments,
   InvoiceException,
   InvoiceFile,
   InvoiceSource,
@@ -111,6 +112,21 @@ const payeeIdsOf = (
 ): ReadonlySet<string> =>
   new Set(payments.flatMap((payment) => Option.toArray(payment.payeeId)));
 
+const compareDocuments = (
+  left: InvoiceDocument,
+  right: InvoiceDocument
+): number => {
+  if (left.documentDate !== right.documentDate) {
+    return left.documentDate < right.documentDate ? 1 : -1;
+  }
+
+  if (left.id === right.id) {
+    return 0;
+  }
+
+  return left.id < right.id ? -1 : 1;
+};
+
 const pathOf = (
   document: InvoiceDocument,
   places: readonly ArchivePlace[]
@@ -162,6 +178,9 @@ export class InvoiceService extends Context.Service<
       scope: ReadScope,
       documentId: DocumentId
     ) => Effect.Effect<StoredDocument, InvoiceStoreError | UnknownInvoice>;
+    readonly documents: (
+      scope: ReadScope
+    ) => Effect.Effect<InvoiceDocuments, InvoiceStoreError>;
     readonly match: (
       scope: ReadScope
     ) => Effect.Effect<readonly MatchProposal[], InvoiceStoreError>;
@@ -509,6 +528,14 @@ export class InvoiceService extends Context.Service<
       return { document: invoice, path: pathOf(invoice, placesOfProfile) };
     });
 
+    const documents = Effect.fn("InvoiceService.documents")(function* documents(
+      scope: ReadScope
+    ) {
+      const stored = yield* store.documents(scope.profileId);
+
+      return { documents: stored.toSorted(compareDocuments) };
+    });
+
     const archived = Effect.fn("InvoiceService.archived")(function* archived(
       scope: ReadScope,
       request: ListArchivedDocuments
@@ -615,6 +642,7 @@ export class InvoiceService extends Context.Service<
       coverage,
       deleteSource,
       document,
+      documents,
       match,
       places,
       record,

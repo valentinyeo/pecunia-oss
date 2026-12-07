@@ -9,6 +9,7 @@ import {
   countInvoiceCoverage,
   deleteInvoiceSource,
   listArchivedDocuments,
+  listInvoiceDocuments,
   listInvoiceStatus,
   matchInvoices,
   readArchivePlaces,
@@ -176,6 +177,8 @@ const observations = await Effect.runPromise(
   Effect.gen(function* driveInvoices() {
     const before = yield* listInvoiceStatus.handler(statusRequest);
 
+    const allDocuments = yield* listInvoiceDocuments.handler(request);
+
     const coverage = yield* countInvoiceCoverage.handler(request);
 
     const places = yield* readArchivePlaces.handler(request);
@@ -193,6 +196,10 @@ const observations = await Effect.runPromise(
       observe({
         id: "invoices-capability-lists-status",
         value: statusText(before),
+      }),
+      observe({
+        id: "invoices-capability-lists-documents",
+        value: `count=${allDocuments.documents.length} files=${allDocuments.documents.map((doc) => doc.originalFilename).join(",")}`,
       }),
       observe({
         id: "invoices-capability-counts-coverage",

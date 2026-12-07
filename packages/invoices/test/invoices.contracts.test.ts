@@ -289,6 +289,7 @@ it("projects every invoice contract onto one rpc group", () => {
     "readInvoiceDocument",
     "removeInvoiceDocument",
     "listArchivedDocuments",
+    "listInvoiceDocuments",
   ]);
 
   expect(
@@ -310,6 +311,7 @@ it("marks every read read-only and names the destructive writes", () => {
     "readInvoiceSources",
     "readInvoiceDocument",
     "listArchivedDocuments",
+    "listInvoiceDocuments",
   ]);
 
   expect(contractsNamed("destructive")).toEqual([
@@ -334,6 +336,7 @@ it("marks every read read-only and names the destructive writes", () => {
       "registerLegacyInvoices",
       "readInvoiceDocument",
       "listArchivedDocuments",
+      "listInvoiceDocuments",
     ])
   );
 });

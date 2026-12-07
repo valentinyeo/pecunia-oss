@@ -5,6 +5,7 @@ import {
   listImportTargetsContract,
 } from "@pecunia/core/bank-import";
 import { investmentContracts } from "@pecunia/investments/contracts";
+import { invoiceContracts } from "@pecunia/invoices/contracts";
 import { reportContracts } from "@pecunia/reporting/contracts";
 import { settingsContracts } from "@pecunia/settings/contracts";
 import { subscriptionContracts } from "@pecunia/subscriptions/contracts";
@@ -15,6 +16,7 @@ export const pecuniaContracts = [
   ...subscriptionContracts,
   ...reportContracts,
   ...investmentContracts,
+  ...invoiceContracts,
   listImportTargetsContract,
   importBankFileContract,
 ] as const;

@@ -294,6 +294,9 @@ importers:
       '@pecunia/investments':
         specifier: workspace:*
         version: link:../../packages/investments
+      '@pecunia/invoices':
+        specifier: workspace:*
+        version: link:../../packages/invoices
       '@pecunia/reporting':
         specifier: workspace:*
         version: link:../../packages/reporting
@@ -587,6 +590,9 @@ importers:
       '@pecunia/investments':
         specifier: workspace:*
         version: link:../../packages/investments
+      '@pecunia/invoices':
+        specifier: workspace:*
+        version: link:../../packages/invoices
       '@pecunia/motion':
         specifier: workspace:*
         version: link:../../packages/motion
@@ -1323,6 +1329,9 @@ importers:
       '@pecunia/capability':
         specifier: workspace:*
         version: link:../capability
+      '@pecunia/database':
+        specifier: workspace:*
+        version: link:../database
       effect:
         specifier: 4.1.4
         version: 4.1.4

@@ -140,4 +140,34 @@ describe("live Worker", () => {
       expect(response.status).toBe(500);
     })
   );
+
+  it.effect(
+    "refuses to stream or upload invoice PDFs without an Access token",
+    () =>
+      Effect.gen(function* rejectInvoiceFileRoutes() {
+        const fileResponse = yield* send(
+          new Request(`${origin}/app/invoices/doc-demo-1/file`)
+        );
+
+        expect(fileResponse.status).toBe(401);
+        expect(yield* readErrorBody(fileResponse)).toEqual({
+          error: "Unauthenticated",
+          reason: "missing",
+        });
+
+        const uploadResponse = yield* send(
+          new Request(`${origin}/app/invoices/upload`, {
+            body: "{}",
+            headers: { "Content-Type": "application/json" },
+            method: "POST",
+          })
+        );
+
+        expect(uploadResponse.status).toBe(401);
+        expect(yield* readErrorBody(uploadResponse)).toEqual({
+          error: "Unauthenticated",
+          reason: "missing",
+        });
+      })
+  );
 });

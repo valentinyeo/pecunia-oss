@@ -47,6 +47,7 @@ jobs:
           PECUNIA_LIVE_OWNER_EMAILS: ${{ secrets.PECUNIA_LIVE_OWNER_EMAILS }}
           PECUNIA_LIVE_ACCESS_CLIENT_ID: ${{ secrets.PECUNIA_LIVE_ACCESS_CLIENT_ID }}
           PECUNIA_LIVE_ACCESS_CLIENT_SECRET: ${{ secrets.PECUNIA_LIVE_ACCESS_CLIENT_SECRET }}
+          PECUNIA_LIVE_R2_BUCKET: ${{ secrets.PECUNIA_LIVE_R2_BUCKET }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$PECUNIA_LIVE_WORKER_NAME" ]; then
             echo "Private live deploy skipped: set the PECUNIA_LIVE_* repository secrets to deploy the private workspace." >> "$GITHUB_STEP_SUMMARY"
@@ -81,6 +82,14 @@ jobs:
               ACCESS_AUDIENCE: process.env.PECUNIA_LIVE_ACCESS_AUD,
               ACCESS_TEAM_DOMAIN: process.env.PECUNIA_LIVE_ACCESS_TEAM,
             };
+            if (process.env.PECUNIA_LIVE_R2_BUCKET) {
+              config.r2_buckets = [
+                {
+                  binding: "INVOICES_BUCKET",
+                  bucket_name: process.env.PECUNIA_LIVE_R2_BUCKET,
+                },
+              ];
+            }
             fs.writeFileSync("apps/web/wrangler.live.deploy.json", JSON.stringify(config, null, 2));
           '
 

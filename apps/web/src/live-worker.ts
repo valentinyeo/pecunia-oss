@@ -3,13 +3,17 @@ import { pecuniaRpcWebHandler } from "@pecunia/api/rpc-handler";
 import { syncWiseToD1 } from "@pecunia/bank-sync/d1";
 import type { WiseD1SyncSummary } from "@pecunia/bank-sync/d1";
 import { eventFlags, Flags } from "@pecunia/core/flags";
-import { d1SqliteClientLayer } from "@pecunia/database/sqlite-client";
+import {
+  d1SqliteClientLayer,
+  SqliteClient,
+} from "@pecunia/database/sqlite-client";
 import type { D1DatabaseLike } from "@pecunia/database/sqlite-client";
 import { refreshLivePricesInD1 } from "@pecunia/investments/d1";
 import type { LivePriceRefreshSummary } from "@pecunia/investments/d1";
 import { syncFreeAgentToD1 } from "@pecunia/tax/d1";
 import type { FreeAgentD1SyncSummary } from "@pecunia/tax/d1";
 import {
+  Clock,
   Effect,
   Layer,
   Match,
@@ -19,10 +23,25 @@ import {
   Result,
   Schema,
 } from "effect";
+import { Base64, Hex } from "effect/encoding";
 import { FetchHttpClient } from "effect/http";
 
 interface FetcherLike {
   readonly fetch: (request: Request) => Promise<Response>;
+}
+
+interface R2ObjectBodyLike {
+  readonly body: ReadableStream<Uint8Array>;
+  readonly size: number;
+}
+
+interface R2BucketLike {
+  readonly get: (key: string) => Promise<R2ObjectBodyLike | null>;
+  readonly put: (
+    key: string,
+    value: ArrayBuffer | ArrayBufferView | string,
+    options?: { readonly httpMetadata?: { readonly contentType?: string } }
+  ) => Promise<object | null>;
 }
 
 interface LiveEnv {
@@ -33,6 +52,7 @@ interface LiveEnv {
   readonly FREEAGENT_CLIENT_ID?: string;
   readonly FREEAGENT_CLIENT_SECRET?: string;
   readonly FREEAGENT_REFRESH_TOKEN?: string;
+  readonly INVOICES_BUCKET?: R2BucketLike;
   readonly OWNER_EMAILS?: string;
   readonly WISE_API_TOKEN?: string;
 }
@@ -58,6 +78,13 @@ const isD1Database = (input: unknown): input is D1DatabaseLike =>
   Predicate.hasProperty(input, "batch") &&
   Predicate.isFunction(input.batch);
 
+const isR2Bucket = (input: unknown): input is R2BucketLike =>
+  Predicate.isObject(input) &&
+  Predicate.hasProperty(input, "get") &&
+  Predicate.isFunction(input.get) &&
+  Predicate.hasProperty(input, "put") &&
+  Predicate.isFunction(input.put);
+
 const LiveBindingsSchema = Schema.Struct({
   ACCESS_AUDIENCE: Schema.NonEmptyString,
   ACCESS_TEAM_DOMAIN: Schema.NonEmptyString,
@@ -66,6 +93,7 @@ const LiveBindingsSchema = Schema.Struct({
   FREEAGENT_CLIENT_ID: Schema.optional(Schema.String),
   FREEAGENT_CLIENT_SECRET: Schema.optional(Schema.String),
   FREEAGENT_REFRESH_TOKEN: Schema.optional(Schema.String),
+  INVOICES_BUCKET: Schema.optional(Schema.declare<R2BucketLike>(isR2Bucket)),
   OWNER_EMAILS: Schema.optional(Schema.String),
   WISE_API_TOKEN: Schema.optional(Schema.String),
 });
@@ -199,11 +227,77 @@ const sanitizedFreeAgentSummaryOf = (
   updated: summary.updated,
 });
 
+interface InvoiceUploadBody {
+  readonly documentId: string;
+  readonly r2Key: string;
+  readonly sha256: string;
+  readonly status: "existing" | "stored";
+}
+
 type LiveJsonBody =
   | FreeAgentD1SyncSummary
+  | InvoiceUploadBody
   | LiveErrorBody
   | LivePriceRefreshSummary
   | SanitizedWiseSyncSummary;
+
+const MAX_INVOICE_UPLOAD_BYTES = 15_000_000;
+
+const InvoiceFileRowSchema = Schema.Struct({
+  content_type: Schema.String,
+  id: Schema.String,
+  original_filename: Schema.String,
+  profile_id: Schema.String,
+  r2_key: Schema.String,
+});
+
+const ExistingUploadRowSchema = Schema.Struct({
+  id: Schema.String,
+  r2_key: Schema.String,
+  transaction_id: Schema.NullOr(Schema.String),
+});
+
+const UploadInvoiceRequestSchema = Schema.Struct({
+  amountCurrency: Schema.optional(Schema.NullOr(Schema.String)),
+  amountMinor: Schema.optional(Schema.NullOr(Schema.Int)),
+  contentType: Schema.optional(Schema.String),
+  dataBase64: Schema.NonEmptyString,
+  documentDate: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u)),
+  documentType: Schema.optional(
+    Schema.Literals(["credit_note", "invoice", "other", "receipt", "statement"])
+  ),
+  filename: Schema.NonEmptyString,
+  profileId: Schema.NonEmptyString,
+  transactionId: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const invoiceFileIdFrom = (pathname: string): string | null => {
+  const match = /^\/app\/invoices\/(?<id>[^/]+)\/file$/u.exec(pathname);
+
+  return match?.groups?.id ?? null;
+};
+
+const decodeInvoiceId = (raw: string): string | null => {
+  try {
+    const decoded = decodeURIComponent(raw).trim();
+
+    return decoded.length > 0 && decoded.length <= 64 ? decoded : null;
+  } catch {
+    return null;
+  }
+};
+
+const safeHeaderFilename = (filename: string): string => {
+  const cleaned = filename.replaceAll(/["\\\r\n/]+/gu, "_").trim();
+
+  return cleaned.length > 0 ? cleaned : "invoice.pdf";
+};
+
+const safeStorageFilename = (filename: string): string => {
+  const cleaned = filename.replaceAll(/[^A-Za-z0-9._-]+/gu, "_").slice(0, 120);
+
+  return cleaned.length > 0 ? cleaned : "invoice.pdf";
+};
 
 const runWiseSync = (bindings: LiveBindings, wiseToken: string) =>
   syncWiseToD1({
@@ -362,6 +456,265 @@ const syncFreeAgentResponse = (
     return jsonResponse(synced.success, 200);
   });
 
+const invoiceFileResponse = (
+  request: Request,
+  bindings: LiveBindings,
+  rawId: string
+): Effect.Effect<Response> =>
+  Effect.gen(function* handleInvoiceFile() {
+    const refused = yield* accessRefusal(request, bindings);
+
+    if (Option.isSome(refused)) {
+      return refused.value;
+    }
+
+    const documentId = decodeInvoiceId(rawId);
+
+    if (documentId === null) {
+      return jsonResponse({ error: "InvalidInvoiceId" }, 400);
+    }
+
+    const bucket = bindings.INVOICES_BUCKET;
+
+    if (bucket === undefined) {
+      return jsonResponse({ error: "InvoicesBucketNotConfigured" }, 503);
+    }
+
+    const rowsResult = yield* Effect.gen(function* loadInvoiceMeta() {
+      const sql = yield* SqliteClient;
+
+      return yield* sql.query(
+        "SELECT id, profile_id, r2_key, content_type, original_filename FROM invoice_documents WHERE id = ?",
+        [documentId],
+        InvoiceFileRowSchema
+      );
+    }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)), Effect.result);
+
+    if (Result.isFailure(rowsResult)) {
+      return jsonResponse({ error: "InvoiceStoreUnavailable" }, 502);
+    }
+
+    const row = rowsResult.success.at(0);
+
+    if (row === undefined) {
+      return jsonResponse({ error: "InvoiceNotFound" }, 404);
+    }
+
+    const objectResult = yield* Effect.tryPromise({
+      catch: () => "BucketUnavailable" as const,
+      try: () => bucket.get(row.r2_key),
+    }).pipe(Effect.result);
+
+    if (Result.isFailure(objectResult)) {
+      return jsonResponse({ error: "InvoiceStorageUnavailable" }, 502);
+    }
+
+    const object = objectResult.success;
+
+    if (object === null) {
+      return jsonResponse({ error: "InvoiceFileMissing" }, 404);
+    }
+
+    const url = new URL(request.url);
+    const safeName = safeHeaderFilename(row.original_filename);
+
+    const disposition =
+      url.searchParams.get("download") === "1"
+        ? `attachment; filename="${safeName}"`
+        : `inline; filename="${safeName}"`;
+
+    return new Response(object.body, {
+      headers: {
+        "Cache-Control": "private, max-age=300",
+        "Content-Disposition": disposition,
+        "Content-Type":
+          row.content_type.length > 0 ? row.content_type : "application/pdf",
+        "X-Content-Type-Options": "nosniff",
+      },
+      status: 200,
+    });
+  });
+
+const invoiceUploadResponse = (
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> =>
+  Effect.gen(function* handleInvoiceUpload() {
+    const refused = yield* accessRefusal(request, bindings);
+
+    if (Option.isSome(refused)) {
+      return refused.value;
+    }
+
+    const bucket = bindings.INVOICES_BUCKET;
+
+    if (bucket === undefined) {
+      return jsonResponse({ error: "InvoicesBucketNotConfigured" }, 503);
+    }
+
+    const bodyTextResult = yield* Effect.tryPromise({
+      catch: () => "BodyReadFailed" as const,
+      try: () => request.text(),
+    }).pipe(Effect.result);
+
+    if (Result.isFailure(bodyTextResult)) {
+      return jsonResponse({ error: "InvalidUploadRequest" }, 400);
+    }
+
+    const parsedBody = yield* Schema.decodeEffect(
+      Schema.fromJsonString(UploadInvoiceRequestSchema)
+    )(bodyTextResult.success).pipe(Effect.result);
+
+    if (Result.isFailure(parsedBody)) {
+      return jsonResponse({ error: "InvalidUploadRequest" }, 400);
+    }
+
+    const body = parsedBody.success;
+    const decodedBytes = Base64.decode(body.dataBase64.replaceAll(/\s+/gu, ""));
+
+    if (Result.isFailure(decodedBytes)) {
+      return jsonResponse({ error: "InvalidBase64" }, 400);
+    }
+
+    const bytes = new Uint8Array(decodedBytes.success);
+
+    if (bytes.byteLength > MAX_INVOICE_UPLOAD_BYTES) {
+      return jsonResponse({ error: "FileTooLarge" }, 413);
+    }
+
+    const digestBuffer = yield* Effect.promise(() =>
+      crypto.subtle.digest("SHA-256", bytes)
+    );
+
+    const sha256 = Hex.encode(new Uint8Array(digestBuffer));
+    const safeName = safeStorageFilename(body.filename);
+
+    const r2Key = `archive/${body.profileId}/${body.documentDate.slice(0, 7)}/${sha256.slice(0, 12)}-${safeName}`;
+
+    const contentType =
+      body.contentType !== undefined && body.contentType.trim().length > 0
+        ? body.contentType.trim()
+        : "application/pdf";
+
+    const transactionId =
+      body.transactionId !== undefined &&
+      body.transactionId !== null &&
+      body.transactionId.trim().length > 0
+        ? body.transactionId.trim()
+        : null;
+
+    const existingResult = yield* Effect.gen(function* checkExistingUpload() {
+      const sql = yield* SqliteClient;
+
+      return yield* sql.query(
+        "SELECT id, r2_key, transaction_id FROM invoice_documents WHERE profile_id = ? AND sha256 = ?",
+        [body.profileId, sha256],
+        ExistingUploadRowSchema
+      );
+    }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)), Effect.result);
+
+    if (Result.isFailure(existingResult)) {
+      return jsonResponse({ error: "InvoiceStoreUnavailable" }, 502);
+    }
+
+    const existing = existingResult.success.at(0);
+
+    if (existing !== undefined) {
+      if (transactionId !== null && existing.transaction_id === null) {
+        const attachResult = yield* Effect.gen(function* attachExisting() {
+          const sql = yield* SqliteClient;
+
+          return yield* sql.execute(
+            "UPDATE invoice_documents SET transaction_id = ? WHERE profile_id = ? AND id = ? AND transaction_id IS NULL",
+            [transactionId, body.profileId, existing.id]
+          );
+        }).pipe(
+          Effect.provide(d1SqliteClientLayer(bindings.DB)),
+          Effect.result
+        );
+
+        if (Result.isFailure(attachResult)) {
+          return jsonResponse({ error: "InvoiceAttachFailed" }, 502);
+        }
+      }
+
+      return jsonResponse(
+        {
+          documentId: existing.id,
+          r2Key: existing.r2_key,
+          sha256,
+          status: "existing",
+        },
+        200
+      );
+    }
+
+    const putResult = yield* Effect.tryPromise({
+      catch: () => "BucketPutFailed" as const,
+      try: () =>
+        bucket.put(r2Key, bytes, {
+          httpMetadata: { contentType },
+        }),
+    }).pipe(Effect.result);
+
+    if (Result.isFailure(putResult)) {
+      return jsonResponse({ error: "InvoiceStorageUnavailable" }, 502);
+    }
+
+    const documentId = `doc-${body.profileId.slice(0, 12)}-${sha256.slice(0, 24)}`;
+    const now = yield* Clock.currentTimeMillis;
+
+    const hasValidAmount =
+      body.amountMinor !== undefined &&
+      body.amountMinor !== null &&
+      body.amountCurrency !== undefined &&
+      body.amountCurrency !== null &&
+      /^[A-Z]{3}$/u.test(body.amountCurrency);
+
+    const amountMinor = hasValidAmount ? (body.amountMinor ?? null) : null;
+
+    const amountCurrency = hasValidAmount
+      ? (body.amountCurrency ?? null)
+      : null;
+
+    const insertResult = yield* Effect.gen(function* storeUploadedInvoice() {
+      const sql = yield* SqliteClient;
+
+      return yield* sql.execute(
+        "INSERT INTO invoice_documents (id, profile_id, transaction_id, vendor_payee_id, document_type, document_date, amount_minor, amount_currency, original_filename, content_type, size_bytes, sha256, r2_key, source, source_ref, archive_state, archive_target_id, archive_file_id, archived_at, archive_failure_reason, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload', NULL, 'unarchived', NULL, NULL, NULL, NULL, ?)",
+        [
+          documentId,
+          body.profileId,
+          transactionId,
+          body.documentType ?? "invoice",
+          body.documentDate,
+          amountMinor,
+          amountCurrency,
+          safeName,
+          contentType,
+          bytes.byteLength,
+          sha256,
+          r2Key,
+          now,
+        ]
+      );
+    }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)), Effect.result);
+
+    if (Result.isFailure(insertResult)) {
+      return jsonResponse({ error: "InvoiceStoreUnavailable" }, 502);
+    }
+
+    return jsonResponse(
+      {
+        documentId,
+        r2Key,
+        sha256,
+        status: "stored",
+      },
+      200
+    );
+  });
+
 const scheduledWiseSync = (bindings: LiveBindings, wiseToken: string) =>
   runWiseSync(bindings, wiseToken).pipe(
     Effect.matchEffect({
@@ -426,6 +779,18 @@ export default {
 
     if (url.pathname === "/app/sync/freeagent" && request.method === "POST") {
       return await Effect.runPromise(syncFreeAgentResponse(request, bindings));
+    }
+
+    if (url.pathname === "/app/invoices/upload" && request.method === "POST") {
+      return await Effect.runPromise(invoiceUploadResponse(request, bindings));
+    }
+
+    const invoiceFileId = invoiceFileIdFrom(url.pathname);
+
+    if (invoiceFileId !== null && request.method === "GET") {
+      return await Effect.runPromise(
+        invoiceFileResponse(request, bindings, invoiceFileId)
+      );
     }
 
     return await bindings.ASSETS.fetch(request);

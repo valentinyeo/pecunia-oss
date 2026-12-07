@@ -13,6 +13,7 @@ import {
   countInvoiceCoverageContract,
   deleteInvoiceSourceContract,
   listArchivedDocumentsContract,
+  listInvoiceDocumentsContract,
   listInvoiceStatusContract,
   matchInvoicesContract,
   readArchivePlacesContract,
@@ -380,6 +381,21 @@ export const listArchivedDocuments = implement(
   )
 );
 
+export const listInvoiceDocuments = implement(
+  listInvoiceDocumentsContract,
+  decodedHandler(listInvoiceDocumentsContract, ({ profileId }) =>
+    Effect.gen(function* listProfileInvoiceDocuments() {
+      const person = yield* CurrentPerson;
+
+      const scope = yield* readScopeOf(person, profileId);
+
+      const service = yield* InvoiceService;
+
+      return yield* service.documents(scope);
+    })
+  )
+);
+
 export const invoiceCapabilities = [
   attachInvoice,
   matchInvoices,
@@ -398,4 +414,5 @@ export const invoiceCapabilities = [
   readInvoiceDocument,
   removeInvoiceDocument,
   listArchivedDocuments,
+  listInvoiceDocuments,
 ] as const;

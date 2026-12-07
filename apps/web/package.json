@@ -42,6 +42,7 @@
     "@pecunia/database": "workspace:*",
     "@pecunia/devtools": "workspace:*",
     "@pecunia/investments": "workspace:*",
+    "@pecunia/invoices": "workspace:*",
     "@pecunia/motion": "workspace:*",
     "@pecunia/reporting": "workspace:*",
     "@pecunia/settings": "workspace:*",

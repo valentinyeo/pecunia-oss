@@ -31,6 +31,7 @@ Status: partly built. Seventeen capabilities exist in `packages/invoices` with t
 - `readInvoiceDocument` (`packages/invoices/src/capabilities.ts`) returns one stored document with its storage key, content type, size, fingerprint, payment, and its path in the place's folder tree once archived. The bytes stay in the object store at the storage key.
 - `removeInvoiceDocument` (`packages/invoices/src/capabilities.ts`) deletes one stored document so its payment needs an invoice again. A copy already written into an archive place is left where it is, and an unknown document fails with `UnknownInvoice`.
 - `listArchivedDocuments` (`packages/invoices/src/capabilities.ts`) pages through archived documents newest archive instant first, then document id ascending, with a cursor carrying the instant and id of the last row, so a walk repeats nothing and drops nothing. A page holds between 1 and 200 documents.
+- `listInvoiceDocuments` (`packages/invoices/src/capabilities.ts`) lists all stored invoice documents in a profile, newest document date first, including attached, unattached, archived, and unarchived documents.
 
 All seventeen are implemented and tested at the package level in `packages/invoices/test/`: the demo book through the handlers, every boundary schema, and 600-case runs over dates, amounts, matching, archive transitions, and blocklists. Every read needs the `read` scope and every write the `write` scope, so a viewer gets `Forbidden` from a write and a person with no membership gets `Forbidden` from a read. A request field the contract cannot decode fails with `InvalidInvoiceRequest`, which names the capability, the field path, the schema's own problem sentence in `problem`, and a generic `fix` that starts with `Fix:`, all in plain strings only, never a branded id built from the bad input. `InvoiceExceptionRefused` and `LegacyFilesRefused` still answer when they name the rule better.
 
@@ -69,6 +70,7 @@ Checks this drive runs, on top of the six cross-cutting checks (the four generic
 The same drive calls all seventeen capability handlers against `packages/invoices/src/demo.ts`. Writes stay in that run's memory store:
 
 - `invoices-capability-lists-status`: outgoing payments appear newest first as Excepted, Missing, and Archived.
+- `invoices-capability-lists-documents`: lists both demo documents newest document date first.
 - `invoices-capability-counts-coverage`: each month's invoiced, excepted, and missing counts add to its payment count.
 - `invoices-capability-reads-places`: the local demo archive has its root and blocklist.
 - `invoices-capability-reads-sources`: the demo source names its vendor portal.

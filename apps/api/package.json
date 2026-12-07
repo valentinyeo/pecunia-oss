@@ -53,6 +53,7 @@
     "@pecunia/database": "workspace:*",
     "@pecunia/flags": "workspace:*",
     "@pecunia/investments": "workspace:*",
+    "@pecunia/invoices": "workspace:*",
     "@pecunia/reporting": "workspace:*",
     "@pecunia/settings": "workspace:*",
     "@pecunia/site": "workspace:*",

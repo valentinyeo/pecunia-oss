@@ -1,5 +1,6 @@
 // oxlint-disable eslint/max-classes-per-file -- Pecunia's Query and Command services share cache invalidation tags and RPC error handling in one client module.
 import { Command, Query } from "@effect/ui";
+import { HtmlFiles } from "@effect/ui/html";
 import {
   ImportSummarySchema,
   ImportTargetSchema,
@@ -51,6 +52,21 @@ import {
   TimestampSchema as InvestmentTimestampSchema,
 } from "@pecunia/investments/model";
 import {
+  ArchivePlacesSchema,
+  DocumentIdSchema as InvoiceDocumentIdSchema,
+  ExceptionReasonSchema,
+  InvoiceCoverageSchema,
+  InvoiceDocumentSchema,
+  InvoiceDocumentsSchema,
+  InvoiceExceptionSchema,
+  InvoiceStatusSchema,
+  MatchProposalsSchema,
+  MonthSchema as InvoiceMonthSchema,
+  ProfileIdSchema as InvoiceProfileIdSchema,
+  RemovedInvoiceDocumentSchema,
+  TransactionIdSchema as InvoiceTransactionIdSchema,
+} from "@pecunia/invoices";
+import {
   CategoryPaymentsSchema,
   CategoryReportSchema,
   ControlRoomSchema,
@@ -83,6 +99,7 @@ import {
   SubscriptionViewSchema,
 } from "@pecunia/subscriptions";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import { Base64 } from "effect/encoding";
 
 import { PecuniaApi } from "./api.js";
 
@@ -103,6 +120,8 @@ export const IncomeTag = Query.Tag("pecunia/Income");
 export const MonthsTag = Query.Tag("pecunia/Months");
 
 export const InvestmentsTag = Query.Tag("pecunia/Investments");
+
+export const InvoicesTag = Query.Tag("pecunia/Invoices");
 
 export const ImportTargetsTag = Query.Tag("pecunia/ImportTargets");
 
@@ -1436,6 +1455,347 @@ export class SaveActiveProfileCommand extends Command.Service<SaveActiveProfileC
   );
 }
 
+export class ListInvoiceStatusQuery extends Query.Service<ListInvoiceStatusQuery>()(
+  "pecunia/ListInvoiceStatus",
+  {
+    args: {
+      month: Schema.NullOr(Schema.String),
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    staleTime: "15 seconds",
+    success: InvoiceStatusSchema,
+    tags: [InvoicesTag],
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeListInvoiceStatus() {
+      const api = yield* PecuniaApi;
+
+      return ({ month, profileId }) =>
+        Effect.gen(function* runListInvoiceStatus() {
+          const decodedProfile = yield* Schema.decodeEffect(
+            InvoiceProfileIdSchema
+          )(profileId);
+
+          const decodedMonth =
+            month === null || month.length === 0
+              ? Option.none()
+              : Option.some(
+                  yield* Schema.decodeEffect(InvoiceMonthSchema)(month)
+                );
+
+          return yield* api.listInvoiceStatus({
+            month: decodedMonth,
+            profileId: decodedProfile,
+          });
+        }).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export class CountInvoiceCoverageQuery extends Query.Service<CountInvoiceCoverageQuery>()(
+  "pecunia/CountInvoiceCoverage",
+  {
+    args: {
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    staleTime: "15 seconds",
+    success: InvoiceCoverageSchema,
+    tags: [InvoicesTag],
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeCountInvoiceCoverage() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId }) =>
+        Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
+          Effect.flatMap((id) => api.countInvoiceCoverage({ profileId: id })),
+          Effect.mapError(toUiError)
+        );
+    })
+  );
+}
+
+export class ListInvoiceDocumentsQuery extends Query.Service<ListInvoiceDocumentsQuery>()(
+  "pecunia/ListInvoiceDocuments",
+  {
+    args: {
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    staleTime: "15 seconds",
+    success: InvoiceDocumentsSchema,
+    tags: [InvoicesTag],
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeListInvoiceDocuments() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId }) =>
+        Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
+          Effect.flatMap((id) => api.listInvoiceDocuments({ profileId: id })),
+          Effect.mapError(toUiError)
+        );
+    })
+  );
+}
+
+export class MatchInvoicesQuery extends Query.Service<MatchInvoicesQuery>()(
+  "pecunia/MatchInvoices",
+  {
+    args: {
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    staleTime: "15 seconds",
+    success: MatchProposalsSchema,
+    tags: [InvoicesTag],
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeMatchInvoices() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId }) =>
+        Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
+          Effect.flatMap((id) => api.matchInvoices({ profileId: id })),
+          Effect.mapError(toUiError)
+        );
+    })
+  );
+}
+
+export class ReadArchivePlacesQuery extends Query.Service<ReadArchivePlacesQuery>()(
+  "pecunia/ReadArchivePlaces",
+  {
+    args: {
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    staleTime: "30 seconds",
+    success: ArchivePlacesSchema,
+    tags: [InvoicesTag],
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeReadArchivePlaces() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId }) =>
+        Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
+          Effect.flatMap((id) => api.readArchivePlaces({ profileId: id })),
+          Effect.mapError(toUiError)
+        );
+    })
+  );
+}
+
+export class AttachInvoiceCommand extends Command.Service<AttachInvoiceCommand>()(
+  "pecunia/AttachInvoice",
+  {
+    args: {
+      documentId: Schema.String,
+      profileId: Schema.String,
+      transactionId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: () => [InvoicesTag],
+    mode: "queue",
+    success: InvoiceDocumentSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeAttachInvoice() {
+      const api = yield* PecuniaApi;
+
+      return ({ documentId, profileId, transactionId }) =>
+        Effect.gen(function* runAttachInvoice() {
+          const decodedProfile = yield* Schema.decodeEffect(
+            InvoiceProfileIdSchema
+          )(profileId);
+
+          const decodedDocument = yield* Schema.decodeEffect(
+            InvoiceDocumentIdSchema
+          )(documentId);
+
+          const decodedTransaction = yield* Schema.decodeEffect(
+            InvoiceTransactionIdSchema
+          )(transactionId);
+
+          return yield* api.attachInvoice({
+            documentId: decodedDocument,
+            profileId: decodedProfile,
+            transactionId: decodedTransaction,
+          });
+        }).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export class RecordInvoiceExceptionCommand extends Command.Service<RecordInvoiceExceptionCommand>()(
+  "pecunia/RecordInvoiceException",
+  {
+    args: {
+      profileId: Schema.String,
+      reason: Schema.String,
+      transactionId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: () => [InvoicesTag],
+    mode: "queue",
+    success: InvoiceExceptionSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeRecordInvoiceException() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId, reason, transactionId }) =>
+        Effect.gen(function* runRecordInvoiceException() {
+          const decodedProfile = yield* Schema.decodeEffect(
+            InvoiceProfileIdSchema
+          )(profileId);
+
+          const decodedTransaction = yield* Schema.decodeEffect(
+            InvoiceTransactionIdSchema
+          )(transactionId);
+
+          const decodedReason =
+            yield* Schema.decodeEffect(ExceptionReasonSchema)(reason);
+
+          return yield* api.recordInvoiceException({
+            profileId: decodedProfile,
+            reason: decodedReason,
+            transactionId: decodedTransaction,
+          });
+        }).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export class RemoveInvoiceDocumentCommand extends Command.Service<RemoveInvoiceDocumentCommand>()(
+  "pecunia/RemoveInvoiceDocument",
+  {
+    args: {
+      documentId: Schema.String,
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: () => [InvoicesTag],
+    mode: "queue",
+    success: RemovedInvoiceDocumentSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeRemoveInvoiceDocument() {
+      const api = yield* PecuniaApi;
+
+      return ({ documentId, profileId }) =>
+        Effect.gen(function* runRemoveInvoiceDocument() {
+          const decodedProfile = yield* Schema.decodeEffect(
+            InvoiceProfileIdSchema
+          )(profileId);
+
+          const decodedDocument = yield* Schema.decodeEffect(
+            InvoiceDocumentIdSchema
+          )(documentId);
+
+          return yield* api.removeInvoiceDocument({
+            documentId: decodedDocument,
+            profileId: decodedProfile,
+          });
+        }).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export const UploadInvoiceResponseSchema = Schema.Struct({
+  documentId: Schema.String,
+  r2Key: Schema.String,
+  sha256: Schema.String,
+  status: Schema.Literals(["existing", "stored"]),
+});
+
+export class UploadInvoiceFileCommand extends Command.Service<UploadInvoiceFileCommand>()(
+  "pecunia/UploadInvoiceFile",
+  {
+    args: {
+      documentDate: Schema.String,
+      file: Schema.instanceOf(File),
+      profileId: Schema.String,
+      transactionId: Schema.NullOr(Schema.String),
+    },
+    error: PecuniaUiError,
+    invalidates: () => [InvoicesTag],
+    mode: "queue",
+    success: UploadInvoiceResponseSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    ({ documentDate, file, profileId, transactionId }) =>
+      Effect.gen(function* runUploadInvoiceFile() {
+        const bytes = yield* HtmlFiles.readAsBytes(file).pipe(
+          Effect.mapError(() => ({
+            message: `Could not read ${file.name}. Choose a readable PDF file and try again.`,
+          }))
+        );
+
+        const now = yield* DateTime.now;
+        const fallbackDate = DateTime.formatIso(now).slice(0, 10);
+
+        const resolvedDate = /^\d{4}-\d{2}-\d{2}$/u.test(documentDate.trim())
+          ? documentDate.trim()
+          : fallbackDate;
+
+        const response = yield* Effect.tryPromise({
+          catch: () => ({
+            message:
+              "Could not reach /app/invoices/upload. Reload and try again.",
+          }),
+          try: () =>
+            globalThis.fetch("/app/invoices/upload", {
+              body: JSON.stringify({
+                contentType:
+                  file.type.length > 0 ? file.type : "application/pdf",
+                dataBase64: Base64.encode(bytes),
+                documentDate: resolvedDate,
+                documentType: "invoice",
+                filename: file.name.length > 0 ? file.name : "invoice.pdf",
+                profileId,
+                transactionId,
+              }),
+              headers: { "Content-Type": "application/json" },
+              method: "POST",
+            }),
+        });
+
+        const text = yield* Effect.tryPromise({
+          catch: () => ({
+            message: "Could not read the upload response from the server.",
+          }),
+          try: () => response.text(),
+        });
+
+        if (!response.ok) {
+          return yield* Effect.fail({
+            message:
+              text.length > 0
+                ? `Invoice upload failed (${response.status}): ${text}`
+                : `Invoice upload failed with HTTP ${response.status}.`,
+          });
+        }
+
+        return yield* Schema.decodeEffect(
+          Schema.fromJsonString(UploadInvoiceResponseSchema)
+        )(text).pipe(Effect.mapError(toUiError));
+      })
+  );
+}
+
 export const pecuniaQueryLayer = Layer.mergeAll(
   ReadSetupQuery.layer,
   ReadSavedProfileQuery.layer,
@@ -1452,6 +1812,11 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   ListBankLinesQuery.layer,
   ListSubscriptionsQuery.layer,
   ReadStudioQuery.layer,
+  ListInvoiceStatusQuery.layer,
+  CountInvoiceCoverageQuery.layer,
+  ListInvoiceDocumentsQuery.layer,
+  MatchInvoicesQuery.layer,
+  ReadArchivePlacesQuery.layer,
   ReviewBankLineCommand.layer,
   EditBankLineNoteCommand.layer,
   EditBankLineCategoryCommand.layer,
@@ -1469,7 +1834,11 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   ImportBankFileCommand.layer,
   SaveSettingsCommand.layer,
   CreateProfileCommand.layer,
-  SaveActiveProfileCommand.layer
+  SaveActiveProfileCommand.layer,
+  AttachInvoiceCommand.layer,
+  RecordInvoiceExceptionCommand.layer,
+  RemoveInvoiceDocumentCommand.layer,
+  UploadInvoiceFileCommand.layer
 );
 
 export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
@@ -1488,6 +1857,11 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   ListBankLinesQuery.toLayer(() => Effect.never),
   ListSubscriptionsQuery.toLayer(() => Effect.never),
   ReadStudioQuery.toLayer(() => Effect.never),
+  ListInvoiceStatusQuery.toLayer(() => Effect.never),
+  CountInvoiceCoverageQuery.toLayer(() => Effect.never),
+  ListInvoiceDocumentsQuery.toLayer(() => Effect.never),
+  MatchInvoicesQuery.toLayer(() => Effect.never),
+  ReadArchivePlacesQuery.toLayer(() => Effect.never),
   ReviewBankLineCommand.toLayer(() => Effect.never),
   EditBankLineNoteCommand.toLayer(() => Effect.never),
   EditBankLineCategoryCommand.toLayer(() => Effect.never),
@@ -1505,5 +1879,9 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   ImportBankFileCommand.toLayer(() => Effect.never),
   SaveSettingsCommand.toLayer(() => Effect.never),
   CreateProfileCommand.toLayer(() => Effect.never),
-  SaveActiveProfileCommand.toLayer(() => Effect.never)
+  SaveActiveProfileCommand.toLayer(() => Effect.never),
+  AttachInvoiceCommand.toLayer(() => Effect.never),
+  RecordInvoiceExceptionCommand.toLayer(() => Effect.never),
+  RemoveInvoiceDocumentCommand.toLayer(() => Effect.never),
+  UploadInvoiceFileCommand.toLayer(() => Effect.never)
 );

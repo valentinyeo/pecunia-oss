@@ -709,3 +709,16 @@ export const ArchivedDocumentsSchema = Schema.Struct({
 });
 
 export type ArchivedDocuments = typeof ArchivedDocumentsSchema.Type;
+
+export const ListInvoiceDocumentsRequestSchema = Schema.Struct({
+  profileId: ProfileIdSchema,
+});
+
+export type ListInvoiceDocumentsRequest =
+  typeof ListInvoiceDocumentsRequestSchema.Type;
+
+export const InvoiceDocumentsSchema = Schema.Struct({
+  documents: Schema.Array(InvoiceDocumentSchema),
+});
+
+export type InvoiceDocuments = typeof InvoiceDocumentsSchema.Type;

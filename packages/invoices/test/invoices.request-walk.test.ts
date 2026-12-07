@@ -139,6 +139,7 @@ const casesByCapability = {
       },
     },
   ],
+  listInvoiceDocuments: [{ field: "profileId", input: { profileId: "" } }],
   listInvoiceStatus: [
     {
       field: "month",

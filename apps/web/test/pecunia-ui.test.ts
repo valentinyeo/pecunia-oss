@@ -322,4 +322,81 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
         }).pipe(Effect.provide(Layer.mergeAll(layer, TestHost.layer())));
       })
   );
+
+  it.effect(
+    "renders /app/invoices split-pane viewer, filters unlinked PDFs with inline iframe, and records an exception in D1",
+    () =>
+      Effect.gen(function* testInvoicesPlay() {
+        const ssrLayer = yield* acquireLivePecuniaLayer("/app/invoices");
+
+        const rendered = yield* HtmlServer.renderToHtml(
+          PecuniaApp,
+          Router.props(PecuniaRoute),
+          { budget: "2 seconds" }
+        ).pipe(Effect.provide(ssrLayer));
+
+        expect(rendered.html).toContain("Invoices");
+        expect(rendered.html).toContain("Demo Cloud Hosting");
+        expect(rendered.html).toContain("Archived");
+        expect(rendered.html).toContain("Excepted");
+        expect(rendered.html).toContain("Missing");
+
+        const playLayer = yield* acquireLivePecuniaLayer("/app/invoices");
+
+        yield* Effect.gen(function* driveInvoices() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Unlinked PDFs" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(Locator.text("demo-design-tool-2025-03.pdf"))
+            .toExist();
+          yield* play
+            .expect(
+              Locator.attr(
+                "src",
+                "/app/invoices/0192f0c1-0038-7d36-85ce-5ceb83cb9775/file"
+              )
+            )
+            .toExist();
+
+          yield* play.click(HtmlLocator.role("button", { name: "Archived" }));
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(Locator.text("demo-cloud-hosting-2025-02.pdf"))
+            .toExist();
+          yield* play
+            .expect(
+              Locator.attr(
+                "src",
+                "/app/invoices/0192f0c1-0037-7a04-8ca7-ca71e8a2c121/file"
+              )
+            )
+            .toExist();
+
+          yield* play.click(HtmlLocator.role("button", { name: "Missing" }));
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.click(HtmlLocator.role("button", { name: /Demo Rail/u }));
+          yield* play.type(
+            HtmlLocator.label("Exception reason"),
+            "No receipt issued"
+          );
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Save exception" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("status"))
+            .toHaveText("Exception saved to D1.");
+        }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
+      })
+  );
 });

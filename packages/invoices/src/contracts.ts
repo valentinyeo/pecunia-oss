@@ -21,12 +21,14 @@ import {
   DeleteInvoiceSourceSchema,
   InvoiceCoverageSchema,
   InvoiceDocumentSchema,
+  InvoiceDocumentsSchema,
   InvoiceExceptionSchema,
   InvoiceSourceSchema,
   InvoiceSourcesSchema,
   InvoiceStatusSchema,
   LegacyFilesSchema,
   ListArchivedDocumentsRequestSchema,
+  ListInvoiceDocumentsRequestSchema,
   MatchInvoicesRequestSchema,
   MatchProposalsSchema,
   ReadArchivePlacesRequestSchema,
@@ -300,6 +302,22 @@ export const listArchivedDocumentsContract = defineContract(
   }
 );
 
+export const listInvoiceDocumentsContract = defineContract(
+  "listInvoiceDocuments",
+  {
+    annotations: { idempotent: true, readOnly: true },
+    description:
+      "List all stored invoice documents in a profile, newest document date first, including attached, unattached, archived, and unarchived documents.",
+    failure: Schema.Union([
+      Forbidden,
+      InvalidInvoiceRequest,
+      InvoiceStoreError,
+    ]),
+    input: ListInvoiceDocumentsRequestSchema,
+    output: InvoiceDocumentsSchema,
+  }
+);
+
 export const invoiceContracts = [
   attachInvoiceContract,
   matchInvoicesContract,
@@ -318,4 +336,5 @@ export const invoiceContracts = [
   readInvoiceDocumentContract,
   removeInvoiceDocumentContract,
   listArchivedDocumentsContract,
+  listInvoiceDocumentsContract,
 ] as const;

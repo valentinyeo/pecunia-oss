@@ -7,6 +7,7 @@ export const PecuniaRoute = Route.union({
   Dashboard: Route.make("/app"),
   Income: Route.make("/app/income"),
   Investments: Route.make("/app/investments"),
+  Invoices: Route.make("/app/invoices"),
   Merchants: Route.make("/app/merchants"),
   Months: Route.make("/app/months"),
   NotFound: Route.make("/*"),
@@ -32,6 +33,11 @@ export const navItems: readonly NavItem[] = [
   {
     label: "Transactions",
     route: PecuniaRoute.Transactions(),
+    section: "Money",
+  },
+  {
+    label: "Invoices",
+    route: PecuniaRoute.Invoices(),
     section: "Money",
   },
   {
@@ -69,6 +75,7 @@ export const routeTitle = (route: PecuniaRouteValue): string =>
     Dashboard: () => "Dashboard",
     Income: () => "Income",
     Investments: () => "Investments",
+    Invoices: () => "Invoices",
     Merchants: () => "Merchants",
     Months: () => "Monthly",
     NotFound: () => "Page not found",

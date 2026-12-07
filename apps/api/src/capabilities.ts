@@ -15,6 +15,9 @@ import {
 } from "@pecunia/investments";
 import { investmentCapabilities } from "@pecunia/investments/capabilities";
 import { d1InvestmentsLayer } from "@pecunia/investments/d1";
+import { InvoiceService } from "@pecunia/invoices";
+import { invoiceCapabilities } from "@pecunia/invoices/capabilities";
+import { d1InvoiceStoreLayer } from "@pecunia/invoices/d1";
 import { ReportService } from "@pecunia/reporting";
 import { reportCapabilities } from "@pecunia/reporting/capabilities";
 import { d1ReportSourceLayer } from "@pecunia/reporting/d1";
@@ -51,6 +54,7 @@ export const pecuniaCapabilities = [
   ...subscriptionCapabilities,
   ...reportCapabilities,
   ...investmentCapabilities,
+  ...invoiceCapabilities,
   ...bankImportCapabilities,
 ] as const;
 
@@ -74,6 +78,7 @@ export const pecuniaServicesLayer = (options?: D1ReportSourceOptions) =>
         )
       )
     ),
+    InvoiceService.layer.pipe(Layer.provide(d1InvoiceStoreLayer)),
     d1ImportLedgerLayer,
     Digest.layerWebCrypto.pipe(
       Layer.provide(WebCrypto.layer(globalThis.crypto))

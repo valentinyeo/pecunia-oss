@@ -19,6 +19,7 @@ import { CategoriesPage } from "./categories.js";
 import { DashboardPage } from "./dashboard.js";
 import { IncomePage } from "./income.js";
 import { InvestmentsPage } from "./investments.js";
+import { InvoicesPage } from "./invoices.js";
 import { MonthsPage } from "./months.js";
 import { ReviewPage } from "./review.js";
 import { RulesPage } from "./rules.js";
@@ -183,6 +184,11 @@ export const PecuniaApp = Html.component({
       Investments: () =>
         InvestmentsPage(h, {
           key: `investments:${activeProfileId}`,
+          props: { profileId: activeProfileId },
+        }),
+      Invoices: () =>
+        InvoicesPage(h, {
+          key: `invoices:${activeProfileId}`,
           props: { profileId: activeProfileId },
         }),
       Merchants: () => laterScreen(h, "Merchants"),
