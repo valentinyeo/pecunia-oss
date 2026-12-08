@@ -71,9 +71,7 @@ describe("invoice auto-matcher", () => {
     ]);
   });
 
-  it(
-    "uses filename tokens to break ties between same-amount transactions",
-    () => {
+  it("uses filename tokens to break ties between same-amount transactions", () => {
     const docs: readonly AutoMatchCandidateDoc[] = [
       {
         amountCurrency: "USD",
