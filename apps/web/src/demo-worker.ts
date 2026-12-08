@@ -124,6 +124,36 @@ export default {
       );
     }
 
+    if (
+      url.pathname === "/app/sync/invoices/drive" &&
+      request.method === "POST"
+    ) {
+      return Response.json(
+        {
+          alreadyOnDrive: 0,
+          archived: 0,
+          failed: 0,
+          remaining: 0,
+          skippedBlocked: 0,
+        },
+        { status: 200 }
+      );
+    }
+
+    if (
+      url.pathname === "/app/sync/invoices/auto-match" &&
+      request.method === "POST"
+    ) {
+      return Response.json(
+        {
+          matched: 0,
+          remainingUnlinked: 0,
+          skippedAmbiguous: 0,
+        },
+        { status: 200 }
+      );
+    }
+
     const invoiceFileId = invoiceFileIdFrom(url.pathname);
 
     if (invoiceFileId !== null && request.method === "GET") {

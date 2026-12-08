@@ -862,6 +862,7 @@ export const d1ReportSourceLayer = (
                WHERE t.profile_id = ?
                  AND t.status = 'posted'
                  AND t.direction = 'out'
+                 AND t.source_minor > 0
                  AND t.value_date >= ?
                  AND COALESCE(c.spending_type, 'uncategorized') <> 'personal'
                  AND t.classification NOT IN ('self_transfer', 'internal_transfer', 'excluded', 'tax_payment')

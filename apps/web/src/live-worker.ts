@@ -10,6 +10,11 @@ import {
 import type { D1DatabaseLike } from "@pecunia/database/sqlite-client";
 import { refreshLivePricesInD1 } from "@pecunia/investments/d1";
 import type { LivePriceRefreshSummary } from "@pecunia/investments/d1";
+import { autoMatchInvoicesInD1 } from "@pecunia/invoices/auto-match";
+import type {
+  AutoMatchError,
+  AutoMatchSummary,
+} from "@pecunia/invoices/auto-match";
 import {
   DriveMirrorError,
   mirrorInvoicesToDrive,
@@ -263,6 +268,7 @@ interface InvoiceUploadBody {
 }
 
 type LiveJsonBody =
+  | AutoMatchSummary
   | DriveMirrorSummary
   | FreeAgentBackfillSummary
   | FreeAgentD1SyncSummary
@@ -270,6 +276,13 @@ type LiveJsonBody =
   | LiveErrorBody
   | LivePriceRefreshSummary
   | SanitizedWiseSyncSummary;
+
+const AutoMatchRequestSchema = Schema.Struct({
+  profileId: Schema.optional(Schema.NonEmptyString),
+  windowDays: Schema.optional(Schema.Int),
+});
+
+type AutoMatchRequest = typeof AutoMatchRequestSchema.Type;
 
 const DriveMirrorRequestSchema = Schema.Struct({
   limit: Schema.optional(Schema.Int),
@@ -317,6 +330,8 @@ const UploadInvoiceRequestSchema = Schema.Struct({
   ),
   filename: Schema.NonEmptyString,
   profileId: Schema.NonEmptyString,
+  source: Schema.optional(Schema.Literals(["agent", "email", "upload"])),
+  sourceRef: Schema.optional(Schema.NullOr(Schema.String)),
   transactionId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
@@ -425,6 +440,15 @@ const writeR2ObjectBytes = (
         httpMetadata: { contentType },
       }),
   }).pipe(Effect.asVoid);
+
+const runAutoMatch = (
+  bindings: LiveBindings,
+  options: AutoMatchRequest = {}
+): Effect.Effect<AutoMatchSummary, AutoMatchError> =>
+  autoMatchInvoicesInD1({
+    profileId: options.profileId,
+    windowDays: options.windowDays,
+  }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)));
 
 const runDriveMirror = (
   bindings: LiveBindings,
@@ -655,6 +679,69 @@ const parseOptionalBackfillRequest = (
     return parsed.success;
   });
 
+const parseOptionalAutoMatchRequest = (
+  request: Request
+): Effect.Effect<AutoMatchRequest, Response> =>
+  Effect.gen(function* readAutoMatchRequest() {
+    const textResult = yield* Effect.tryPromise({
+      catch: () => "BodyReadFailed" as const,
+      try: () => request.text(),
+    }).pipe(Effect.result);
+
+    if (Result.isFailure(textResult)) {
+      return yield* Effect.fail(jsonResponse({ error: "InvalidRequest" }, 400));
+    }
+
+    const trimmed = textResult.success.trim();
+
+    if (trimmed.length === 0) {
+      return {};
+    }
+
+    const parsed = yield* Schema.decodeEffect(
+      Schema.fromJsonString(AutoMatchRequestSchema)
+    )(trimmed).pipe(Effect.result);
+
+    if (Result.isFailure(parsed)) {
+      return yield* Effect.fail(jsonResponse({ error: "InvalidRequest" }, 400));
+    }
+
+    return parsed.success;
+  });
+
+const syncAutoMatchResponse = (
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> =>
+  Effect.gen(function* handleAutoMatch() {
+    const refused = yield* accessRefusal(request, bindings);
+
+    if (Option.isSome(refused)) {
+      return refused.value;
+    }
+
+    const optionsResult = yield* parseOptionalAutoMatchRequest(request).pipe(
+      Effect.result
+    );
+
+    if (Result.isFailure(optionsResult)) {
+      return optionsResult.failure;
+    }
+
+    const matched = yield* runAutoMatch(bindings, optionsResult.success).pipe(
+      Effect.result
+    );
+
+    if (Result.isFailure(matched)) {
+      return jsonResponse(
+        { error: matched.failure._tag, reason: matched.failure.reason },
+        502
+      );
+    }
+
+    return jsonResponse(matched.success, 200);
+  });
+
 const syncDriveResponse = (
   request: Request,
   bindings: LiveBindings
@@ -846,6 +933,8 @@ interface PreparedUpload {
   readonly r2Key: string;
   readonly safeName: string;
   readonly sha256: string;
+  readonly source: "agent" | "email" | "upload";
+  readonly sourceRef: string | null;
   readonly transactionId: string | null;
 }
 
@@ -923,6 +1012,11 @@ const prepareInvoiceUpload = (
     const r2Key = `archive/${body.profileId}/${body.documentDate.slice(0, 7)}/${sha256.slice(0, 12)}-${safeName}`;
 
     const contentType = optionalTrimmed(body.contentType) ?? "application/pdf";
+    const rawSourceRef = optionalTrimmed(body.sourceRef);
+
+    const sourceRef =
+      rawSourceRef === null ? null : rawSourceRef.slice(0, 1024);
+
     const transactionId = optionalTrimmed(body.transactionId);
     const amount = optionalAmountOf(body);
 
@@ -937,6 +1031,8 @@ const prepareInvoiceUpload = (
       r2Key,
       safeName,
       sha256,
+      source: body.source ?? "upload",
+      sourceRef,
       transactionId,
     };
   });
@@ -998,7 +1094,7 @@ const persistNewUpload = (
       const sql = yield* SqliteClient;
 
       return yield* sql.execute(
-        "INSERT INTO invoice_documents (id, profile_id, transaction_id, vendor_payee_id, document_type, document_date, amount_minor, amount_currency, original_filename, content_type, size_bytes, sha256, r2_key, source, source_ref, archive_state, archive_target_id, archive_file_id, archived_at, archive_failure_reason, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload', NULL, 'unarchived', NULL, NULL, NULL, NULL, ?)",
+        "INSERT INTO invoice_documents (id, profile_id, transaction_id, vendor_payee_id, document_type, document_date, amount_minor, amount_currency, original_filename, content_type, size_bytes, sha256, r2_key, source, source_ref, archive_state, archive_target_id, archive_file_id, archived_at, archive_failure_reason, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unarchived', NULL, NULL, NULL, NULL, ?)",
         [
           documentId,
           upload.profileId,
@@ -1012,6 +1108,8 @@ const persistNewUpload = (
           upload.bytes.byteLength,
           upload.sha256,
           upload.r2Key,
+          upload.source,
+          upload.sourceRef,
           now,
         ]
       );
@@ -1135,6 +1233,10 @@ const routePostSync = (
 
   if (pathname === "/app/sync/freeagent") {
     return syncFreeAgentResponse(request, bindings);
+  }
+
+  if (pathname === "/app/sync/invoices/auto-match") {
+    return syncAutoMatchResponse(request, bindings);
   }
 
   if (pathname === "/app/sync/invoices/drive") {

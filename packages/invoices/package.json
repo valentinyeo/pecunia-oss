@@ -15,6 +15,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./auto-match": {
+      "types": "./src/auto-match.ts",
+      "import": "./dist/auto-match.js",
+      "default": "./dist/auto-match.js"
+    },
     "./capabilities": {
       "types": "./src/capabilities.ts",
       "import": "./dist/capabilities.js",

@@ -393,4 +393,43 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
         expect(byId.get(coffeeTxId)?.spendingType).toBe("mixed");
       }).pipe(Effect.provide(demoD1Layer()))
   );
+
+  it.effect(
+    "excludes zero-amount outgoing card authorisations unless a document is already attached",
+    () =>
+      Effect.gen(function* testZeroAmountExclusion() {
+        const client = yield* SqliteClient;
+        const holdTxId = "0192f0c1-0098-7000-8000-000000000001";
+        const attachedZeroTxId = "0192f0c1-0098-7000-8000-000000000002";
+        const zeroDocId = "0192f0c1-0099-7000-8000-000000000001";
+
+        yield* client.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', 'tx-d1-zero-hold-01', 'posted', 'out', 1765281600000, '2025-12-09', 0, 'GBP', NULL, NULL, 0, 'GBP', NULL, NULL, 'Google *Temporary Hold', '', 'Card authorisation hold', '', NULL, NULL, 'none', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765281600000, 1765281600000)",
+          [holdTxId, demoProfileId]
+        );
+
+        yield* client.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', 'tx-d1-zero-attached-01', 'posted', 'out', 1765285200000, '2025-12-09', 0, 'GBP', NULL, NULL, 0, 'GBP', NULL, NULL, 'Zero Credit Invoice', '', 'Settled with credit', '', NULL, NULL, 'none', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765285200000, 1765285200000)",
+          [attachedZeroTxId, demoProfileId]
+        );
+
+        yield* client.execute(
+          "INSERT INTO invoice_documents (id, profile_id, transaction_id, vendor_payee_id, document_type, document_date, amount_minor, amount_currency, original_filename, content_type, size_bytes, sha256, r2_key, source, source_ref, archive_state, archive_target_id, archive_file_id, archived_at, archive_failure_reason, created_at) VALUES (?, ?, ?, NULL, 'invoice', '2025-12-09', 0, 'GBP', 'zero-credit-invoice.pdf', 'application/pdf', 1024, ?, 'archive/zero-credit-invoice.pdf', 'upload', NULL, 'unarchived', NULL, NULL, NULL, NULL, 1765285200000)",
+          [zeroDocId, demoProfileId, attachedZeroTxId, "c".repeat(64)]
+        );
+
+        const status = yield* listInvoiceStatus.handler({
+          month: Option.none(),
+          profileId: demoProfileId,
+        });
+
+        expect(status.rows.some((row) => row.transactionId === holdTxId)).toBe(
+          false
+        );
+        expect(
+          status.rows.some((row) => row.transactionId === attachedZeroTxId)
+        ).toBe(true);
+        expect(status.missingCount).toBe(6);
+      }).pipe(Effect.provide(demoD1Layer()))
+  );
 });

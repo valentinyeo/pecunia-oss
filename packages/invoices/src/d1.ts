@@ -565,7 +565,7 @@ export const d1InvoiceStoreLayer = Layer.effect(
     ) {
       const rows = yield* client
         .query(
-          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id WHERE t.profile_id = ? AND t.status != 'reversed' ORDER BY t.value_date DESC, t.id ASC`,
+          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id WHERE t.profile_id = ? AND t.status != 'reversed' AND (t.direction != 'out' OR t.source_minor > 0 OR EXISTS (SELECT 1 FROM invoice_documents d WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id)) ORDER BY t.value_date DESC, t.id ASC`,
           [profileId],
           TransactionRowSchema
         )

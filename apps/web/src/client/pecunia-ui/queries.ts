@@ -52,7 +52,9 @@ import {
   TimestampSchema as InvestmentTimestampSchema,
 } from "@pecunia/investments/model";
 import {
+  ArchivePlaceSchema,
   ArchivePlacesSchema,
+  ArchiveProviderSchema,
   DocumentIdSchema as InvoiceDocumentIdSchema,
   ExceptionReasonSchema,
   InvoiceCoverageSchema,
@@ -64,6 +66,7 @@ import {
   MonthSchema as InvoiceMonthSchema,
   ProfileIdSchema as InvoiceProfileIdSchema,
   RemovedInvoiceDocumentSchema,
+  SaveArchivePlaceRequestSchema,
   TransactionIdSchema as InvoiceTransactionIdSchema,
 } from "@pecunia/invoices";
 import {
@@ -1863,6 +1866,177 @@ export class UploadInvoiceFileCommand extends Command.Service<UploadInvoiceFileC
   );
 }
 
+export class SetArchivePlaceCommand extends Command.Service<SetArchivePlaceCommand>()(
+  "pecunia/SetArchivePlace",
+  {
+    args: {
+      blocklist: Schema.Array(Schema.String),
+      profileId: Schema.String,
+      provider: ArchiveProviderSchema,
+      rootRef: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: () => [InvoicesTag],
+    mode: "queue",
+    success: ArchivePlaceSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeSetArchivePlace() {
+      const api = yield* PecuniaApi;
+
+      return ({ blocklist, profileId, provider, rootRef }) =>
+        Schema.decodeEffect(SaveArchivePlaceRequestSchema)({
+          blocklist,
+          profileId,
+          provider,
+          rootRef,
+        }).pipe(
+          Effect.flatMap((request) => api.saveArchivePlace(request)),
+          Effect.mapError(toUiError)
+        );
+    })
+  );
+}
+
+const WorkerErrorResponseSchema = Schema.Struct({
+  error: Schema.String,
+  reason: Schema.optional(Schema.String),
+});
+
+const decodeWorkerError = Schema.decodeOption(
+  Schema.fromJsonString(WorkerErrorResponseSchema)
+);
+
+export const SyncDriveArchiveResponseSchema = Schema.Struct({
+  alreadyOnDrive: Schema.Int,
+  archived: Schema.Int,
+  failed: Schema.Int,
+  remaining: Schema.Int,
+  skippedBlocked: Schema.Int,
+});
+
+export class SyncDriveArchiveCommand extends Command.Service<SyncDriveArchiveCommand>()(
+  "pecunia/SyncDriveArchive",
+  {
+    args: {
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: () => [InvoicesTag],
+    mode: "queue",
+    success: SyncDriveArchiveResponseSchema,
+  }
+) {
+  static readonly layer = this.toLayer(({ profileId }) =>
+    Effect.gen(function* runSyncDriveArchive() {
+      const response = yield* Effect.tryPromise({
+        catch: () => ({
+          message:
+            "Could not reach /app/sync/invoices/drive. Reload and try again.",
+        }),
+        try: () =>
+          // @effect-diagnostics-next-line globalFetchInEffect:off -- browser Drive sync posts directly to the same-origin Worker endpoint.
+          globalThis.fetch("/app/sync/invoices/drive", {
+            body: JSON.stringify({ limit: 20, profileId }),
+            headers: { "Content-Type": "application/json" },
+            method: "POST",
+          }),
+      });
+
+      const text = yield* Effect.tryPromise({
+        catch: () => ({
+          message: "Could not read the Drive archive sync response.",
+        }),
+        try: () => response.text(),
+      });
+
+      if (!response.ok) {
+        const parsedError = decodeWorkerError(text);
+
+        if (
+          response.status === 503 &&
+          Option.isSome(parsedError) &&
+          parsedError.value.error === "DriveNotConfigured"
+        ) {
+          return yield* Effect.fail({
+            message:
+              "Google Drive OAuth is not connected yet. Add the Drive secrets to start archiving.",
+          });
+        }
+
+        return yield* Effect.fail({
+          message:
+            text.length > 0
+              ? `Drive archive sync failed (${response.status}): ${text}`
+              : `Drive archive sync failed with HTTP ${response.status}.`,
+        });
+      }
+
+      return yield* Schema.decodeEffect(
+        Schema.fromJsonString(SyncDriveArchiveResponseSchema)
+      )(text).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export const AutoMatchInvoicesResponseSchema = Schema.Struct({
+  matched: Schema.Int,
+  remainingUnlinked: Schema.Int,
+  skippedAmbiguous: Schema.Int,
+});
+
+export class AutoMatchInvoicesCommand extends Command.Service<AutoMatchInvoicesCommand>()(
+  "pecunia/AutoMatchInvoices",
+  {
+    args: {
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: () => [InvoicesTag],
+    mode: "queue",
+    success: AutoMatchInvoicesResponseSchema,
+  }
+) {
+  static readonly layer = this.toLayer(({ profileId }) =>
+    Effect.gen(function* runAutoMatchInvoices() {
+      const response = yield* Effect.tryPromise({
+        catch: () => ({
+          message:
+            "Could not reach /app/sync/invoices/auto-match. Reload and try again.",
+        }),
+        try: () =>
+          // @effect-diagnostics-next-line globalFetchInEffect:off -- browser auto-match posts directly to the same-origin Worker endpoint.
+          globalThis.fetch("/app/sync/invoices/auto-match", {
+            body: JSON.stringify({ profileId }),
+            headers: { "Content-Type": "application/json" },
+            method: "POST",
+          }),
+      });
+
+      const text = yield* Effect.tryPromise({
+        catch: () => ({
+          message: "Could not read the auto-match response from the server.",
+        }),
+        try: () => response.text(),
+      });
+
+      if (!response.ok) {
+        return yield* Effect.fail({
+          message:
+            text.length > 0
+              ? `Auto-match failed (${response.status}): ${text}`
+              : `Auto-match failed with HTTP ${response.status}.`,
+        });
+      }
+
+      return yield* Schema.decodeEffect(
+        Schema.fromJsonString(AutoMatchInvoicesResponseSchema)
+      )(text).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
 export const pecuniaQueryLayer = Layer.mergeAll(
   ReadSetupQuery.layer,
   ReadSavedProfileQuery.layer,
@@ -1905,8 +2079,11 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   SaveActiveProfileCommand.layer,
   SaveSidebarCollapsedCommand.layer,
   AttachInvoiceCommand.layer,
+  AutoMatchInvoicesCommand.layer,
   RecordInvoiceExceptionCommand.layer,
   RemoveInvoiceDocumentCommand.layer,
+  SetArchivePlaceCommand.layer,
+  SyncDriveArchiveCommand.layer,
   UploadInvoiceFileCommand.layer
 );
 
@@ -1952,7 +2129,10 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   SaveActiveProfileCommand.toLayer(() => Effect.never),
   SaveSidebarCollapsedCommand.toLayer(() => Effect.never),
   AttachInvoiceCommand.toLayer(() => Effect.never),
+  AutoMatchInvoicesCommand.toLayer(() => Effect.never),
   RecordInvoiceExceptionCommand.toLayer(() => Effect.never),
   RemoveInvoiceDocumentCommand.toLayer(() => Effect.never),
+  SetArchivePlaceCommand.toLayer(() => Effect.never),
+  SyncDriveArchiveCommand.toLayer(() => Effect.never),
   UploadInvoiceFileCommand.toLayer(() => Effect.never)
 );

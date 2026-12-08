@@ -15,6 +15,22 @@ export { ArchivePlaceUnavailable } from "./archive-place-unavailable.js";
 export { ArchiveStateRefused } from "./archive-state-refused.js";
 
 export {
+  AutoMatchError,
+  autoMatchInvoicesInD1,
+  DEFAULT_AUTO_MATCH_WINDOW_DAYS,
+  planAutoMatches,
+} from "./auto-match.js";
+
+export type {
+  AutoMatchCandidateDoc,
+  AutoMatchCandidateTx,
+  AutoMatchOptions,
+  AutoMatchPlan,
+  AutoMatchSummary,
+  PlannedAutoMatch,
+} from "./auto-match.js";
+
+export {
   attachInvoice,
   countInvoiceCoverage,
   deleteInvoiceSource,

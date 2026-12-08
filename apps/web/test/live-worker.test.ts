@@ -196,6 +196,18 @@ describe("live Worker", () => {
           error: "Unauthenticated",
           reason: "missing",
         });
+
+        const autoMatchResponse = yield* send(
+          new Request(`${origin}/app/sync/invoices/auto-match`, {
+            method: "POST",
+          })
+        );
+
+        expect(autoMatchResponse.status).toBe(401);
+        expect(yield* readErrorBody(autoMatchResponse)).toEqual({
+          error: "Unauthenticated",
+          reason: "missing",
+        });
       })
   );
 });

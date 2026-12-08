@@ -41,7 +41,7 @@ export interface DriveMirrorSummary {
   readonly skippedBlocked: number;
 }
 
-const DEFAULT_LIMIT = 50;
+const DEFAULT_LIMIT = 20;
 
 const MAX_LIMIT = 200;
 

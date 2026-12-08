@@ -505,4 +505,50 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
         }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
       })
   );
+
+  it.effect(
+    "saves a Google Drive archive folder URL on /app/invoices and reveals Open Drive folder and Sync to Drive controls",
+    () =>
+      Effect.gen(function* testInvoicesDriveArchiveBar() {
+        const playLayer = yield* acquireLivePecuniaLayer("/app/invoices");
+
+        yield* Effect.gen(function* driveArchiveBar() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(Locator.text("Drive archive: 1/2 archived"))
+            .toExist();
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Auto-match PDFs (1)" }))
+            .toExist();
+
+          yield* play.type(
+            HtmlLocator.label("Google Drive folder ID or URL"),
+            "https://drive.google.com/drive/folders/demo-drive-root-123?usp=sharing"
+          );
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Save Drive folder" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("status"))
+            .toHaveText("Google Drive archive folder saved to D1.");
+          yield* play
+            .expect(
+              Locator.attr(
+                "href",
+                "https://drive.google.com/drive/folders/demo-drive-root-123"
+              )
+            )
+            .toExist();
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Sync to Drive" }))
+            .toExist();
+        }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
+      })
+  );
 });

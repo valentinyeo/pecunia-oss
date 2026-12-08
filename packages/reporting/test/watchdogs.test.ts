@@ -304,6 +304,15 @@ describe("compliance watchdogs", () => {
           ]
         );
 
+        yield* sql.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, ?, 'tx-watchdog-zero-hold-01', 'posted', 'out', 1765360800000, '2025-12-10', 0, 'EUR', NULL, NULL, 0, 'EUR', NULL, NULL, 'Google *Temporary Hold', '', 'Card authorisation hold', '', NULL, NULL, 'none', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765360800000, 1765360800000)",
+          [
+            "0192f0c1-0095-7000-8000-000000000016",
+            seededProfileId,
+            demoAccountId,
+          ]
+        );
+
         const room = yield* readControlRoom
           .handler({ period: periodAll, profileIds: [seededProfileId] })
           .pipe(

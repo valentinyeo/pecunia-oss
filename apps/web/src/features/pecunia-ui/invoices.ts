@@ -13,6 +13,7 @@ import { AsyncResult } from "effect/reactivity";
 
 import {
   AttachInvoiceCommand,
+  AutoMatchInvoicesCommand,
   CountInvoiceCoverageQuery,
   ListInvoiceDocumentsQuery,
   ListInvoiceStatusQuery,
@@ -20,6 +21,8 @@ import {
   ReadArchivePlacesQuery,
   RecordInvoiceExceptionCommand,
   RemoveInvoiceDocumentCommand,
+  SetArchivePlaceCommand,
+  SyncDriveArchiveCommand,
   UploadInvoiceFileCommand,
 } from "../../client/pecunia-ui/queries.js";
 import { formatDay } from "../pecunia/day-format.js";
@@ -263,14 +266,117 @@ const coveragePctOf = (counts: Readonly<Record<InvoiceFilter, number>>) =>
 const formatKilobytes = (sizeBytes: number): string =>
   `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
 
-const archiveSummaryOf = (places: readonly ArchivePlace[]): string => {
-  const first = places.at(0);
+interface DriveArchiveStats {
+  readonly archived: number;
+  readonly failed: number;
+  readonly total: number;
+}
 
-  if (first === undefined) {
-    return "Not set";
+const DRIVE_FOLDERS_PATTERN = /\/folders\/(?<id>[A-Za-z0-9_-]+)/u;
+
+const DRIVE_QUERY_ID_PATTERN = /[?&]id=(?<id>[A-Za-z0-9_-]+)/u;
+
+const driveArchiveStatsOf = (
+  documents: readonly InvoiceDocument[]
+): DriveArchiveStats => {
+  let archived = 0;
+  let failed = 0;
+
+  for (const doc of documents) {
+    if (Predicate.isTagged(doc.archive, "Archived")) {
+      archived += 1;
+    } else if (Predicate.isTagged(doc.archive, "Failed")) {
+      failed += 1;
+    }
   }
 
-  return `${first.provider}: ${first.rootRef}`;
+  return { archived, failed, total: documents.length };
+};
+
+const drivePlaceOf = (
+  places: readonly ArchivePlace[]
+): ArchivePlace | undefined =>
+  places.find((place) => place.provider === "drive");
+
+const parseDriveFolderId = (raw: string): string | null => {
+  const trimmed = raw.trim();
+
+  if (trimmed.length === 0) {
+    return null;
+  }
+
+  const folderMatch = DRIVE_FOLDERS_PATTERN.exec(trimmed);
+
+  if (folderMatch?.groups?.id !== undefined) {
+    return folderMatch.groups.id;
+  }
+
+  const queryMatch = DRIVE_QUERY_ID_PATTERN.exec(trimmed);
+
+  if (queryMatch?.groups?.id !== undefined) {
+    return queryMatch.groups.id;
+  }
+
+  if (trimmed.includes("://") || trimmed.includes("/")) {
+    return null;
+  }
+
+  return trimmed;
+};
+
+const pdfCount = (count: number): string =>
+  `${count} PDF${count === 1 ? "" : "s"}`;
+
+const formatDriveSyncNotice = (summary: {
+  readonly alreadyOnDrive: number;
+  readonly archived: number;
+  readonly failed: number;
+  readonly remaining: number;
+  readonly skippedBlocked: number;
+}): string => {
+  const doneCount = summary.archived + summary.alreadyOnDrive;
+
+  if (doneCount === 0 && summary.failed === 0 && summary.remaining === 0) {
+    return summary.skippedBlocked > 0
+      ? `Skipped ${pdfCount(summary.skippedBlocked)} blocked.`
+      : "All PDFs already on Drive.";
+  }
+
+  const parts: string[] = [];
+
+  if (summary.archived > 0) {
+    parts.push(`Archived ${pdfCount(summary.archived)}`);
+  } else if (summary.alreadyOnDrive > 0) {
+    parts.push(`Linked ${pdfCount(summary.alreadyOnDrive)} already on Drive`);
+  }
+
+  if (summary.failed > 0) {
+    parts.push(`${summary.failed} failed`);
+  }
+
+  const headline = parts.length > 0 ? parts.join(", ") : "Drive sync complete";
+
+  return summary.remaining > 0
+    ? `${headline} (${summary.remaining} remaining)`
+    : headline;
+};
+
+const formatAutoMatchNotice = (summary: {
+  readonly matched: number;
+  readonly remainingUnlinked: number;
+  readonly skippedAmbiguous: number;
+}): string => {
+  if (summary.matched === 0) {
+    return summary.skippedAmbiguous > 0
+      ? `Matched 0 PDFs (${summary.skippedAmbiguous} ambiguous skipped).`
+      : "No unambiguous PDF matches found.";
+  }
+
+  const base = `Matched ${pdfCount(summary.matched)}`;
+
+  return summary.remainingUnlinked > 0
+    ? `${base} (${summary.remainingUnlinked} remaining)`
+    : base;
 };
 
 const matchesPaymentFilter = (
@@ -416,6 +522,7 @@ export const InvoicesMessage = UiSchema.TaggedEnum({
   ChangedUploadDate: { value: Schema.String },
   ChangedUploadTarget: { value: Schema.String },
   ClickedAttach: { documentId: Schema.String, transactionId: Schema.String },
+  ClickedAutoMatch: {},
   ClickedFilter: { filter: InvoiceFilterSchema },
   ClickedQuickReason: { reason: Schema.String },
   ClickedRemoveDocument: {
@@ -424,6 +531,7 @@ export const InvoicesMessage = UiSchema.TaggedEnum({
   },
   ClickedSelectDocumentTab: { documentId: Schema.String },
   ClickedSelectRow: { id: Schema.String },
+  ClickedSyncDrive: {},
   ClickedTogglePersonal: {},
   ClickedToggleUpload: {},
   ClickedToggleViewerExpanded: {},
@@ -435,11 +543,26 @@ export const InvoicesMessage = UiSchema.TaggedEnum({
     file: Schema.instanceOf(File),
     transactionId: Schema.NullOr(Schema.String),
   },
+  SubmittedDriveFolder: {},
   SubmittedException: { transactionId: Schema.String },
   SucceededAttach: { filename: Schema.String },
+  SucceededAutoMatch: {
+    matched: Schema.Int,
+    remainingUnlinked: Schema.Int,
+    skippedAmbiguous: Schema.Int,
+  },
+  SucceededDriveSync: {
+    alreadyOnDrive: Schema.Int,
+    archived: Schema.Int,
+    failed: Schema.Int,
+    remaining: Schema.Int,
+    skippedBlocked: Schema.Int,
+  },
   SucceededException: {},
   SucceededRemove: { filename: Schema.String },
+  SucceededSaveDriveFolder: {},
   SucceededUpload: { filename: Schema.String, status: Schema.String },
+  UpdatedDriveFolderDraft: { value: Schema.String },
   UpdatedExceptionDraft: { value: Schema.String },
   UpdatedSearch: { value: Schema.String },
 });
@@ -1323,7 +1446,6 @@ const renderRailList = (
 };
 
 interface SummaryRowInput {
-  readonly archiveText: string;
   readonly coveragePct: number;
   readonly h: InvoicesHtml;
   readonly hiddenPersonalCount: number;
@@ -1331,7 +1453,6 @@ interface SummaryRowInput {
 }
 
 const renderSummaryRow = ({
-  archiveText,
   coveragePct,
   h,
   hiddenPersonalCount,
@@ -1340,7 +1461,7 @@ const renderSummaryRow = ({
   h.div.class(sx(pecuniaUiStyles.invoiceSummaryRow)).children(
     h.p
       .class(sx(pecuniaUiStyles.invoiceSummary))
-      .children(`${coveragePct}% covered · ${archiveText}`),
+      .children(`${coveragePct}% covered`),
     hiddenPersonalCount > 0 || showPersonal
       ? h.button
           .attr("aria-pressed", String(showPersonal))
@@ -1357,6 +1478,86 @@ const renderSummaryRow = ({
               ? `Hide personal (${hiddenPersonalCount})`
               : `Show personal (${hiddenPersonalCount})`
           )
+      : null
+  );
+
+interface DriveArchiveBarInput {
+  readonly driveFolderDraft: string;
+  readonly drivePlace: ArchivePlace | undefined;
+  readonly h: InvoicesHtml;
+  readonly stats: DriveArchiveStats;
+  readonly unlinkedCount: number;
+}
+
+const renderDriveArchiveBar = ({
+  driveFolderDraft,
+  drivePlace,
+  h,
+  stats,
+  unlinkedCount,
+}: DriveArchiveBarInput) =>
+  h.div.class(sx(pecuniaUiStyles.invoiceArchiveBar)).children(
+    h.span
+      .class(sx(pecuniaUiStyles.invoiceSummary))
+      .children(`Drive archive: ${stats.archived}/${stats.total} archived`),
+    stats.failed > 0
+      ? h.span
+          .class(sx(pecuniaUiStyles.pillWarn))
+          .children(`${stats.failed} failed`)
+      : null,
+    drivePlace === undefined
+      ? h.form
+          .class(sx(pecuniaUiStyles.invoiceArchiveForm))
+          .on("submit", InvoicesMessage.SubmittedDriveFolder())
+          .children(
+            h.input
+              .attr("aria-label", "Google Drive folder ID or URL")
+              .attr("placeholder", "Google Drive folder ID or URL")
+              .attr("type", "text")
+              .class(
+                sx(pecuniaUiStyles.input, pecuniaUiStyles.invoiceArchiveInput)
+              )
+              .value(driveFolderDraft)
+              .on("input", ({ value }) =>
+                InvoicesMessage.UpdatedDriveFolderDraft({ value })
+              ),
+            h.button
+              .attr("type", "submit")
+              .class(
+                sx(
+                  pecuniaUiStyles.button,
+                  pecuniaUiStyles.buttonPrimary,
+                  pecuniaUiStyles.invoiceCompactBtn
+                )
+              )
+              .children("Save Drive folder")
+          )
+      : h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+          h.a
+            .attr(
+              "href",
+              `https://drive.google.com/drive/folders/${encodeURIComponent(drivePlace.rootRef)}`
+            )
+            .attr("rel", "noopener noreferrer")
+            .attr("target", "_blank")
+            .class(
+              sx(pecuniaUiStyles.headLink, pecuniaUiStyles.invoiceCompactLink)
+            )
+            .children("Open Drive folder"),
+          h.button
+            .attr("type", "button")
+            .class(
+              sx(pecuniaUiStyles.button, pecuniaUiStyles.invoiceCompactBtn)
+            )
+            .on("click", InvoicesMessage.ClickedSyncDrive())
+            .children("Sync to Drive")
+        ),
+    unlinkedCount > 0
+      ? h.button
+          .attr("type", "button")
+          .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.invoiceCompactBtn))
+          .on("click", InvoicesMessage.ClickedAutoMatch())
+          .children(`Auto-match PDFs (${unlinkedCount})`)
       : null
   );
 
@@ -1492,6 +1693,7 @@ export const InvoicesPage = Html.component({
   model: Schema.Struct({
     attachDocPick: Schema.String,
     attachPaymentPick: Schema.String,
+    driveFolderDraft: Schema.String,
     exceptionDraft: Schema.String,
     feedback: Schema.NullOr(Schema.String),
     filter: InvoiceFilterSchema,
@@ -1551,6 +1753,7 @@ export const InvoicesPage = Html.component({
   init: () => ({
     attachDocPick: "",
     attachPaymentPick: "",
+    driveFolderDraft: "",
     exceptionDraft: "",
     feedback: null,
     filter: "All",
@@ -1635,6 +1838,17 @@ export const InvoicesPage = Html.component({
           )
         );
       },
+      ClickedAutoMatch: () =>
+        $.evolve({ feedback: "Matching unlinked PDFs…" }).run(
+          AutoMatchInvoicesCommand.make({ profileId: $.props.profileId }).pipe(
+            Command.match({
+              onFailure: (error) =>
+                InvoicesMessage.FailedAction({ message: error.message }),
+              onSuccess: (summary) =>
+                InvoicesMessage.SucceededAutoMatch(summary),
+            })
+          )
+        ),
       ClickedFilter: ({ filter }) =>
         $.evolve({
           exceptionDraft: "",
@@ -1666,6 +1880,17 @@ export const InvoicesPage = Html.component({
           selectedDocId: null,
           selectedId: id,
         }),
+      ClickedSyncDrive: () =>
+        $.evolve({ feedback: "Syncing PDFs to Google Drive…" }).run(
+          SyncDriveArchiveCommand.make({ profileId: $.props.profileId }).pipe(
+            Command.match({
+              onFailure: (error) =>
+                InvoicesMessage.FailedAction({ message: error.message }),
+              onSuccess: (summary) =>
+                InvoicesMessage.SucceededDriveSync(summary),
+            })
+          )
+        ),
       ClickedTogglePersonal: () =>
         $.evolve({ showPersonal: !$.model.showPersonal }),
       ClickedToggleUpload: () =>
@@ -1694,6 +1919,31 @@ export const InvoicesPage = Html.component({
             })
           )
         ),
+      SubmittedDriveFolder: () => {
+        const rootRef = parseDriveFolderId($.model.driveFolderDraft);
+
+        if (rootRef === null) {
+          return $.evolve({
+            feedback:
+              "Paste a Google Drive folder URL or folder ID before saving.",
+          });
+        }
+
+        return $.evolve({ feedback: "Saving Google Drive folder…" }).run(
+          SetArchivePlaceCommand.make({
+            blocklist: [],
+            profileId: $.props.profileId,
+            provider: "drive",
+            rootRef,
+          }).pipe(
+            Command.match({
+              onFailure: (error) =>
+                InvoicesMessage.FailedAction({ message: error.message }),
+              onSuccess: () => InvoicesMessage.SucceededSaveDriveFolder(),
+            })
+          )
+        );
+      },
       SubmittedException: ({ transactionId }) => {
         const trimmed = $.model.exceptionDraft.trim();
 
@@ -1719,6 +1969,10 @@ export const InvoicesPage = Html.component({
       },
       SucceededAttach: ({ filename }) =>
         $.evolve({ feedback: `Attached ${filename} and saved to D1.` }),
+      SucceededAutoMatch: (summary) =>
+        $.evolve({ feedback: formatAutoMatchNotice(summary) }),
+      SucceededDriveSync: (summary) =>
+        $.evolve({ feedback: formatDriveSyncNotice(summary) }),
       SucceededException: () =>
         $.evolve({
           exceptionDraft: "",
@@ -1729,6 +1983,11 @@ export const InvoicesPage = Html.component({
           feedback: `Removed ${filename} from D1.`,
           selectedDocId: null,
         }),
+      SucceededSaveDriveFolder: () =>
+        $.evolve({
+          driveFolderDraft: "",
+          feedback: "Google Drive archive folder saved to D1.",
+        }),
       SucceededUpload: ({ filename, status }) =>
         $.evolve({
           feedback:
@@ -1737,6 +1996,8 @@ export const InvoicesPage = Html.component({
               : `Uploaded ${filename} and saved to D1.`,
           uploadOpen: false,
         }),
+      UpdatedDriveFolderDraft: ({ value }) =>
+        $.evolve({ driveFolderDraft: value }),
       UpdatedExceptionDraft: ({ value }) => $.evolve({ exceptionDraft: value }),
       UpdatedSearch: ({ value }) =>
         $.evolve({ search: value, selectedDocId: null }),
@@ -1744,6 +2005,10 @@ export const InvoicesPage = Html.component({
   },
   view: (h, model) => {
     const statusLoaded = AsyncResult.isSuccess(h.queries.status);
+
+    const allDocuments = AsyncResult.isSuccess(h.queries.documents)
+      ? h.queries.documents.value.documents
+      : [];
 
     const {
       activeAttachedDoc,
@@ -1759,9 +2024,7 @@ export const InvoicesPage = Html.component({
       unlinkedDocs,
       visibleMonths,
     } = deriveInvoicesViewData({
-      allDocuments: AsyncResult.isSuccess(h.queries.documents)
-        ? h.queries.documents.value.documents
-        : [],
+      allDocuments,
       allRows: statusLoaded ? h.queries.status.value.rows : [],
       fallbackMonths: AsyncResult.isSuccess(h.queries.coverage)
         ? h.queries.coverage.value.months
@@ -1782,6 +2045,9 @@ export const InvoicesPage = Html.component({
     const places = AsyncResult.isSuccess(h.queries.places)
       ? h.queries.places.value.places
       : [];
+
+    const drivePlace = drivePlaceOf(places);
+    const driveStats = driveArchiveStatsOf(allDocuments);
 
     const statusNotice = AsyncResult.match(h.queries.status, {
       onFailure: ({ cause }) => ({
@@ -1805,11 +2071,17 @@ export const InvoicesPage = Html.component({
             }),
             renderFilterPills(h, model.filter, counts),
             renderSummaryRow({
-              archiveText: archiveSummaryOf(places),
               coveragePct: coveragePctOf(counts),
               h,
               hiddenPersonalCount,
               showPersonal: model.showPersonal,
+            }),
+            renderDriveArchiveBar({
+              driveFolderDraft: model.driveFolderDraft,
+              drivePlace,
+              h,
+              stats: driveStats,
+              unlinkedCount: unlinkedDocs.length,
             }),
             renderSearchRow(h, model.search),
             model.uploadOpen
