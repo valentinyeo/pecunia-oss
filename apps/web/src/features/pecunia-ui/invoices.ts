@@ -390,64 +390,62 @@ const renderUnlinkedAttach = ({
       ? attachPaymentPick
       : (missingRows[0]?.transactionId ?? "");
 
-  return h.div
-    .class(sx(pecuniaUiStyles.viewerHead))
-    .children(
-      proposal !== undefined && proposedRow !== undefined
-        ? h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-            h.span
-              .class(sx(pecuniaUiStyles.pillInfo))
-              .children("Suggested match"),
-            h.button
-              .attr("type", "button")
-              .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary))
-              .on(
-                "click",
-                InvoicesMessage.ClickedAttach({
-                  documentId: document.id,
-                  transactionId: proposedRow.transactionId,
-                })
+  return h.div.class(sx(pecuniaUiStyles.viewerHead)).children(
+    proposal !== undefined && proposedRow !== undefined
+      ? h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+          h.span
+            .class(sx(pecuniaUiStyles.pillInfo))
+            .children("Suggested match"),
+          h.button
+            .attr("type", "button")
+            .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary))
+            .on(
+              "click",
+              InvoicesMessage.ClickedAttach({
+                documentId: document.id,
+                transactionId: proposedRow.transactionId,
+              })
+            )
+            .children(
+              `Attach to ${proposedRow.merchant} (${formatDay(proposedRow.paidOn)})`
+            )
+        )
+      : null,
+    missingRows.length > 0
+      ? h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+          h.select
+            .attr("aria-label", "Choose payment to attach")
+            .class(sx(pecuniaUiStyles.profileSelect))
+            .value(chosenPaymentId)
+            .on("change", ({ value }) =>
+              InvoicesMessage.ChangedAttachPaymentPick({ value })
+            )
+            .children(
+              missingRows.map((row) =>
+                h.option
+                  .key(row.transactionId)
+                  .attr("value", row.transactionId)
+                  .children(
+                    `${row.merchant} · ${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
+                  )
               )
-              .children(
-                `Attach to ${proposedRow.merchant} (${formatDay(proposedRow.paidOn)})`
-              )
-          )
-        : null,
-      missingRows.length > 0
-        ? h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-            h.select
-              .attr("aria-label", "Choose payment to attach")
-              .class(sx(pecuniaUiStyles.profileSelect))
-              .value(chosenPaymentId)
-              .on("change", ({ value }) =>
-                InvoicesMessage.ChangedAttachPaymentPick({ value })
-              )
-              .children(
-                missingRows.map((row) =>
-                  h.option
-                    .key(row.transactionId)
-                    .attr("value", row.transactionId)
-                    .children(
-                      `${row.merchant} · ${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
-                    )
-                )
-              ),
-            h.button
-              .attr("type", "button")
-              .class(sx(pecuniaUiStyles.button))
-              .on(
-                "click",
-                InvoicesMessage.ClickedAttach({
-                  documentId: document.id,
-                  transactionId: chosenPaymentId,
-                })
-              )
-              .children("Attach")
-          )
-        : h.p
-            .class(sx(pecuniaUiStyles.muted))
-            .children("No missing outgoing payments waiting for a PDF.")
-    );
+            ),
+          h.button
+            .attr("type", "button")
+            .class(sx(pecuniaUiStyles.button))
+            .on(
+              "click",
+              InvoicesMessage.ClickedAttach({
+                documentId: document.id,
+                transactionId: chosenPaymentId,
+              })
+            )
+            .children("Attach")
+        )
+      : h.p
+          .class(sx(pecuniaUiStyles.muted))
+          .children("No missing outgoing payments waiting for a PDF.")
+  );
 };
 
 interface DocumentViewerInput extends UnlinkedAttachInput {
@@ -1134,31 +1132,29 @@ const renderFilterPills = (
     );
 
 const renderSearchRow = (h: InvoicesHtml, search: string) =>
-  h.div
-    .class(sx(pecuniaUiStyles.invoiceSearchRow))
-    .children(
-      h.input
-        .attr("aria-label", "Search invoices")
-        .attr("placeholder", "Search merchant or filename…")
-        .attr("type", "search")
-        .class(sx(pecuniaUiStyles.input, pecuniaUiStyles.invoiceSearch))
-        .value(search)
-        .on("input", ({ value }) => InvoicesMessage.UpdatedSearch({ value })),
-      h.button
-        .attr("aria-label", "Previous invoice")
-        .attr("title", "Previous invoice (k)")
-        .attr("type", "button")
-        .class(sx(pecuniaUiStyles.button))
-        .on("click", InvoicesMessage.PressedPrevious())
-        .children("k"),
-      h.button
-        .attr("aria-label", "Next invoice")
-        .attr("title", "Next invoice (j)")
-        .attr("type", "button")
-        .class(sx(pecuniaUiStyles.button))
-        .on("click", InvoicesMessage.PressedNext())
-        .children("j")
-    );
+  h.div.class(sx(pecuniaUiStyles.invoiceSearchRow)).children(
+    h.input
+      .attr("aria-label", "Search invoices")
+      .attr("placeholder", "Search merchant or filename…")
+      .attr("type", "search")
+      .class(sx(pecuniaUiStyles.input, pecuniaUiStyles.invoiceSearch))
+      .value(search)
+      .on("input", ({ value }) => InvoicesMessage.UpdatedSearch({ value })),
+    h.button
+      .attr("aria-label", "Previous invoice")
+      .attr("title", "Previous invoice (k)")
+      .attr("type", "button")
+      .class(sx(pecuniaUiStyles.button))
+      .on("click", InvoicesMessage.PressedPrevious())
+      .children("k"),
+    h.button
+      .attr("aria-label", "Next invoice")
+      .attr("title", "Next invoice (j)")
+      .attr("type", "button")
+      .class(sx(pecuniaUiStyles.button))
+      .on("click", InvoicesMessage.PressedNext())
+      .children("j")
+  );
 
 const renderFeedback = (h: InvoicesHtml, feedback: string | null) =>
   feedback === null

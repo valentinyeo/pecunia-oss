@@ -208,29 +208,27 @@ const renderSidebar = ({
   setup,
   theme,
 }: SidebarInput) =>
-  h.div
-    .class(sx(shell.sidebar, collapsed && shell.sidebarHidden))
-    .children(
-      h.div.class(sx(shell.brandRow)).children(
-        h.a
-          .attr("href", PecuniaRoute.print(PecuniaRoute.Dashboard()))
-          .class(sx(shell.brand, styles.focus))
-          .children(
-            h.span.attr("aria-hidden", "true").class(sx(shell.brandMark)),
-            "Pecunia"
-          ),
-        h.button
-          .attr("aria-label", "Collapse sidebar")
-          .attr("title", "Collapse sidebar ([)")
-          .attr("type", "button")
-          .class(sx(shell.collapseButton, styles.focus))
-          .on("click", PecuniaAppMessage.ToggledSidebar())
-          .children("«")
-      ),
-      renderProfilePicker(h, setup, activeProfileId, route),
-      renderMainNav(h, route),
-      renderThemeGroup(h, theme)
-    );
+  h.div.class(sx(shell.sidebar, collapsed && shell.sidebarHidden)).children(
+    h.div.class(sx(shell.brandRow)).children(
+      h.a
+        .attr("href", PecuniaRoute.print(PecuniaRoute.Dashboard()))
+        .class(sx(shell.brand, styles.focus))
+        .children(
+          h.span.attr("aria-hidden", "true").class(sx(shell.brandMark)),
+          "Pecunia"
+        ),
+      h.button
+        .attr("aria-label", "Collapse sidebar")
+        .attr("title", "Collapse sidebar ([)")
+        .attr("type", "button")
+        .class(sx(shell.collapseButton, styles.focus))
+        .on("click", PecuniaAppMessage.ToggledSidebar())
+        .children("«")
+    ),
+    renderProfilePicker(h, setup, activeProfileId, route),
+    renderMainNav(h, route),
+    renderThemeGroup(h, theme)
+  );
 
 const renderExpandSidebar = (h: PecuniaHtml, collapsed: boolean) =>
   collapsed
