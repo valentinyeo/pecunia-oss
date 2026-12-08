@@ -895,12 +895,14 @@ const renderPaymentRow = (
               `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
             )
         ),
-        h.div.class(sx(pecuniaUiStyles.invoiceRowBadges)).children(
-          renderSpendingTag(h, spendingTag),
-          h.span
-            .class(sx(statusPillStyleOf(row.status)))
-            .children(statusLabelOf(row.status))
-        )
+        h.div
+          .class(sx(pecuniaUiStyles.invoiceRowBadges))
+          .children(
+            renderSpendingTag(h, spendingTag),
+            h.span
+              .class(sx(statusPillStyleOf(row.status)))
+              .children(statusLabelOf(row.status))
+          )
       )
   );
 };
@@ -967,16 +969,18 @@ const renderLeftPane = ({
       .children("No outgoing payments match this filter.");
   }
 
-  return h.ul.class(sx(pecuniaUiStyles.invoiceList)).children(
-    filteredPayments.map((row) =>
-      renderPaymentRow(
-        h,
-        row,
-        activeRow?.transactionId === row.transactionId,
-        showPersonal
+  return h.ul
+    .class(sx(pecuniaUiStyles.invoiceList))
+    .children(
+      filteredPayments.map((row) =>
+        renderPaymentRow(
+          h,
+          row,
+          activeRow?.transactionId === row.transactionId,
+          showPersonal
+        )
       )
-    )
-  );
+    );
 };
 
 interface RightPaneInput {
