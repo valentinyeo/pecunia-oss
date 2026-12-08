@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { pecuniaRpcWebHandler } from "@pecunia/api/rpc-handler";
 import { eventFlags, Flags } from "@pecunia/core/flags";
 import { openDemoSqliteLayer } from "@pecunia/database/node-sqlite";
+import { SqliteClient } from "@pecunia/database/sqlite-client";
 import { DateOnlySchema } from "@pecunia/reporting";
 import { Effect, Layer, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
@@ -15,20 +16,47 @@ import { pecuniaQueryLayer } from "../src/client/pecunia-ui/queries.js";
 import { PecuniaRoute } from "../src/client/pecunia-ui/route.js";
 import { PecuniaApp } from "../src/features/pecunia-ui/app.js";
 
-const acquireLivePecuniaLayer = (initialUrl: string) =>
+const demoSqliteWithPersonalExpenseLayer = (): Layer.Layer<SqliteClient> =>
+  Layer.effect(
+    SqliteClient,
+    Effect.gen(function* seedPersonalExpense() {
+      const client = yield* SqliteClient;
+      const profileId = "0192f0c1-0001-702d-8484-48490b729601";
+      const personalCategoryId = "0192f0c1-0094-7000-8000-000000000099";
+
+      yield* client
+        .execute(
+          "INSERT INTO categories (id, profile_id, name, parent_id, color, spending_type, created_at, archived_at) VALUES (?, ?, 'Personal Groceries', NULL, 'ink', 'personal', 1735722000000, NULL)",
+          [personalCategoryId, profileId]
+        )
+        .pipe(Effect.orDie);
+
+      yield* client
+        .execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', 'transaction-demo-personal-01', 'posted', 'out', 1765270800000, '2025-12-09', 3450, 'EUR', NULL, NULL, 3450, 'EUR', NULL, NULL, 'Demo Supermarket', '', 'Weekly groceries', '', NULL, ?, 'confirmed', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765270800000, 1765270800000)",
+          [
+            "0192f0c1-0095-7000-8000-000000000099",
+            profileId,
+            personalCategoryId,
+          ]
+        )
+        .pipe(Effect.orDie);
+
+      return client;
+    })
+  ).pipe(Layer.provide(openDemoSqliteLayer()));
+
+const acquireLivePecuniaLayer = (
+  initialUrl: string,
+  sqliteLayer: Layer.Layer<SqliteClient> = openDemoSqliteLayer()
+) =>
   Effect.gen(function* buildLiveLayer() {
     const today = yield* Schema.decodeEffect(DateOnlySchema)("2025-12-15");
+    const flags = Flags.defaults(eventFlags);
+    const options = { today };
 
     const rpcServer = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        pecuniaRpcWebHandler(
-          openDemoSqliteLayer(),
-          Flags.defaults(eventFlags),
-          {
-            today,
-          }
-        )
-      ),
+      Effect.sync(() => pecuniaRpcWebHandler(sqliteLayer, flags, options)),
       (handle) => Effect.promise(() => handle.dispose())
     );
 
@@ -426,6 +454,54 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           yield* play
             .expect(HtmlLocator.role("status"))
             .toHaveText("Exception saved to D1.");
+        }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
+      })
+  );
+
+  it.effect(
+    "hides personal-category payments on /app/invoices by default and reveals them with Show personal",
+    () =>
+      Effect.gen(function* testInvoicesPersonalToggle() {
+        const playLayer = yield* acquireLivePecuniaLayer(
+          "/app/invoices",
+          demoSqliteWithPersonalExpenseLayer()
+        );
+
+        yield* Effect.gen(function* drivePersonalToggle() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
+          yield* play.expect(Locator.text("Demo Supermarket")).toBeAbsent();
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "All 1" }))
+            .toExist();
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Show personal (1)" }))
+            .toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Show personal (1)" })
+          );
+          yield* play.expect(Locator.text("Demo Supermarket")).toExist();
+          yield* play.expect(Locator.text("Personal")).toExist();
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "All 2" }))
+            .toExist();
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Hide personal (1)" }))
+            .toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Hide personal (1)" })
+          );
+          yield* play.expect(Locator.text("Demo Supermarket")).toBeAbsent();
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Show personal (1)" }))
+            .toExist();
         }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
       })
   );

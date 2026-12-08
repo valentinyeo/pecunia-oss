@@ -49,6 +49,7 @@ import type {
   InvoiceSourceId,
   Payment,
   ProfileId,
+  SpendingType,
   TransactionId,
 } from "./model.js";
 import { InvoiceStore } from "./store.js";
@@ -60,7 +61,24 @@ const StoredArchiveStateSchema = Schema.Literals([
   "unarchived",
 ]);
 
+const CategorySpendingTypeSchema = Schema.Literals([
+  "business",
+  "mixed",
+  "personal",
+]);
+
+const TransactionClassificationSchema = Schema.Literals([
+  "excluded",
+  "income",
+  "internal_transfer",
+  "none",
+  "refund",
+  "self_transfer",
+  "tax_payment",
+]);
+
 const TransactionRowSchema = Schema.Struct({
+  category_spending_type: Schema.NullOr(CategorySpendingTypeSchema),
   direction: DirectionSchema,
   id: TransactionIdSchema,
   payee_id: Schema.NullOr(PayeeIdSchema),
@@ -70,6 +88,7 @@ const TransactionRowSchema = Schema.Struct({
   raw_reference: Schema.String,
   source_currency: CurrencyCodeSchema,
   source_minor: MinorUnitsSchema,
+  tx_classification: TransactionClassificationSchema,
   value_date: DateOnlySchema,
 });
 
@@ -146,7 +165,7 @@ const SourceIdRowSchema = Schema.Struct({
 const BlocklistJsonSchema = Schema.fromJsonString(BlocklistSchema);
 
 const SELECT_PAYMENT_COLUMNS =
-  "id, profile_id, direction, value_date, source_minor, source_currency, raw_merchant, raw_description, raw_reference, payee_id";
+  "t.id, t.profile_id, t.direction, t.value_date, t.source_minor, t.source_currency, t.raw_merchant, t.raw_description, t.raw_reference, t.payee_id, c.spending_type AS category_spending_type, t.classification AS tx_classification";
 
 const SELECT_DOCUMENT_COLUMNS =
   "id, profile_id, transaction_id, vendor_payee_id, document_type, document_date, amount_minor, amount_currency, original_filename, content_type, size_bytes, sha256, r2_key, source, source_ref, archive_state, archive_target_id, archive_file_id, archived_at, archive_failure_reason";
@@ -200,6 +219,19 @@ const merchantOf = (row: TransactionRow): string => {
   return candidate.slice(0, 200).trim();
 };
 
+const spendingTypeOf = (row: TransactionRow): Option.Option<SpendingType> => {
+  if (
+    row.tx_classification === "self_transfer" ||
+    row.tx_classification === "internal_transfer" ||
+    row.tx_classification === "excluded" ||
+    row.tx_classification === "tax_payment"
+  ) {
+    return Option.some("transfer");
+  }
+
+  return Option.fromNullishOr(row.category_spending_type);
+};
+
 const toPayment = (
   operation: "payment" | "payments",
   row: TransactionRow
@@ -216,7 +248,7 @@ const toPayment = (
       Effect.mapError(decodeFailed(operation, `merchant for payment ${row.id}`))
     );
 
-    return {
+    const base: Payment = {
       amount,
       direction: row.direction,
       id: row.id,
@@ -225,6 +257,13 @@ const toPayment = (
       payeeId: Option.fromNullishOr(row.payee_id),
       profileId: row.profile_id,
     };
+
+    return spendingTypeOf(row).pipe(
+      Option.match({
+        onNone: () => base,
+        onSome: (spendingType) => ({ ...base, spendingType }),
+      })
+    );
   });
 
 const decodeArchiveState = (
@@ -526,7 +565,7 @@ export const d1InvoiceStoreLayer = Layer.effect(
     ) {
       const rows = yield* client
         .query(
-          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions WHERE profile_id = ? AND status != 'reversed' ORDER BY value_date DESC, id ASC`,
+          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id WHERE t.profile_id = ? AND t.status != 'reversed' ORDER BY t.value_date DESC, t.id ASC`,
           [profileId],
           TransactionRowSchema
         )
@@ -547,7 +586,7 @@ export const d1InvoiceStoreLayer = Layer.effect(
     ) {
       const rows = yield* client
         .query(
-          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions WHERE profile_id = ? AND id = ? AND status != 'reversed'`,
+          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id WHERE t.profile_id = ? AND t.id = ? AND t.status != 'reversed'`,
           [profileId, transactionId],
           TransactionRowSchema
         )

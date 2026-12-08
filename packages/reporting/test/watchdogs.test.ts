@@ -237,4 +237,91 @@ describe("compliance watchdogs", () => {
         expect(bankFeeds.status).toBe("warning");
       }).pipe(Effect.provide(openDemoSqliteLayer()))
   );
+
+  it.effect(
+    "excludes personal-category and transfer outgoing transactions from the D1 missing invoices watchdog while counting business, mixed, and uncategorised ones",
+    () =>
+      Effect.gen(function* testMissingInvoicesExcludesPersonalAndTransfers() {
+        const seededProfileId = yield* Schema.decodeEffect(ProfileIdSchema)(
+          "0192f0c1-0001-702d-8484-48490b729601"
+        );
+
+        const d1Today =
+          yield* Schema.decodeEffect(DateOnlySchema)("2025-12-15");
+
+        const sql = yield* SqliteClient;
+        const personalCategoryId = "0192f0c1-0094-7000-8000-000000000010";
+        const demoAccountId = "0192f0c1-0006-7b7b-8ffd-ffde623dd8df";
+
+        yield* sql.execute(
+          "INSERT INTO categories (id, profile_id, name, parent_id, color, spending_type, created_at, archived_at) VALUES (?, ?, 'Personal Groceries', NULL, 'ink', 'personal', 1735722000000, NULL)",
+          [personalCategoryId, seededProfileId]
+        );
+
+        yield* sql.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, ?, 'tx-watchdog-personal-01', 'posted', 'out', 1765357200000, '2025-12-10', 1500, 'EUR', NULL, NULL, 1500, 'EUR', NULL, NULL, 'Demo Supermarket', '', 'Personal groceries', '', NULL, ?, 'confirmed', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765357200000, 1765357200000)",
+          [
+            "0192f0c1-0095-7000-8000-000000000011",
+            seededProfileId,
+            demoAccountId,
+            personalCategoryId,
+          ]
+        );
+
+        yield* sql.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, ?, 'tx-watchdog-transfer-01', 'posted', 'out', 1765357200000, '2025-12-10', 50000, 'EUR', NULL, NULL, 50000, 'EUR', NULL, NULL, 'Demo Owner Transfer', '', 'Transfer to Demo Person', '', NULL, NULL, 'none', NULL, NULL, NULL, 'self_transfer', '0192f0c1-0016-7311-8199-19910f9eacd3', NULL, '0192f0c1-0002-7f50-85ff-5ffb4c3ef459', NULL, 1765357200000, 1765357200000)",
+          [
+            "0192f0c1-0095-7000-8000-000000000012",
+            seededProfileId,
+            demoAccountId,
+          ]
+        );
+
+        yield* sql.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, ?, 'tx-watchdog-business-01', 'posted', 'out', 1765357200000, '2025-12-10', 2900, 'EUR', NULL, NULL, 2900, 'EUR', NULL, NULL, 'Demo SaaS', '', 'Business software', '', NULL, '0192f0c1-000d-75e9-8fd7-fd7e43c901ee', 'confirmed', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765357200000, 1765357200000)",
+          [
+            "0192f0c1-0095-7000-8000-000000000013",
+            seededProfileId,
+            demoAccountId,
+          ]
+        );
+
+        yield* sql.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, ?, 'tx-watchdog-mixed-01', 'posted', 'out', 1765357200000, '2025-12-10', 2100, 'EUR', NULL, NULL, 2100, 'EUR', NULL, NULL, 'Demo Bistro', '', 'Mixed meal', '', NULL, '0192f0c1-0011-79f9-8c9a-c9af5a7eff0d', 'confirmed', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765357200000, 1765357200000)",
+          [
+            "0192f0c1-0095-7000-8000-000000000014",
+            seededProfileId,
+            demoAccountId,
+          ]
+        );
+
+        yield* sql.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, ?, 'tx-watchdog-uncat-01', 'posted', 'out', 1765357200000, '2025-12-10', 1800, 'EUR', NULL, NULL, 1800, 'EUR', NULL, NULL, 'Demo Vendor', '', 'Uncategorised charge', '', NULL, NULL, 'none', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765357200000, 1765357200000)",
+          [
+            "0192f0c1-0095-7000-8000-000000000015",
+            seededProfileId,
+            demoAccountId,
+          ]
+        );
+
+        const room = yield* readControlRoom
+          .handler({ period: periodAll, profileIds: [seededProfileId] })
+          .pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                ReportService.layer.pipe(
+                  Layer.provide(d1ReportSourceLayer({ today: d1Today }))
+                ),
+                Layer.succeed(CurrentPerson, ownerFor(seededProfileId))
+              )
+            )
+          );
+
+        const { missingInvoices } = room.watchdogs;
+
+        expect(missingInvoices.currentMonthCount).toBe(3);
+        expect(missingInvoices.last90DaysCount).toBe(4);
+        expect(missingInvoices.status).toBe("warning");
+      }).pipe(Effect.provide(openDemoSqliteLayer()))
+  );
 });

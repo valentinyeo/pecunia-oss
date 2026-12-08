@@ -91,6 +91,15 @@ export const DirectionSchema = Schema.Literals(["in", "neutral", "out"]);
 
 export type Direction = typeof DirectionSchema.Type;
 
+export const SpendingTypeSchema = Schema.Literals([
+  "business",
+  "mixed",
+  "personal",
+  "transfer",
+]);
+
+export type SpendingType = typeof SpendingTypeSchema.Type;
+
 export const MerchantSchema = Schema.Trim.check(Schema.isMaxLength(200));
 
 export type Merchant = typeof MerchantSchema.Type;
@@ -232,6 +241,7 @@ export const PaymentSchema = Schema.Struct({
   paidOn: DateOnlySchema,
   payeeId: Schema.OptionFromNullishOr(PayeeIdSchema),
   profileId: ProfileIdSchema,
+  spendingType: Schema.optional(SpendingTypeSchema),
 });
 
 export type Payment = typeof PaymentSchema.Type;
@@ -501,6 +511,7 @@ export const InvoiceStatusRowSchema = Schema.Struct({
   paidOn: DateOnlySchema,
   payeeId: Schema.OptionFromNullishOr(PayeeIdSchema),
   sourceId: Schema.OptionFromNullishOr(InvoiceSourceIdSchema),
+  spendingType: Schema.optional(SpendingTypeSchema),
   status: PaymentInvoiceStatusSchema,
   transactionId: TransactionIdSchema,
 });

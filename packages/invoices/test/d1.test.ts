@@ -26,6 +26,7 @@ import {
 } from "../src/capabilities.js";
 import { d1InvoiceStoreLayer } from "../src/d1.js";
 import { demoPerson, demoProfileId } from "../src/demo.js";
+import type { InvoiceStatusRow } from "../src/model.js";
 import {
   ArchiveOutcomeSchema,
   DateOnlySchema,
@@ -340,6 +341,56 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
         });
 
         expect(status.rows).toHaveLength(8);
+      }).pipe(Effect.provide(demoD1Layer()))
+  );
+
+  it.effect(
+    "carries spendingType from category spending_type and transfer classifications on invoice status rows",
+    () =>
+      Effect.gen(function* testSpendingTypeMapping() {
+        const client = yield* SqliteClient;
+        const personalCategoryId = "0192f0c1-0094-7000-8000-000000000001";
+        const personalTxId = "0192f0c1-0095-7000-8000-000000000001";
+        const transferTxId = "0192f0c1-0096-7000-8000-000000000002";
+        const uncategorizedTxId = "0192f0c1-0097-7000-8000-000000000003";
+
+        yield* client.execute(
+          "INSERT INTO categories (id, profile_id, name, parent_id, color, spending_type, created_at, archived_at) VALUES (?, ?, 'Personal Groceries', NULL, 'ink', 'personal', 1735722000000, NULL)",
+          [personalCategoryId, demoProfileId]
+        );
+
+        yield* client.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', 'tx-d1-personal-01', 'posted', 'out', 1765270800000, '2025-12-09', 3450, 'EUR', NULL, NULL, 3450, 'EUR', NULL, NULL, 'Demo Supermarket', '', 'Personal shopping', '', NULL, ?, 'confirmed', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765270800000, 1765270800000)",
+          [personalTxId, demoProfileId, personalCategoryId]
+        );
+
+        yield* client.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', 'tx-d1-transfer-01', 'posted', 'out', 1765274400000, '2025-12-09', 50000, 'EUR', NULL, NULL, 50000, 'EUR', NULL, NULL, 'Demo Owner Transfer', '', 'Transfer to Demo Person', '', NULL, NULL, 'none', NULL, NULL, NULL, 'self_transfer', '0192f0c1-0016-7311-8199-19910f9eacd3', NULL, '0192f0c1-0002-7f50-85ff-5ffb4c3ef459', NULL, 1765274400000, 1765274400000)",
+          [transferTxId, demoProfileId]
+        );
+
+        yield* client.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', 'tx-d1-uncategorized-01', 'posted', 'out', 1765278000000, '2025-12-09', 1800, 'EUR', NULL, NULL, 1800, 'EUR', NULL, NULL, 'Demo Uncategorized Vendor', '', 'Pending category', '', NULL, NULL, 'none', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765278000000, 1765278000000)",
+          [uncategorizedTxId, demoProfileId]
+        );
+
+        const status = yield* listInvoiceStatus.handler({
+          month: Option.none(),
+          profileId: demoProfileId,
+        });
+
+        const byId = new Map<string, InvoiceStatusRow>(
+          status.rows.map((row) => [row.transactionId, row] as const)
+        );
+
+        const cloudTxId = "0192f0c1-0028-7018-8357-3578945c907b";
+        const coffeeTxId = "0192f0c1-002a-7549-8811-8111b948c159";
+
+        expect(byId.get(personalTxId)?.spendingType).toBe("personal");
+        expect(byId.get(transferTxId)?.spendingType).toBe("transfer");
+        expect(byId.get(uncategorizedTxId)?.spendingType).toBeUndefined();
+        expect(byId.get(cloudTxId)?.spendingType).toBe("business");
+        expect(byId.get(coffeeTxId)?.spendingType).toBe("mixed");
       }).pipe(Effect.provide(demoD1Layer()))
   );
 });

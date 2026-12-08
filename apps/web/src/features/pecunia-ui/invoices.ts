@@ -104,6 +104,117 @@ const archiveBadgeOf = (
 
 const ALL_MONTHS = "all";
 
+interface MonthSummary {
+  readonly invoiced: number;
+  readonly month: string;
+  readonly payments: number;
+}
+
+const isPersonalOrTransfer = (row: InvoiceStatusRow): boolean =>
+  row.spendingType === "personal" || row.spendingType === "transfer";
+
+const isEligibleRow = (
+  row: InvoiceStatusRow,
+  showPersonal: boolean
+): boolean => {
+  if (showPersonal) {
+    return true;
+  }
+
+  if (
+    Predicate.isTagged(row.status, "Archived") ||
+    Predicate.isTagged(row.status, "Invoiced")
+  ) {
+    return true;
+  }
+
+  return !isPersonalOrTransfer(row);
+};
+
+const eligibleRowsOf = (
+  rows: readonly InvoiceStatusRow[],
+  showPersonal: boolean
+): readonly InvoiceStatusRow[] =>
+  rows.filter((row) => isEligibleRow(row, showPersonal));
+
+const hiddenPersonalCountOf = (rows: readonly InvoiceStatusRow[]): number =>
+  rows.filter((row) => !isEligibleRow(row, false)).length;
+
+const spendingTagLabelOf = (row: InvoiceStatusRow): string | null => {
+  if (row.spendingType === "personal") {
+    return "Personal";
+  }
+
+  if (row.spendingType === "transfer") {
+    return "Transfer";
+  }
+
+  return null;
+};
+
+const isCoveredStatus = (status: PaymentInvoiceStatus): boolean =>
+  Predicate.isTagged(status, "Archived") ||
+  Predicate.isTagged(status, "Invoiced");
+
+const compareMonthDesc = (left: MonthSummary, right: MonthSummary): number => {
+  if (left.month === right.month) {
+    return 0;
+  }
+
+  return left.month < right.month ? 1 : -1;
+};
+
+const monthSummariesOf = (
+  rows: readonly InvoiceStatusRow[]
+): readonly MonthSummary[] => {
+  const counted = new Map<string, MonthSummary>();
+
+  for (const row of rows) {
+    const month = row.paidOn.slice(0, 7);
+
+    const existing = counted.get(month) ?? {
+      invoiced: 0,
+      month,
+      payments: 0,
+    };
+
+    counted.set(month, {
+      invoiced: existing.invoiced + (isCoveredStatus(row.status) ? 1 : 0),
+      month,
+      payments: existing.payments + 1,
+    });
+  }
+
+  return [...counted.values()].toSorted(compareMonthDesc);
+};
+
+const dropdownMonthsOf = (
+  allRows: readonly InvoiceStatusRow[],
+  statusLoaded: boolean,
+  fallbackMonths: readonly InvoiceCoverageMonth[],
+  showPersonal: boolean,
+  monthChoice: string | null
+): readonly MonthSummary[] => {
+  if (!statusLoaded) {
+    return fallbackMonths;
+  }
+
+  const summaries = monthSummariesOf(eligibleRowsOf(allRows, showPersonal));
+
+  if (
+    monthChoice === null ||
+    monthChoice === ALL_MONTHS ||
+    summaries.some((entry) => entry.month === monthChoice)
+  ) {
+    return summaries;
+  }
+
+  return [
+    ...summaries,
+    { invoiced: 0, month: monthChoice, payments: 0 },
+  ].toSorted(compareMonthDesc);
+};
+
 const fileUrlOf = (documentId: string, download = false): string =>
   `/app/invoices/${encodeURIComponent(documentId)}/file${download ? "?download=1" : ""}`;
 
@@ -120,9 +231,6 @@ const effectiveMonthOf = (
 
   return monthChoice ?? coverageMonths.at(0)?.month ?? null;
 };
-
-const requestedMonthOf = (monthChoice: string | null): string | null =>
-  monthChoice === ALL_MONTHS ? null : monthChoice;
 
 const rowsInMonthOf = (
   rows: readonly InvoiceStatusRow[],
@@ -316,6 +424,7 @@ export const InvoicesMessage = UiSchema.TaggedEnum({
   },
   ClickedSelectDocumentTab: { documentId: Schema.String },
   ClickedSelectRow: { id: Schema.String },
+  ClickedTogglePersonal: {},
   ClickedToggleUpload: {},
   ClickedToggleViewerExpanded: {},
   FailedAction: { message: Schema.String },
@@ -750,7 +859,51 @@ interface LeftPaneInput {
   readonly filteredPayments: readonly InvoiceStatusRow[];
   readonly filteredUnlinked: readonly InvoiceDocument[];
   readonly h: InvoicesHtml;
+  readonly showPersonal: boolean;
 }
+
+const renderSpendingTag = (h: InvoicesHtml, label: string | null) =>
+  label === null
+    ? null
+    : h.span.class(sx(pecuniaUiStyles.pillMuted)).children(label);
+
+const renderPaymentRow = (
+  h: InvoicesHtml,
+  row: InvoiceStatusRow,
+  selected: boolean,
+  showPersonal: boolean
+) => {
+  const spendingTag = showPersonal ? spendingTagLabelOf(row) : null;
+
+  return h.li.key(row.transactionId).children(
+    h.button
+      .attr("aria-pressed", String(selected))
+      .attr("type", "button")
+      .class(
+        sx(
+          pecuniaUiStyles.invoiceRowBtn,
+          selected && pecuniaUiStyles.invoiceRowSelected
+        )
+      )
+      .on("click", InvoicesMessage.ClickedSelectRow({ id: row.transactionId }))
+      .children(
+        h.div.children(
+          h.span.class(sx(pecuniaUiStyles.rowTitle)).children(row.merchant),
+          h.span
+            .class(sx(pecuniaUiStyles.rowMeta))
+            .children(
+              `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
+            )
+        ),
+        h.div.class(sx(pecuniaUiStyles.invoiceRowBadges)).children(
+          renderSpendingTag(h, spendingTag),
+          h.span
+            .class(sx(statusPillStyleOf(row.status)))
+            .children(statusLabelOf(row.status))
+        )
+      )
+  );
+};
 
 const renderLeftPane = ({
   activeRow,
@@ -759,6 +912,7 @@ const renderLeftPane = ({
   filteredPayments,
   filteredUnlinked,
   h,
+  showPersonal,
 }: LeftPaneInput) => {
   if (filter === "Unlinked") {
     if (filteredUnlinked.length === 0) {
@@ -814,38 +968,14 @@ const renderLeftPane = ({
   }
 
   return h.ul.class(sx(pecuniaUiStyles.invoiceList)).children(
-    filteredPayments.map((row) => {
-      const selected = activeRow?.transactionId === row.transactionId;
-
-      return h.li.key(row.transactionId).children(
-        h.button
-          .attr("aria-pressed", String(selected))
-          .attr("type", "button")
-          .class(
-            sx(
-              pecuniaUiStyles.invoiceRowBtn,
-              selected && pecuniaUiStyles.invoiceRowSelected
-            )
-          )
-          .on(
-            "click",
-            InvoicesMessage.ClickedSelectRow({ id: row.transactionId })
-          )
-          .children(
-            h.div.children(
-              h.span.class(sx(pecuniaUiStyles.rowTitle)).children(row.merchant),
-              h.span
-                .class(sx(pecuniaUiStyles.rowMeta))
-                .children(
-                  `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
-                )
-            ),
-            h.span
-              .class(sx(statusPillStyleOf(row.status)))
-              .children(statusLabelOf(row.status))
-          )
-      );
-    })
+    filteredPayments.map((row) =>
+      renderPaymentRow(
+        h,
+        row,
+        activeRow?.transactionId === row.transactionId,
+        showPersonal
+      )
+    )
   );
 };
 
@@ -1061,7 +1191,7 @@ const uploadDrawerPanel = (
 };
 
 interface RailHeaderInput {
-  readonly coverageMonths: readonly InvoiceCoverageMonth[];
+  readonly coverageMonths: readonly MonthSummary[];
   readonly effectiveMonth: string | null;
   readonly h: InvoicesHtml;
   readonly uploadOpen: boolean;
@@ -1188,6 +1318,171 @@ const renderRailList = (
         .children(notice.text);
 };
 
+interface SummaryRowInput {
+  readonly archiveText: string;
+  readonly coveragePct: number;
+  readonly h: InvoicesHtml;
+  readonly hiddenPersonalCount: number;
+  readonly showPersonal: boolean;
+}
+
+const renderSummaryRow = ({
+  archiveText,
+  coveragePct,
+  h,
+  hiddenPersonalCount,
+  showPersonal,
+}: SummaryRowInput) =>
+  h.div.class(sx(pecuniaUiStyles.invoiceSummaryRow)).children(
+    h.p
+      .class(sx(pecuniaUiStyles.invoiceSummary))
+      .children(`${coveragePct}% covered · ${archiveText}`),
+    hiddenPersonalCount > 0 || showPersonal
+      ? h.button
+          .attr("aria-pressed", String(showPersonal))
+          .attr("type", "button")
+          .class(
+            sx(
+              pecuniaUiStyles.invoicePersonalToggle,
+              showPersonal && pecuniaUiStyles.segmentOn
+            )
+          )
+          .on("click", InvoicesMessage.ClickedTogglePersonal())
+          .children(
+            showPersonal
+              ? `Hide personal (${hiddenPersonalCount})`
+              : `Show personal (${hiddenPersonalCount})`
+          )
+      : null
+  );
+
+interface SelectionMoveInput {
+  readonly allRows: readonly InvoiceStatusRow[];
+  readonly coverageMonths: readonly InvoiceCoverageMonth[];
+  readonly currentId: string | null;
+  readonly delta: -1 | 1;
+  readonly documents: readonly InvoiceDocument[];
+  readonly filter: InvoiceFilter;
+  readonly monthChoice: string | null;
+  readonly search: string;
+  readonly showPersonal: boolean;
+  readonly statusLoaded: boolean;
+}
+
+const movedSelectionIdOf = ({
+  allRows,
+  coverageMonths,
+  currentId,
+  delta,
+  documents,
+  filter,
+  monthChoice,
+  search,
+  showPersonal,
+  statusLoaded,
+}: SelectionMoveInput): string | null => {
+  const visibleMonths = dropdownMonthsOf(
+    allRows,
+    statusLoaded,
+    coverageMonths,
+    showPersonal,
+    monthChoice
+  );
+
+  const monthScopedRows = rowsInMonthOf(
+    allRows,
+    effectiveMonthOf(monthChoice, visibleMonths)
+  );
+
+  const eligibleMonthRows = eligibleRowsOf(monthScopedRows, showPersonal);
+  const ids = visibleIdsFrom(eligibleMonthRows, documents, filter, search);
+
+  return nextSelectedId(ids, currentId, delta);
+};
+
+interface DerivedViewInput {
+  readonly allDocuments: readonly InvoiceDocument[];
+  readonly allRows: readonly InvoiceStatusRow[];
+  readonly fallbackMonths: readonly InvoiceCoverageMonth[];
+  readonly filter: InvoiceFilter;
+  readonly monthChoice: string | null;
+  readonly search: string;
+  readonly selectedDocId: string | null;
+  readonly selectedId: string | null;
+  readonly showPersonal: boolean;
+  readonly statusLoaded: boolean;
+}
+
+const deriveInvoicesViewData = ({
+  allDocuments,
+  allRows,
+  fallbackMonths,
+  filter,
+  monthChoice,
+  search,
+  selectedDocId,
+  selectedId,
+  showPersonal,
+  statusLoaded,
+}: DerivedViewInput) => {
+  const documentsById = new Map(
+    allDocuments.map((doc) => [doc.id, doc] as const)
+  );
+
+  const unlinkedDocs = allDocuments.filter((doc) =>
+    Option.isNone(doc.transactionId)
+  );
+
+  const visibleMonths = dropdownMonthsOf(
+    allRows,
+    statusLoaded,
+    fallbackMonths,
+    showPersonal,
+    monthChoice
+  );
+
+  const effectiveMonth = effectiveMonthOf(monthChoice, visibleMonths);
+  const monthScopedRows = rowsInMonthOf(allRows, effectiveMonth);
+  const eligibleMonthRows = eligibleRowsOf(monthScopedRows, showPersonal);
+  const hiddenPersonalCount = hiddenPersonalCountOf(monthScopedRows);
+
+  const missingRows = eligibleRowsOf(allRows, showPersonal).filter((row) =>
+    Predicate.isTagged(row.status, "Missing")
+  );
+
+  const counts = countsOf(eligibleMonthRows, unlinkedDocs.length);
+
+  const filteredPayments = filterPaymentRows(
+    eligibleMonthRows,
+    filter,
+    search,
+    documentsById
+  );
+
+  const filteredUnlinked = filterUnlinkedDocuments(allDocuments, search);
+
+  const selection = resolveActiveSelection(
+    filter,
+    selectedId,
+    selectedDocId,
+    filteredPayments,
+    filteredUnlinked,
+    documentsById
+  );
+
+  return {
+    ...selection,
+    counts,
+    effectiveMonth,
+    filteredPayments,
+    filteredUnlinked,
+    hiddenPersonalCount,
+    missingRows,
+    unlinkedDocs,
+    visibleMonths,
+  };
+};
+
 export const InvoicesPage = Html.component({
   message: InvoicesMessage,
   model: Schema.Struct({
@@ -1200,6 +1495,7 @@ export const InvoicesPage = Html.component({
     search: Schema.String,
     selectedDocId: Schema.NullOr(Schema.String),
     selectedId: Schema.NullOr(Schema.String),
+    showPersonal: Schema.Boolean,
     uploadDate: Schema.String,
     uploadOpen: Schema.Boolean,
     uploadTargetId: Schema.String,
@@ -1239,13 +1535,10 @@ export const InvoicesPage = Html.component({
       query: ReadArchivePlacesQuery,
     },
     status: {
-      args: ({ model, props }) =>
+      args: ({ props }) =>
         props.profileId.length === 0
           ? undefined
-          : {
-              month: requestedMonthOf(model.monthChoice),
-              profileId: props.profileId,
-            },
+          : { month: null, profileId: props.profileId },
       query: ListInvoiceStatusQuery,
     },
   },
@@ -1261,6 +1554,7 @@ export const InvoicesPage = Html.component({
     search: "",
     selectedDocId: null,
     selectedId: null,
+    showPersonal: false,
     uploadDate: "",
     uploadOpen: false,
     uploadTargetId: "",
@@ -1274,34 +1568,29 @@ export const InvoicesPage = Html.component({
   ],
   update: ($, message) => {
     const moveSelection = (delta: -1 | 1) => {
-      const rows = AsyncResult.isSuccess($.queries.status)
-        ? $.queries.status.value.rows
-        : [];
+      const statusLoaded = AsyncResult.isSuccess($.queries.status);
 
-      const docs = AsyncResult.isSuccess($.queries.documents)
-        ? $.queries.documents.value.documents
-        : [];
-
-      const coverageMonths = AsyncResult.isSuccess($.queries.coverage)
-        ? $.queries.coverage.value.months
-        : [];
-
-      const monthRows = rowsInMonthOf(
-        rows,
-        effectiveMonthOf($.model.monthChoice, coverageMonths)
-      );
-
-      const ids = visibleIdsFrom(
-        monthRows,
-        docs,
-        $.model.filter,
-        $.model.search
-      );
+      const selectedId = movedSelectionIdOf({
+        allRows: statusLoaded ? $.queries.status.value.rows : [],
+        coverageMonths: AsyncResult.isSuccess($.queries.coverage)
+          ? $.queries.coverage.value.months
+          : [],
+        currentId: $.model.selectedId,
+        delta,
+        documents: AsyncResult.isSuccess($.queries.documents)
+          ? $.queries.documents.value.documents
+          : [],
+        filter: $.model.filter,
+        monthChoice: $.model.monthChoice,
+        search: $.model.search,
+        showPersonal: $.model.showPersonal,
+        statusLoaded,
+      });
 
       return $.evolve({
         exceptionDraft: "",
         selectedDocId: null,
-        selectedId: nextSelectedId(ids, $.model.selectedId, delta),
+        selectedId,
       });
     };
 
@@ -1373,6 +1662,8 @@ export const InvoicesPage = Html.component({
           selectedDocId: null,
           selectedId: id,
         }),
+      ClickedTogglePersonal: () =>
+        $.evolve({ showPersonal: !$.model.showPersonal }),
       ClickedToggleUpload: () =>
         $.evolve({ feedback: null, uploadOpen: !$.model.uploadOpen }),
       ClickedToggleViewerExpanded: () =>
@@ -1448,21 +1739,37 @@ export const InvoicesPage = Html.component({
     });
   },
   view: (h, model) => {
-    const coverageMonths = AsyncResult.isSuccess(h.queries.coverage)
-      ? h.queries.coverage.value.months
-      : [];
+    const statusLoaded = AsyncResult.isSuccess(h.queries.status);
 
-    const allDocuments = AsyncResult.isSuccess(h.queries.documents)
-      ? h.queries.documents.value.documents
-      : [];
-
-    const documentsById = new Map(
-      allDocuments.map((doc) => [doc.id, doc] as const)
-    );
-
-    const unlinkedDocs = allDocuments.filter((doc) =>
-      Option.isNone(doc.transactionId)
-    );
+    const {
+      activeAttachedDoc,
+      activeAttachedDocs,
+      activeRow,
+      activeUnlinkedDoc,
+      counts,
+      effectiveMonth,
+      filteredPayments,
+      filteredUnlinked,
+      hiddenPersonalCount,
+      missingRows,
+      unlinkedDocs,
+      visibleMonths,
+    } = deriveInvoicesViewData({
+      allDocuments: AsyncResult.isSuccess(h.queries.documents)
+        ? h.queries.documents.value.documents
+        : [],
+      allRows: statusLoaded ? h.queries.status.value.rows : [],
+      fallbackMonths: AsyncResult.isSuccess(h.queries.coverage)
+        ? h.queries.coverage.value.months
+        : [],
+      filter: model.filter,
+      monthChoice: model.monthChoice,
+      search: model.search,
+      selectedDocId: model.selectedDocId,
+      selectedId: model.selectedId,
+      showPersonal: model.showPersonal,
+      statusLoaded,
+    });
 
     const proposals = AsyncResult.isSuccess(h.queries.matches)
       ? h.queries.matches.value.proposals
@@ -1471,45 +1778,6 @@ export const InvoicesPage = Html.component({
     const places = AsyncResult.isSuccess(h.queries.places)
       ? h.queries.places.value.places
       : [];
-
-    const allRows = AsyncResult.isSuccess(h.queries.status)
-      ? h.queries.status.value.rows
-      : [];
-
-    const effectiveMonth = effectiveMonthOf(model.monthChoice, coverageMonths);
-    const monthRows = rowsInMonthOf(allRows, effectiveMonth);
-
-    const missingRows = allRows.filter((row) =>
-      Predicate.isTagged(row.status, "Missing")
-    );
-
-    const counts = countsOf(monthRows, unlinkedDocs.length);
-
-    const filteredPayments = filterPaymentRows(
-      monthRows,
-      model.filter,
-      model.search,
-      documentsById
-    );
-
-    const filteredUnlinked = filterUnlinkedDocuments(
-      allDocuments,
-      model.search
-    );
-
-    const {
-      activeAttachedDoc,
-      activeAttachedDocs,
-      activeRow,
-      activeUnlinkedDoc,
-    } = resolveActiveSelection(
-      model.filter,
-      model.selectedId,
-      model.selectedDocId,
-      filteredPayments,
-      filteredUnlinked,
-      documentsById
-    );
 
     const statusNotice = AsyncResult.match(h.queries.status, {
       onFailure: ({ cause }) => ({
@@ -1526,17 +1794,19 @@ export const InvoicesPage = Html.component({
           .class(sx(pecuniaUiStyles.panel, pecuniaUiStyles.invoiceRail))
           .children(
             renderRailHeader({
-              coverageMonths,
+              coverageMonths: visibleMonths,
               effectiveMonth,
               h,
               uploadOpen: model.uploadOpen,
             }),
             renderFilterPills(h, model.filter, counts),
-            h.p
-              .class(sx(pecuniaUiStyles.invoiceSummary))
-              .children(
-                `${coveragePctOf(counts)}% covered · ${archiveSummaryOf(places)}`
-              ),
+            renderSummaryRow({
+              archiveText: archiveSummaryOf(places),
+              coveragePct: coveragePctOf(counts),
+              h,
+              hiddenPersonalCount,
+              showPersonal: model.showPersonal,
+            }),
             renderSearchRow(h, model.search),
             model.uploadOpen
               ? uploadDrawerPanel(
@@ -1555,6 +1825,7 @@ export const InvoicesPage = Html.component({
                 filteredPayments,
                 filteredUnlinked,
                 h,
+                showPersonal: model.showPersonal,
               })
             )
           );

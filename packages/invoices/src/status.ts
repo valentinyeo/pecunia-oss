@@ -109,18 +109,23 @@ export const outgoingPaymentsOf = (
 export const statusRowOf = (
   book: InvoiceBook,
   payment: Payment
-): InvoiceStatusRow => ({
-  amount: payment.amount,
-  merchant: payment.merchant,
-  paidOn: payment.paidOn,
-  payeeId: payment.payeeId,
-  sourceId: Option.map(
-    sourceFor(payment.merchant, book.sources),
-    (source) => source.id
-  ),
-  status: statusOf(book, payment),
-  transactionId: payment.id,
-});
+): InvoiceStatusRow => {
+  const base: InvoiceStatusRow = {
+    amount: payment.amount,
+    merchant: payment.merchant,
+    paidOn: payment.paidOn,
+    payeeId: payment.payeeId,
+    sourceId: sourceFor(payment.merchant, book.sources).pipe(
+      Option.map((source) => source.id)
+    ),
+    status: statusOf(book, payment),
+    transactionId: payment.id,
+  };
+
+  return payment.spendingType === undefined
+    ? base
+    : { ...base, spendingType: payment.spendingType };
+};
 
 export const statusRowsOf = (book: InvoiceBook): readonly InvoiceStatusRow[] =>
   outgoingPaymentsOf(book.payments)
