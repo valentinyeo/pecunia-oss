@@ -1455,6 +1455,71 @@ export class SaveActiveProfileCommand extends Command.Service<SaveActiveProfileC
   );
 }
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "pecunia.sidebarCollapsed";
+
+export const SidebarCollapsedTag = Query.Tag("pecunia/SidebarCollapsed");
+
+const readStoredSidebarCollapsed = (): boolean => {
+  try {
+    if (globalThis.localStorage === undefined) {
+      return false;
+    }
+
+    return (
+      globalThis.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "1"
+    );
+  } catch {
+    return false;
+  }
+};
+
+const writeStoredSidebarCollapsed = (collapsed: boolean): boolean => {
+  try {
+    if (globalThis.localStorage !== undefined) {
+      globalThis.localStorage.setItem(
+        SIDEBAR_COLLAPSED_STORAGE_KEY,
+        collapsed ? "1" : "0"
+      );
+    }
+  } catch {
+    return collapsed;
+  }
+
+  return collapsed;
+};
+
+export class ReadSidebarCollapsedQuery extends Query.Service<ReadSidebarCollapsedQuery>()(
+  "pecunia/ReadSidebarCollapsed",
+  {
+    args: {},
+    error: PecuniaUiError,
+    staleTime: "Infinity",
+    success: Schema.Boolean,
+    tags: [SidebarCollapsedTag],
+  }
+) {
+  static readonly layer = this.toLayer(() =>
+    Effect.sync(readStoredSidebarCollapsed)
+  );
+}
+
+export class SaveSidebarCollapsedCommand extends Command.Service<SaveSidebarCollapsedCommand>()(
+  "pecunia/SaveSidebarCollapsed",
+  {
+    args: {
+      collapsed: Schema.Boolean,
+    },
+    error: PecuniaUiError,
+    invalidates: () => [SidebarCollapsedTag],
+    mode: "queue",
+    success: Schema.Boolean,
+  }
+) {
+  static readonly layer = this.toLayer(({ collapsed }) =>
+    Effect.sync(() => writeStoredSidebarCollapsed(collapsed))
+  );
+}
+
 export class ListInvoiceStatusQuery extends Query.Service<ListInvoiceStatusQuery>()(
   "pecunia/ListInvoiceStatus",
   {
@@ -1801,6 +1866,7 @@ export class UploadInvoiceFileCommand extends Command.Service<UploadInvoiceFileC
 export const pecuniaQueryLayer = Layer.mergeAll(
   ReadSetupQuery.layer,
   ReadSavedProfileQuery.layer,
+  ReadSidebarCollapsedQuery.layer,
   ReadDashboardQuery.layer,
   ReadControlRoomQuery.layer,
   ReadCategoriesQuery.layer,
@@ -1837,6 +1903,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   SaveSettingsCommand.layer,
   CreateProfileCommand.layer,
   SaveActiveProfileCommand.layer,
+  SaveSidebarCollapsedCommand.layer,
   AttachInvoiceCommand.layer,
   RecordInvoiceExceptionCommand.layer,
   RemoveInvoiceDocumentCommand.layer,
@@ -1846,6 +1913,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
 export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   ReadSetupQuery.toLayer(() => Effect.never),
   ReadSavedProfileQuery.toLayer(() => Effect.succeed(null)),
+  ReadSidebarCollapsedQuery.toLayer(() => Effect.succeed(false)),
   ReadDashboardQuery.toLayer(() => Effect.never),
   ReadControlRoomQuery.toLayer(() => Effect.never),
   ReadCategoriesQuery.toLayer(() => Effect.never),
@@ -1882,6 +1950,7 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   SaveSettingsCommand.toLayer(() => Effect.never),
   CreateProfileCommand.toLayer(() => Effect.never),
   SaveActiveProfileCommand.toLayer(() => Effect.never),
+  SaveSidebarCollapsedCommand.toLayer(() => Effect.never),
   AttachInvoiceCommand.toLayer(() => Effect.never),
   RecordInvoiceExceptionCommand.toLayer(() => Effect.never),
   RemoveInvoiceDocumentCommand.toLayer(() => Effect.never),

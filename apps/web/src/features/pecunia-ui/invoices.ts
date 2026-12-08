@@ -2,6 +2,7 @@ import { Command, Head, UiSchema } from "@effect/ui";
 import { Html, HtmlSubscription } from "@effect/ui/html";
 import type {
   ArchivePlace,
+  InvoiceCoverageMonth,
   InvoiceDocument,
   InvoiceStatusRow,
   MatchProposal,
@@ -60,8 +61,6 @@ type StatusPillStyle =
   | typeof pecuniaUiStyles.pillOk
   | typeof pecuniaUiStyles.pillWarn;
 
-type MissingTone = typeof pecuniaUiStyles.warning | false;
-
 const statusLabelOf = (status: PaymentInvoiceStatus): string =>
   Match.value(status).pipe(
     Match.tagsExhaustive({
@@ -103,8 +102,55 @@ const archiveBadgeOf = (
     })
   );
 
+const ALL_MONTHS = "all";
+
 const fileUrlOf = (documentId: string, download = false): string =>
   `/app/invoices/${encodeURIComponent(documentId)}/file${download ? "?download=1" : ""}`;
+
+const viewerUrlOf = (documentId: string): string =>
+  `${fileUrlOf(documentId)}#navpanes=0&view=FitH`;
+
+const effectiveMonthOf = (
+  monthChoice: string | null,
+  coverageMonths: readonly { readonly month: string }[]
+): string | null => {
+  if (monthChoice === ALL_MONTHS) {
+    return null;
+  }
+
+  return monthChoice ?? coverageMonths.at(0)?.month ?? null;
+};
+
+const requestedMonthOf = (monthChoice: string | null): string | null =>
+  monthChoice === ALL_MONTHS ? null : monthChoice;
+
+const rowsInMonthOf = (
+  rows: readonly InvoiceStatusRow[],
+  month: string | null
+): readonly InvoiceStatusRow[] =>
+  month === null ? rows : rows.filter((row) => row.paidOn.startsWith(month));
+
+const countTagged = (
+  rows: readonly InvoiceStatusRow[],
+  tag: PaymentInvoiceStatus["_tag"]
+): number => rows.filter((row) => Predicate.isTagged(row.status, tag)).length;
+
+const countsOf = (
+  rows: readonly InvoiceStatusRow[],
+  unlinkedCount: number
+): Readonly<Record<InvoiceFilter, number>> => ({
+  All: rows.length,
+  Archived: countTagged(rows, "Archived"),
+  Excepted: countTagged(rows, "Excepted"),
+  Invoiced: countTagged(rows, "Invoiced"),
+  Missing: countTagged(rows, "Missing"),
+  Unlinked: unlinkedCount,
+});
+
+const coveragePctOf = (counts: Readonly<Record<InvoiceFilter, number>>) =>
+  counts.All === 0
+    ? 0
+    : Math.round(((counts.Archived + counts.Invoiced) / counts.All) * 100);
 
 const formatKilobytes = (sizeBytes: number): string =>
   `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
@@ -271,6 +317,7 @@ export const InvoicesMessage = UiSchema.TaggedEnum({
   ClickedSelectDocumentTab: { documentId: Schema.String },
   ClickedSelectRow: { id: Schema.String },
   ClickedToggleUpload: {},
+  ClickedToggleViewerExpanded: {},
   FailedAction: { message: Schema.String },
   PressedNext: {},
   PressedPrevious: {},
@@ -290,7 +337,32 @@ export const InvoicesMessage = UiSchema.TaggedEnum({
 
 type InvoicesHtml = Html.H<typeof InvoicesMessage.Type>;
 
-interface DocumentViewerInput {
+const viewerToggle = (h: InvoicesHtml, expanded: boolean) =>
+  h.button
+    .attr("aria-label", expanded ? "Show invoice list" : "Expand PDF viewer")
+    .attr("title", expanded ? "Show invoice list" : "Expand PDF viewer")
+    .attr("type", "button")
+    .class(sx(pecuniaUiStyles.button))
+    .on("click", InvoicesMessage.ClickedToggleViewerExpanded())
+    .children(expanded ? "Split" : "Expand");
+
+const renderViewerMessage = (
+  h: InvoicesHtml,
+  expanded: boolean,
+  text: string
+) =>
+  h.div
+    .class(sx(pecuniaUiStyles.viewerBody))
+    .children(
+      h.div
+        .class(sx(pecuniaUiStyles.viewerHead))
+        .children(
+          h.span.class(sx(pecuniaUiStyles.muted)).children(text),
+          viewerToggle(h, expanded)
+        )
+    );
+
+interface UnlinkedAttachInput {
   readonly attachPaymentPick: string;
   readonly document: InvoiceDocument;
   readonly h: InvoicesHtml;
@@ -298,19 +370,14 @@ interface DocumentViewerInput {
   readonly proposals: readonly MatchProposal[];
 }
 
-const renderDocumentViewer = ({
+const renderUnlinkedAttach = ({
   attachPaymentPick,
   document,
   h,
   missingRows,
   proposals,
-}: DocumentViewerInput) => {
-  const archiveBadge = archiveBadgeOf(document.archive);
-  const isUnlinked = Option.isNone(document.transactionId);
-
-  const proposal = isUnlinked
-    ? proposals.find((item) => item.documentId === document.id)
-    : undefined;
+}: UnlinkedAttachInput) => {
+  const proposal = proposals.find((item) => item.documentId === document.id);
 
   const proposedRow =
     proposal === undefined
@@ -323,31 +390,102 @@ const renderDocumentViewer = ({
       ? attachPaymentPick
       : (missingRows[0]?.transactionId ?? "");
 
+  return h.div
+    .class(sx(pecuniaUiStyles.viewerHead))
+    .children(
+      proposal !== undefined && proposedRow !== undefined
+        ? h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+            h.span
+              .class(sx(pecuniaUiStyles.pillInfo))
+              .children("Suggested match"),
+            h.button
+              .attr("type", "button")
+              .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary))
+              .on(
+                "click",
+                InvoicesMessage.ClickedAttach({
+                  documentId: document.id,
+                  transactionId: proposedRow.transactionId,
+                })
+              )
+              .children(
+                `Attach to ${proposedRow.merchant} (${formatDay(proposedRow.paidOn)})`
+              )
+          )
+        : null,
+      missingRows.length > 0
+        ? h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+            h.select
+              .attr("aria-label", "Choose payment to attach")
+              .class(sx(pecuniaUiStyles.profileSelect))
+              .value(chosenPaymentId)
+              .on("change", ({ value }) =>
+                InvoicesMessage.ChangedAttachPaymentPick({ value })
+              )
+              .children(
+                missingRows.map((row) =>
+                  h.option
+                    .key(row.transactionId)
+                    .attr("value", row.transactionId)
+                    .children(
+                      `${row.merchant} · ${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
+                    )
+                )
+              ),
+            h.button
+              .attr("type", "button")
+              .class(sx(pecuniaUiStyles.button))
+              .on(
+                "click",
+                InvoicesMessage.ClickedAttach({
+                  documentId: document.id,
+                  transactionId: chosenPaymentId,
+                })
+              )
+              .children("Attach")
+          )
+        : h.p
+            .class(sx(pecuniaUiStyles.muted))
+            .children("No missing outgoing payments waiting for a PDF.")
+    );
+};
+
+interface DocumentViewerInput extends UnlinkedAttachInput {
+  readonly expanded: boolean;
+}
+
+const renderDocumentViewer = (input: DocumentViewerInput) => {
+  const { document, expanded, h } = input;
+  const archiveBadge = archiveBadgeOf(document.archive);
+
   const amountText = document.amount.pipe(
     Option.map((amount) => formatMinor(amount.minor, amount.currency)),
     Option.getOrElse(() => "No amount stored")
   );
 
-  return h.div.class(sx(pecuniaUiStyles.stackCol)).children(
-    h.div.class(sx(pecuniaUiStyles.panelHead)).children(
-      h.div.children(
-        h.h2
-          .class(sx(pecuniaUiStyles.panelTitle))
-          .children(document.originalFilename),
-        h.span
-          .class(sx(pecuniaUiStyles.rowMeta))
-          .children(
-            `${formatDay(document.documentDate)} · ${formatKilobytes(document.sizeBytes)} · ${amountText}`
-          )
-      ),
+  return h.div.class(sx(pecuniaUiStyles.viewerBody)).children(
+    h.div.class(sx(pecuniaUiStyles.viewerHead)).children(
+      h.div
+        .class(sx(pecuniaUiStyles.viewerTitle))
+        .children(
+          h.h2
+            .class(sx(pecuniaUiStyles.viewerFilename))
+            .children(document.originalFilename),
+          h.span
+            .class(sx(pecuniaUiStyles.rowMeta))
+            .children(
+              `${formatDay(document.documentDate)} · ${formatKilobytes(document.sizeBytes)} · ${amountText}`
+            )
+        ),
       h.div.class(sx(pecuniaUiStyles.actionRow)).children(
         h.span.class(sx(archiveBadge.style)).children(archiveBadge.label),
+        viewerToggle(h, expanded),
         h.a
-          .attr("href", fileUrlOf(document.id))
+          .attr("href", `${fileUrlOf(document.id)}#view=FitH`)
           .attr("rel", "noopener noreferrer")
           .attr("target", "_blank")
           .class(sx(pecuniaUiStyles.headLink))
-          .children("Open PDF"),
+          .children("Open"),
         h.a
           .attr("href", fileUrlOf(document.id, true))
           .class(sx(pecuniaUiStyles.headLink))
@@ -365,76 +503,11 @@ const renderDocumentViewer = ({
           .children("Remove")
       )
     ),
-    isUnlinked
-      ? h.div
-          .class(sx(pecuniaUiStyles.panelBody, pecuniaUiStyles.stackCol))
-          .children(
-            proposal !== undefined && proposedRow !== undefined
-              ? h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-                  h.span
-                    .class(sx(pecuniaUiStyles.pillInfo))
-                    .children("Suggested match"),
-                  h.button
-                    .attr("type", "button")
-                    .class(
-                      sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary)
-                    )
-                    .on(
-                      "click",
-                      InvoicesMessage.ClickedAttach({
-                        documentId: document.id,
-                        transactionId: proposedRow.transactionId,
-                      })
-                    )
-                    .children(
-                      `Attach to ${proposedRow.merchant} (${formatDay(proposedRow.paidOn)})`
-                    )
-                )
-              : null,
-            missingRows.length > 0
-              ? h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-                  h.select
-                    .attr("aria-label", "Choose payment to attach")
-                    .class(sx(pecuniaUiStyles.profileSelect))
-                    .value(chosenPaymentId)
-                    .on("change", ({ value }) =>
-                      InvoicesMessage.ChangedAttachPaymentPick({ value })
-                    )
-                    .children(
-                      missingRows.map((row) =>
-                        h.option
-                          .key(row.transactionId)
-                          .attr("value", row.transactionId)
-                          .children(
-                            `${row.merchant} · ${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
-                          )
-                      )
-                    ),
-                  h.button
-                    .attr("type", "button")
-                    .class(sx(pecuniaUiStyles.button))
-                    .on(
-                      "click",
-                      InvoicesMessage.ClickedAttach({
-                        documentId: document.id,
-                        transactionId: chosenPaymentId,
-                      })
-                    )
-                    .children("Attach")
-                )
-              : h.p
-                  .class(sx(pecuniaUiStyles.muted))
-                  .children("No missing outgoing payments waiting for a PDF.")
-          )
-      : null,
-    h.div
-      .class(sx(pecuniaUiStyles.panelBody))
-      .children(
-        h.iframe
-          .attr("src", fileUrlOf(document.id))
-          .attr("title", document.originalFilename)
-          .class(sx(pecuniaUiStyles.pdfFrame))
-      )
+    Option.isNone(document.transactionId) ? renderUnlinkedAttach(input) : null,
+    h.iframe
+      .attr("src", viewerUrlOf(document.id))
+      .attr("title", document.originalFilename)
+      .class(sx(pecuniaUiStyles.pdfFrame))
   );
 };
 
@@ -522,6 +595,7 @@ const renderUploadForPayment = (h: InvoicesHtml, row: InvoiceStatusRow) =>
 interface MissingPaneInput {
   readonly attachDocPick: string;
   readonly exceptionDraft: string;
+  readonly expanded: boolean;
   readonly h: InvoicesHtml;
   readonly proposals: readonly MatchProposal[];
   readonly row: InvoiceStatusRow;
@@ -531,6 +605,7 @@ interface MissingPaneInput {
 const renderMissingOrExceptedPane = ({
   attachDocPick,
   exceptionDraft,
+  expanded,
   h,
   proposals,
   row,
@@ -555,21 +630,30 @@ const renderMissingOrExceptedPane = ({
     ? row.status.reason
     : null;
 
-  return h.div.class(sx(pecuniaUiStyles.stackCol)).children(
+  return h.div.class(sx(pecuniaUiStyles.viewerBody)).children(
     h.div
-      .class(sx(pecuniaUiStyles.panelHead))
+      .class(sx(pecuniaUiStyles.viewerHead))
       .children(
-        h.div.children(
-          h.h2.class(sx(pecuniaUiStyles.panelTitle)).children(row.merchant),
-          h.span
-            .class(sx(pecuniaUiStyles.rowMeta))
-            .children(
-              `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
-            )
-        ),
-        h.span
-          .class(sx(statusPillStyleOf(row.status)))
-          .children(statusLabelOf(row.status))
+        h.div
+          .class(sx(pecuniaUiStyles.viewerTitle))
+          .children(
+            h.h2
+              .class(sx(pecuniaUiStyles.viewerFilename))
+              .children(row.merchant),
+            h.span
+              .class(sx(pecuniaUiStyles.rowMeta))
+              .children(
+                `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
+              )
+          ),
+        h.div
+          .class(sx(pecuniaUiStyles.actionRow))
+          .children(
+            h.span
+              .class(sx(statusPillStyleOf(row.status)))
+              .children(statusLabelOf(row.status)),
+            viewerToggle(h, expanded)
+          )
       ),
     h.div
       .class(sx(pecuniaUiStyles.panelBody, pecuniaUiStyles.stackCol))
@@ -604,9 +688,11 @@ const renderMissingOrExceptedPane = ({
                   .children("Attach suggested PDF")
               ),
               h.iframe
-                .attr("src", fileUrlOf(proposedDoc.id))
+                .attr("src", viewerUrlOf(proposedDoc.id))
                 .attr("title", proposedDoc.originalFilename)
-                .class(sx(pecuniaUiStyles.pdfFrame))
+                .class(
+                  sx(pecuniaUiStyles.pdfFrame, pecuniaUiStyles.pdfFramePreview)
+                )
             ),
         unlinkedDocs.length > 0
           ? h.div
@@ -773,6 +859,7 @@ interface RightPaneInput {
   readonly attachDocPick: string;
   readonly attachPaymentPick: string;
   readonly exceptionDraft: string;
+  readonly expanded: boolean;
   readonly filter: InvoiceFilter;
   readonly h: InvoicesHtml;
   readonly missingRows: readonly InvoiceStatusRow[];
@@ -780,86 +867,88 @@ interface RightPaneInput {
   readonly unlinkedDocs: readonly InvoiceDocument[];
 }
 
-const renderRightPane = ({
-  activeAttachedDoc,
-  activeAttachedDocs,
-  activeRow,
-  activeUnlinkedDoc,
-  attachDocPick,
-  attachPaymentPick,
-  exceptionDraft,
-  filter,
-  h,
-  missingRows,
-  proposals,
-  unlinkedDocs,
-}: RightPaneInput) => {
-  if (filter === "Unlinked") {
-    if (activeUnlinkedDoc === undefined) {
-      return h.p
-        .class(sx(pecuniaUiStyles.muted, pecuniaUiStyles.panelBody))
-        .children("Select an unlinked PDF to preview or attach it.");
-    }
+const renderAttachedViewer = (
+  input: RightPaneInput,
+  document: InvoiceDocument
+) => {
+  const { activeAttachedDocs, h } = input;
 
-    return renderDocumentViewer({
-      attachPaymentPick,
-      document: activeUnlinkedDoc,
+  return h.div.class(sx(pecuniaUiStyles.viewerBody)).children(
+    activeAttachedDocs.length > 1
+      ? h.div
+          .class(sx(pecuniaUiStyles.viewerHead, pecuniaUiStyles.actionRow))
+          .children(
+            activeAttachedDocs.map((doc) =>
+              h.button
+                .key(doc.id)
+                .attr("type", "button")
+                .class(
+                  sx(
+                    pecuniaUiStyles.segment,
+                    document.id === doc.id && pecuniaUiStyles.segmentOn
+                  )
+                )
+                .on(
+                  "click",
+                  InvoicesMessage.ClickedSelectDocumentTab({
+                    documentId: doc.id,
+                  })
+                )
+                .children(doc.originalFilename)
+            )
+          )
+      : null,
+    renderDocumentViewer({
+      attachPaymentPick: input.attachPaymentPick,
+      document,
+      expanded: input.expanded,
       h,
-      missingRows,
-      proposals,
-    });
+      missingRows: input.missingRows,
+      proposals: input.proposals,
+    })
+  );
+};
+
+const renderRightPane = (input: RightPaneInput) => {
+  const { activeRow, activeUnlinkedDoc, expanded, h } = input;
+
+  if (input.filter === "Unlinked") {
+    return activeUnlinkedDoc === undefined
+      ? renderViewerMessage(
+          h,
+          expanded,
+          "Select an unlinked PDF to preview or attach it."
+        )
+      : renderDocumentViewer({
+          attachPaymentPick: input.attachPaymentPick,
+          document: activeUnlinkedDoc,
+          expanded,
+          h,
+          missingRows: input.missingRows,
+          proposals: input.proposals,
+        });
   }
 
   if (activeRow === undefined) {
-    return h.p
-      .class(sx(pecuniaUiStyles.muted, pecuniaUiStyles.panelBody))
-      .children("Select a payment on the left to inspect its invoice.");
-  }
-
-  if (activeAttachedDoc !== undefined) {
-    return h.div.class(sx(pecuniaUiStyles.stackCol)).children(
-      activeAttachedDocs.length > 1
-        ? h.div
-            .class(sx(pecuniaUiStyles.panelHead, pecuniaUiStyles.actionRow))
-            .children(
-              activeAttachedDocs.map((doc) =>
-                h.button
-                  .key(doc.id)
-                  .attr("type", "button")
-                  .class(
-                    sx(
-                      pecuniaUiStyles.segment,
-                      activeAttachedDoc.id === doc.id &&
-                        pecuniaUiStyles.segmentOn
-                    )
-                  )
-                  .on(
-                    "click",
-                    InvoicesMessage.ClickedSelectDocumentTab({
-                      documentId: doc.id,
-                    })
-                  )
-                  .children(doc.originalFilename)
-              )
-            )
-        : null,
-      renderDocumentViewer({
-        attachPaymentPick,
-        document: activeAttachedDoc,
-        h,
-        missingRows,
-        proposals,
-      })
+    return renderViewerMessage(
+      h,
+      expanded,
+      "Select a payment on the left to inspect its invoice."
     );
   }
 
+  if (input.activeAttachedDoc !== undefined) {
+    return renderAttachedViewer(input, input.activeAttachedDoc);
+  }
+
   return renderMissingOrExceptedPane({
-    attachDocPick,
-    exceptionDraft,
+    attachDocPick: input.attachDocPick,
+    exceptionDraft: input.exceptionDraft,
+    expanded,
     h,
-    proposals,
+    proposals: input.proposals,
     row: activeRow,
-    unlinkedDocs,
+    unlinkedDocs: input.unlinkedDocs,
   });
 };
 
@@ -973,6 +1062,136 @@ const uploadDrawerPanel = (
   );
 };
 
+interface RailHeaderInput {
+  readonly coverageMonths: readonly InvoiceCoverageMonth[];
+  readonly effectiveMonth: string | null;
+  readonly h: InvoicesHtml;
+  readonly uploadOpen: boolean;
+}
+
+const renderRailHeader = ({
+  coverageMonths,
+  effectiveMonth,
+  h,
+  uploadOpen,
+}: RailHeaderInput) =>
+  h.div.class(sx(pecuniaUiStyles.invoiceRailTop)).children(
+    h.h1.class(sx(styles.pageTitle)).children("Invoices"),
+    h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+      h.select
+        .attr("aria-label", "Filter month")
+        .class(sx(pecuniaUiStyles.profileSelect))
+        .value(effectiveMonth ?? ALL_MONTHS)
+        .on("change", ({ value }) => InvoicesMessage.ChangedMonth({ value }))
+        .children(
+          h.option.attr("value", ALL_MONTHS).children("All months"),
+          ...coverageMonths.map((entry) =>
+            h.option
+              .key(entry.month)
+              .attr("value", entry.month)
+              .children(`${entry.month} (${entry.invoiced}/${entry.payments})`)
+          )
+        ),
+      h.button
+        .attr("type", "button")
+        .class(
+          sx(
+            pecuniaUiStyles.button,
+            uploadOpen
+              ? pecuniaUiStyles.buttonActive
+              : pecuniaUiStyles.buttonPrimary
+          )
+        )
+        .on("click", InvoicesMessage.ClickedToggleUpload())
+        .children(uploadOpen ? "Close upload" : "Upload PDF")
+    )
+  );
+
+const renderFilterPills = (
+  h: InvoicesHtml,
+  filter: InvoiceFilter,
+  counts: Readonly<Record<InvoiceFilter, number>>
+) =>
+  h.div
+    .attr("aria-label", "Filter invoices")
+    .attr("role", "group")
+    .class(sx(pecuniaUiStyles.invoicePills))
+    .children(
+      filterChoices.map((choice) =>
+        h.button
+          .key(choice.id)
+          .attr("type", "button")
+          .attr("aria-pressed", String(filter === choice.id))
+          .class(
+            sx(
+              pecuniaUiStyles.segment,
+              filter === choice.id && pecuniaUiStyles.segmentOn
+            )
+          )
+          .on("click", InvoicesMessage.ClickedFilter({ filter: choice.id }))
+          .children(`${choice.label} ${counts[choice.id]}`)
+      )
+    );
+
+const renderSearchRow = (h: InvoicesHtml, search: string) =>
+  h.div
+    .class(sx(pecuniaUiStyles.invoiceSearchRow))
+    .children(
+      h.input
+        .attr("aria-label", "Search invoices")
+        .attr("placeholder", "Search merchant or filename…")
+        .attr("type", "search")
+        .class(sx(pecuniaUiStyles.input, pecuniaUiStyles.invoiceSearch))
+        .value(search)
+        .on("input", ({ value }) => InvoicesMessage.UpdatedSearch({ value })),
+      h.button
+        .attr("aria-label", "Previous invoice")
+        .attr("title", "Previous invoice (k)")
+        .attr("type", "button")
+        .class(sx(pecuniaUiStyles.button))
+        .on("click", InvoicesMessage.PressedPrevious())
+        .children("k"),
+      h.button
+        .attr("aria-label", "Next invoice")
+        .attr("title", "Next invoice (j)")
+        .attr("type", "button")
+        .class(sx(pecuniaUiStyles.button))
+        .on("click", InvoicesMessage.PressedNext())
+        .children("j")
+    );
+
+const renderFeedback = (h: InvoicesHtml, feedback: string | null) =>
+  feedback === null
+    ? null
+    : h.p
+        .attr("role", "status")
+        .class(sx(pecuniaUiStyles.feedback))
+        .children(feedback);
+
+interface StatusNotice {
+  readonly alert: boolean;
+  readonly text: string;
+}
+
+const renderRailList = (
+  h: InvoicesHtml,
+  notice: StatusNotice | null,
+  list: LeftPaneInput
+) => {
+  if (notice === null) {
+    return renderLeftPane(list);
+  }
+
+  return notice.alert
+    ? h.p
+        .attr("role", "alert")
+        .class(sx(pecuniaUiStyles.feedback, pecuniaUiStyles.panelBody))
+        .children(notice.text)
+    : h.p
+        .class(sx(pecuniaUiStyles.muted, pecuniaUiStyles.panelBody))
+        .children(notice.text);
+};
+
 export const InvoicesPage = Html.component({
   message: InvoicesMessage,
   model: Schema.Struct({
@@ -981,13 +1200,14 @@ export const InvoicesPage = Html.component({
     exceptionDraft: Schema.String,
     feedback: Schema.NullOr(Schema.String),
     filter: InvoiceFilterSchema,
-    month: Schema.NullOr(Schema.String),
+    monthChoice: Schema.NullOr(Schema.String),
     search: Schema.String,
     selectedDocId: Schema.NullOr(Schema.String),
     selectedId: Schema.NullOr(Schema.String),
     uploadDate: Schema.String,
     uploadOpen: Schema.Boolean,
     uploadTargetId: Schema.String,
+    viewerExpanded: Schema.Boolean,
   }),
   name: "InvoicesPage",
   props: Schema.Struct({
@@ -1026,7 +1246,10 @@ export const InvoicesPage = Html.component({
       args: ({ model, props }) =>
         props.profileId.length === 0
           ? undefined
-          : { month: model.month, profileId: props.profileId },
+          : {
+              month: requestedMonthOf(model.monthChoice),
+              profileId: props.profileId,
+            },
       query: ListInvoiceStatusQuery,
     },
   },
@@ -1038,13 +1261,14 @@ export const InvoicesPage = Html.component({
     exceptionDraft: "",
     feedback: null,
     filter: "All",
-    month: null,
+    monthChoice: null,
     search: "",
     selectedDocId: null,
     selectedId: null,
     uploadDate: "",
     uploadOpen: false,
     uploadTargetId: "",
+    viewerExpanded: false,
   }),
   subscriptions: () => [
     HtmlSubscription.shortcuts([
@@ -1062,7 +1286,21 @@ export const InvoicesPage = Html.component({
         ? $.queries.documents.value.documents
         : [];
 
-      const ids = visibleIdsFrom(rows, docs, $.model.filter, $.model.search);
+      const coverageMonths = AsyncResult.isSuccess($.queries.coverage)
+        ? $.queries.coverage.value.months
+        : [];
+
+      const monthRows = rowsInMonthOf(
+        rows,
+        effectiveMonthOf($.model.monthChoice, coverageMonths)
+      );
+
+      const ids = visibleIdsFrom(
+        monthRows,
+        docs,
+        $.model.filter,
+        $.model.search
+      );
 
       return $.evolve({
         exceptionDraft: "",
@@ -1078,7 +1316,7 @@ export const InvoicesPage = Html.component({
       ChangedMonth: ({ value }) =>
         $.evolve({
           feedback: null,
-          month: value.length === 0 ? null : value,
+          monthChoice: value.length === 0 ? ALL_MONTHS : value,
           selectedDocId: null,
           selectedId: null,
         }),
@@ -1141,6 +1379,8 @@ export const InvoicesPage = Html.component({
         }),
       ClickedToggleUpload: () =>
         $.evolve({ feedback: null, uploadOpen: !$.model.uploadOpen }),
+      ClickedToggleViewerExpanded: () =>
+        $.evolve({ viewerExpanded: !$.model.viewerExpanded }),
       FailedAction: ({ message: text }) => $.evolve({ feedback: text }),
       PressedNext: () => moveSelection(1),
       PressedPrevious: () => moveSelection(-1),
@@ -1240,32 +1480,17 @@ export const InvoicesPage = Html.component({
       ? h.queries.status.value.rows
       : [];
 
+    const effectiveMonth = effectiveMonthOf(model.monthChoice, coverageMonths);
+    const monthRows = rowsInMonthOf(allRows, effectiveMonth);
+
     const missingRows = allRows.filter((row) =>
       Predicate.isTagged(row.status, "Missing")
     );
 
-    const invoicedCount = allRows.filter(
-      (row) =>
-        Predicate.isTagged(row.status, "Archived") ||
-        Predicate.isTagged(row.status, "Invoiced")
-    ).length;
-
-    const exceptedCount = allRows.filter((row) =>
-      Predicate.isTagged(row.status, "Excepted")
-    ).length;
-
-    const missingCount = missingRows.length;
-
-    const coveragePct =
-      allRows.length === 0
-        ? 0
-        : Math.round((invoicedCount / allRows.length) * 100);
-
-    const missingTone: MissingTone =
-      missingCount > 0 ? pecuniaUiStyles.warning : false;
+    const counts = countsOf(monthRows, unlinkedDocs.length);
 
     const filteredPayments = filterPaymentRows(
-      allRows,
+      monthRows,
       model.filter,
       model.search,
       documentsById
@@ -1290,213 +1515,84 @@ export const InvoicesPage = Html.component({
       documentsById
     );
 
+    const statusNotice = AsyncResult.match(h.queries.status, {
+      onFailure: ({ cause }) => ({
+        alert: true,
+        text: `Could not load invoices: ${String(cause)}`,
+      }),
+      onInitial: () => ({ alert: false, text: "Loading invoices…" }),
+      onSuccess: () => null,
+    });
+
+    const rail = model.viewerExpanded
+      ? null
+      : h.div
+          .class(sx(pecuniaUiStyles.panel, pecuniaUiStyles.invoiceRail))
+          .children(
+            renderRailHeader({
+              coverageMonths,
+              effectiveMonth,
+              h,
+              uploadOpen: model.uploadOpen,
+            }),
+            renderFilterPills(h, model.filter, counts),
+            h.p
+              .class(sx(pecuniaUiStyles.invoiceSummary))
+              .children(
+                `${coveragePctOf(counts)}% covered · ${archiveSummaryOf(places)}`
+              ),
+            renderSearchRow(h, model.search),
+            model.uploadOpen
+              ? uploadDrawerPanel(
+                  h,
+                  model.uploadDate,
+                  model.uploadTargetId,
+                  missingRows
+                )
+              : null,
+            renderFeedback(h, model.feedback),
+            h.div.class(sx(pecuniaUiStyles.invoiceRailList)).children(
+              renderRailList(h, statusNotice, {
+                activeRow,
+                activeUnlinkedDoc,
+                filter: model.filter,
+                filteredPayments,
+                filteredUnlinked,
+                h,
+              })
+            )
+          );
+
     return h.section
       .attr("aria-label", "Invoices")
-      .class(sx(styles.section, pecuniaUiStyles.stack))
+      .class(
+        sx(
+          pecuniaUiStyles.invoiceWorkspace,
+          model.viewerExpanded && pecuniaUiStyles.invoiceWorkspaceExpanded
+        )
+      )
       .children(
-        h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
-          h.h1.class(sx(styles.pageTitle)).children("Invoices"),
-          h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-            h.select
-              .attr("aria-label", "Filter month")
-              .class(sx(pecuniaUiStyles.profileSelect))
-              .value(model.month ?? "")
-              .on("change", ({ value }) =>
-                InvoicesMessage.ChangedMonth({ value })
-              )
-              .children(
-                h.option.attr("value", "").children("All months"),
-                ...coverageMonths.map((entry) =>
-                  h.option
-                    .key(entry.month)
-                    .attr("value", entry.month)
-                    .children(
-                      `${entry.month} (${entry.invoiced}/${entry.payments})`
-                    )
-                )
-              ),
-            h.button
-              .attr("type", "button")
-              .class(sx(pecuniaUiStyles.button))
-              .on("click", InvoicesMessage.PressedPrevious())
-              .children("Prev (k)"),
-            h.button
-              .attr("type", "button")
-              .class(sx(pecuniaUiStyles.button))
-              .on("click", InvoicesMessage.PressedNext())
-              .children("Next (j)"),
-            h.button
-              .attr("type", "button")
-              .class(
-                sx(
-                  pecuniaUiStyles.button,
-                  model.uploadOpen
-                    ? pecuniaUiStyles.buttonActive
-                    : pecuniaUiStyles.buttonPrimary
-                )
-              )
-              .on("click", InvoicesMessage.ClickedToggleUpload())
-              .children(model.uploadOpen ? "Close upload" : "Upload PDF")
-          )
-        ),
-        model.feedback === null
-          ? null
-          : h.p
-              .attr("role", "status")
-              .class(sx(pecuniaUiStyles.feedback))
-              .children(model.feedback),
-        model.uploadOpen
-          ? uploadDrawerPanel(
+        rail,
+        h.div
+          .class(sx(pecuniaUiStyles.panel, pecuniaUiStyles.invoiceViewerPane))
+          .children(
+            model.viewerExpanded ? renderFeedback(h, model.feedback) : null,
+            renderRightPane({
+              activeAttachedDoc,
+              activeAttachedDocs,
+              activeRow,
+              activeUnlinkedDoc,
+              attachDocPick: model.attachDocPick,
+              attachPaymentPick: model.attachPaymentPick,
+              exceptionDraft: model.exceptionDraft,
+              expanded: model.viewerExpanded,
+              filter: model.filter,
               h,
-              model.uploadDate,
-              model.uploadTargetId,
-              missingRows
-            )
-          : null,
-        AsyncResult.match(h.queries.status, {
-          onFailure: ({ cause }) =>
-            h.p
-              .attr("role", "alert")
-              .class(sx(pecuniaUiStyles.feedback))
-              .children(`Could not load invoices: ${String(cause)}`),
-          onInitial: () =>
-            h.p.class(sx(pecuniaUiStyles.muted)).children("Loading invoices…"),
-          onSuccess: () =>
-            h.div.class(sx(pecuniaUiStyles.stack)).children(
-              h.ul.class(sx(styles.cardGrid)).children(
-                h.li
-                  .key("outgoing")
-                  .class(sx(pecuniaUiStyles.kpi))
-                  .children(
-                    h.span.class(sx(styles.cardLabel)).children("Outgoing"),
-                    h.p
-                      .class(sx(styles.cardValue))
-                      .children(String(allRows.length))
-                  ),
-                h.li
-                  .key("invoiced")
-                  .class(sx(pecuniaUiStyles.kpi))
-                  .children(
-                    h.span.class(sx(styles.cardLabel)).children("Invoiced"),
-                    h.p
-                      .class(sx(styles.cardValue))
-                      .children(`${invoicedCount} (${coveragePct}%)`)
-                  ),
-                h.li
-                  .key("missing")
-                  .class(sx(pecuniaUiStyles.kpi))
-                  .children(
-                    h.span.class(sx(styles.cardLabel)).children("Missing"),
-                    h.p
-                      .class(sx(styles.cardValue, missingTone))
-                      .children(String(missingCount))
-                  ),
-                h.li
-                  .key("excepted")
-                  .class(sx(pecuniaUiStyles.kpi))
-                  .children(
-                    h.span.class(sx(styles.cardLabel)).children("Excepted"),
-                    h.p
-                      .class(sx(styles.cardValue))
-                      .children(String(exceptedCount))
-                  ),
-                h.li
-                  .key("unlinked")
-                  .class(sx(pecuniaUiStyles.kpi))
-                  .children(
-                    h.span
-                      .class(sx(styles.cardLabel))
-                      .children("Unlinked PDFs"),
-                    h.p
-                      .class(sx(styles.cardValue))
-                      .children(String(unlinkedDocs.length))
-                  ),
-                h.li
-                  .key("archive")
-                  .class(sx(pecuniaUiStyles.kpi))
-                  .children(
-                    h.span.class(sx(styles.cardLabel)).children("Archive"),
-                    h.p
-                      .class(sx(styles.cardValue, pecuniaUiStyles.kpiValue))
-                      .children(archiveSummaryOf(places))
-                  )
-              ),
-              h.div.class(sx(pecuniaUiStyles.toolbar)).children(
-                h.div
-                  .attr("aria-label", "Filter invoices")
-                  .attr("role", "group")
-                  .class(sx(pecuniaUiStyles.segmented))
-                  .children(
-                    filterChoices.map((choice) =>
-                      h.button
-                        .key(choice.id)
-                        .attr("type", "button")
-                        .attr(
-                          "aria-pressed",
-                          String(model.filter === choice.id)
-                        )
-                        .class(
-                          sx(
-                            pecuniaUiStyles.segment,
-                            model.filter === choice.id &&
-                              pecuniaUiStyles.segmentOn
-                          )
-                        )
-                        .on(
-                          "click",
-                          InvoicesMessage.ClickedFilter({ filter: choice.id })
-                        )
-                        .children(choice.label)
-                    )
-                  ),
-                h.input
-                  .attr("aria-label", "Search invoices")
-                  .attr("placeholder", "Search merchant or filename…")
-                  .attr("type", "search")
-                  .class(sx(pecuniaUiStyles.input, pecuniaUiStyles.searchInput))
-                  .value(model.search)
-                  .on("input", ({ value }) =>
-                    InvoicesMessage.UpdatedSearch({ value })
-                  )
-              ),
-              h.div.class(sx(pecuniaUiStyles.invoiceSplit)).children(
-                h.div
-                  .class(
-                    sx(pecuniaUiStyles.panel, pecuniaUiStyles.invoiceListPane)
-                  )
-                  .children(
-                    renderLeftPane({
-                      activeRow,
-                      activeUnlinkedDoc,
-                      filter: model.filter,
-                      filteredPayments,
-                      filteredUnlinked,
-                      h,
-                    })
-                  ),
-                h.div
-                  .class(
-                    sx(pecuniaUiStyles.panel, pecuniaUiStyles.invoiceViewerPane)
-                  )
-                  .children(
-                    renderRightPane({
-                      activeAttachedDoc,
-                      activeAttachedDocs,
-                      activeRow,
-                      activeUnlinkedDoc,
-                      attachDocPick: model.attachDocPick,
-                      attachPaymentPick: model.attachPaymentPick,
-                      exceptionDraft: model.exceptionDraft,
-                      filter: model.filter,
-                      h,
-                      missingRows,
-                      proposals,
-                      unlinkedDocs,
-                    })
-                  )
-              )
-            ),
-        })
+              missingRows,
+              proposals,
+              unlinkedDocs,
+            })
+          )
       );
   },
 });

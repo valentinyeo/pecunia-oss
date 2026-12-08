@@ -325,7 +325,7 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
   );
 
   it.effect(
-    "renders /app/invoices split-pane viewer, filters unlinked PDFs with inline iframe, and records an exception in D1",
+    "opens /app/invoices on the latest month, filters with count pills, expands the PDF viewer, collapses the sidebar, and records an exception in D1",
     () =>
       Effect.gen(function* testInvoicesPlay() {
         const ssrLayer = yield* acquireLivePecuniaLayer("/app/invoices");
@@ -338,9 +338,9 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
 
         expect(rendered.html).toContain("Invoices");
         expect(rendered.html).toContain("Demo Cloud Hosting");
-        expect(rendered.html).toContain("Archived");
-        expect(rendered.html).toContain("Excepted");
         expect(rendered.html).toContain("Missing");
+        expect(rendered.html).toContain("Collapse sidebar");
+        expect(rendered.html).not.toContain("Demo Rail");
 
         const playLayer = yield* acquireLivePecuniaLayer("/app/invoices");
 
@@ -352,9 +352,10 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
 
           yield* waitForIdle(() => play.root.pending());
           yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
+          yield* play.expect(Locator.text("Demo Rail")).toBeAbsent();
 
           yield* play.click(
-            HtmlLocator.role("button", { name: "Unlinked PDFs" })
+            HtmlLocator.role("button", { name: /^Unlinked PDFs \d+$/u })
           );
           yield* waitForIdle(() => play.root.pending());
           yield* play
@@ -364,13 +365,18 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             .expect(
               Locator.attr(
                 "src",
-                "/app/invoices/0192f0c1-0038-7d36-85ce-5ceb83cb9775/file"
+                "/app/invoices/0192f0c1-0038-7d36-85ce-5ceb83cb9775/file#navpanes=0&view=FitH"
               )
             )
             .toExist();
 
-          yield* play.click(HtmlLocator.role("button", { name: "Archived" }));
+          yield* play.change(HtmlLocator.label("Filter month"), "all");
           yield* waitForIdle(() => play.root.pending());
+          yield* play.click(
+            HtmlLocator.role("button", { name: /^Archived \d+$/u })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
           yield* play
             .expect(Locator.text("demo-cloud-hosting-2025-02.pdf"))
             .toExist();
@@ -378,12 +384,35 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             .expect(
               Locator.attr(
                 "src",
-                "/app/invoices/0192f0c1-0037-7a04-8ca7-ca71e8a2c121/file"
+                "/app/invoices/0192f0c1-0037-7a04-8ca7-ca71e8a2c121/file#navpanes=0&view=FitH"
               )
             )
             .toExist();
 
-          yield* play.click(HtmlLocator.role("button", { name: "Missing" }));
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Expand PDF viewer" })
+          );
+          yield* play.expect(HtmlLocator.label("Search invoices")).toBeAbsent();
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Show invoice list" })
+          );
+          yield* play.expect(HtmlLocator.label("Search invoices")).toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Collapse sidebar" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Expand sidebar" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Expand sidebar" }))
+            .toBeAbsent();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: /^Missing \d+$/u })
+          );
           yield* waitForIdle(() => play.root.pending());
           yield* play.click(HtmlLocator.role("button", { name: /Demo Rail/u }));
           yield* play.type(

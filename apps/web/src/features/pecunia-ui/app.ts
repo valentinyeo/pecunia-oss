@@ -1,12 +1,15 @@
 import { Command, Head, Router, UiSchema } from "@effect/ui";
-import { Html, HtmlHead } from "@effect/ui/html";
+import { Html, HtmlHead, HtmlSubscription } from "@effect/ui/html";
+import type { Setup } from "@pecunia/settings/contracts";
 import { Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
   ReadSavedProfileQuery,
   ReadSetupQuery,
+  ReadSidebarCollapsedQuery,
   SaveActiveProfileCommand,
+  SaveSidebarCollapsedCommand,
 } from "../../client/pecunia-ui/queries.js";
 import {
   navItems,
@@ -14,6 +17,7 @@ import {
   PecuniaRoute,
   routeTitle,
 } from "../../client/pecunia-ui/route.js";
+import type { PecuniaRouteValue } from "../../client/pecunia-ui/route.js";
 import { AliasesPage } from "./aliases.js";
 import { CategoriesPage } from "./categories.js";
 import { DashboardPage } from "./dashboard.js";
@@ -45,8 +49,199 @@ export const PecuniaAppMessage = UiSchema.TaggedEnum({
   ClickedBackToDashboard: {},
   ClickedTheme: { theme: ThemeSchema },
   IgnoredSavedProfile: {},
+  IgnoredSavedSidebar: {},
   SelectedProfile: { profileId: Schema.String },
+  ToggledSidebar: {},
 });
+
+type PecuniaHtml = Html.H<typeof PecuniaAppMessage.Type>;
+
+type Theme = typeof ThemeSchema.Type;
+
+const rememberedProfileOf = (
+  setup: Setup | null,
+  savedProfileId: string | null
+): string | null => {
+  if (savedProfileId === null || setup === null) {
+    return null;
+  }
+
+  return setup.profiles.some((profile) => profile.id === savedProfileId)
+    ? savedProfileId
+    : null;
+};
+
+const resolveActiveProfileId = (
+  setup: Setup | null,
+  savedProfileId: string | null,
+  selectedProfileId: string | null
+): string =>
+  selectedProfileId ??
+  rememberedProfileOf(setup, savedProfileId) ??
+  setup?.setting?.primaryProfileId ??
+  setup?.profiles[0]?.id ??
+  "";
+
+const scopeProfileIdsOf = (
+  setup: Setup | null,
+  activeProfileId: string
+): string =>
+  setup === null
+    ? activeProfileId
+    : [
+        activeProfileId,
+        ...setup.profiles
+          .map((profile) => profile.id)
+          .filter((id) => id !== activeProfileId),
+      ].join(",");
+
+const frameClassOf = (theme: Theme, collapsed: boolean): string => {
+  const dark = theme === "dark";
+
+  return sx(
+    shell.frame,
+    collapsed && shell.frameCollapsed,
+    dark ? stripeDark : stripeLight,
+    dark && workstationDark,
+    dark ? layout.darkScheme : layout.lightScheme
+  );
+};
+
+const renderProfilePicker = (
+  h: PecuniaHtml,
+  setup: Setup | null,
+  activeProfileId: string,
+  route: PecuniaRouteValue
+) =>
+  setup !== null && setup.profiles.length > 0
+    ? h.select
+        .attr("aria-label", "Active profile")
+        .class(sx(shell.profileSelect, styles.focus))
+        .value(activeProfileId)
+        .on("change", ({ value }) =>
+          PecuniaAppMessage.SelectedProfile({ profileId: value })
+        )
+        .children(
+          setup.profiles.map((profile) =>
+            h.option
+              .key(profile.id)
+              .attr("value", profile.id)
+              .children(`${profile.name} (${profile.baseCurrency})`)
+          )
+        )
+    : h.p.class(sx(shell.profileText)).children(routeTitle(route));
+
+const renderMainNav = (h: PecuniaHtml, route: PecuniaRouteValue) =>
+  h.nav
+    .attr("aria-label", "Main")
+    .class(sx(shell.nav))
+    .children(
+      navSections.map((heading) =>
+        h.div
+          .key(heading)
+          .class(sx(shell.navSection))
+          .children(
+            h.p.class(sx(shell.navHeading)).children(heading),
+            h.ul.class(sx(shell.navList)).children(
+              navItems
+                .filter((item) => item.section === heading)
+                .map((item) => {
+                  const href = PecuniaRoute.print(item.route);
+                  const active = Predicate.isTagged(route, item.route._tag);
+
+                  return h.li.key(href).children(
+                    h.a
+                      .attr("aria-current", active ? "page" : "false")
+                      .attr("href", href)
+                      .class(
+                        sx(
+                          shell.navLink,
+                          active && shell.navLinkActive,
+                          styles.focus
+                        )
+                      )
+                      .children(item.label)
+                  );
+                })
+            )
+          )
+      )
+    );
+
+const renderThemeGroup = (h: PecuniaHtml, theme: Theme) =>
+  h.div
+    .attr("aria-label", "Theme")
+    .attr("role", "group")
+    .class(sx(shell.themeGroup))
+    .children(
+      (["light", "dark"] as const).map((themeOption) =>
+        h.button
+          .key(themeOption)
+          .attr("type", "button")
+          .attr("aria-pressed", String(theme === themeOption))
+          .class(
+            sx(
+              shell.themeButton,
+              theme === themeOption && shell.themeButtonActive,
+              styles.focus
+            )
+          )
+          .on("click", PecuniaAppMessage.ClickedTheme({ theme: themeOption }))
+          .children(themeOption === "light" ? "Light" : "Dark")
+      )
+    );
+
+interface SidebarInput {
+  readonly activeProfileId: string;
+  readonly collapsed: boolean;
+  readonly h: PecuniaHtml;
+  readonly route: PecuniaRouteValue;
+  readonly setup: Setup | null;
+  readonly theme: Theme;
+}
+
+const renderSidebar = ({
+  activeProfileId,
+  collapsed,
+  h,
+  route,
+  setup,
+  theme,
+}: SidebarInput) =>
+  h.div
+    .class(sx(shell.sidebar, collapsed && shell.sidebarHidden))
+    .children(
+      h.div.class(sx(shell.brandRow)).children(
+        h.a
+          .attr("href", PecuniaRoute.print(PecuniaRoute.Dashboard()))
+          .class(sx(shell.brand, styles.focus))
+          .children(
+            h.span.attr("aria-hidden", "true").class(sx(shell.brandMark)),
+            "Pecunia"
+          ),
+        h.button
+          .attr("aria-label", "Collapse sidebar")
+          .attr("title", "Collapse sidebar ([)")
+          .attr("type", "button")
+          .class(sx(shell.collapseButton, styles.focus))
+          .on("click", PecuniaAppMessage.ToggledSidebar())
+          .children("«")
+      ),
+      renderProfilePicker(h, setup, activeProfileId, route),
+      renderMainNav(h, route),
+      renderThemeGroup(h, theme)
+    );
+
+const renderExpandSidebar = (h: PecuniaHtml, collapsed: boolean) =>
+  collapsed
+    ? h.button
+        .attr("aria-label", "Expand sidebar")
+        .attr("title", "Show sidebar ([)")
+        .attr("type", "button")
+        .class(sx(shell.expandPill, styles.focus))
+        .on("click", PecuniaAppMessage.ToggledSidebar())
+        .children("» Menu")
+    : null;
 
 const laterScreen = (h: Html.H<typeof PecuniaAppMessage.Type>, title: string) =>
   h.section
@@ -69,6 +264,7 @@ export const PecuniaApp = Html.component({
   model: Schema.Struct({
     route: PecuniaRoute,
     selectedProfileId: Schema.NullOr(Schema.String),
+    sidebarCollapsed: Schema.NullOr(Schema.Boolean),
     theme: ThemeSchema,
   }),
   name: "PecuniaApp",
@@ -79,6 +275,10 @@ export const PecuniaApp = Html.component({
     savedProfile: {
       args: () => ({}),
       query: ReadSavedProfileQuery,
+    },
+    savedSidebar: {
+      args: () => ({}),
+      query: ReadSidebarCollapsedQuery,
     },
     setup: {
       args: () => ({}),
@@ -93,12 +293,16 @@ export const PecuniaApp = Html.component({
   init: ({ props }) => ({
     route: props.route,
     selectedProfileId: null,
+    sidebarCollapsed: null,
     theme: "light",
   }),
   subscriptions: ({ model }) => [
     Router.subscription(PecuniaRoute, model.route, (route) =>
       PecuniaAppMessage.ChangedRoute({ route })
     ),
+    HtmlSubscription.shortcuts([
+      { key: "[", message: PecuniaAppMessage.ToggledSidebar() },
+    ]),
   ],
   update: ($, message) =>
     PecuniaAppMessage.match(message, {
@@ -111,6 +315,7 @@ export const PecuniaApp = Html.component({
         ),
       ClickedTheme: ({ theme }) => $.evolve({ theme }),
       IgnoredSavedProfile: () => $.model,
+      IgnoredSavedSidebar: () => $.model,
       SelectedProfile: ({ profileId }) =>
         $.evolve({ selectedProfileId: profileId }).run(
           SaveActiveProfileCommand.make({ profileId }).pipe(
@@ -120,6 +325,22 @@ export const PecuniaApp = Html.component({
             })
           )
         ),
+      ToggledSidebar: () => {
+        const collapsed = !(
+          $.model.sidebarCollapsed ??
+          (AsyncResult.isSuccess($.queries.savedSidebar) &&
+            $.queries.savedSidebar.value)
+        );
+
+        return $.evolve({ sidebarCollapsed: collapsed }).run(
+          SaveSidebarCollapsedCommand.make({ collapsed }).pipe(
+            Command.match({
+              onFailure: () => PecuniaAppMessage.IgnoredSavedSidebar(),
+              onSuccess: () => PecuniaAppMessage.IgnoredSavedSidebar(),
+            })
+          )
+        );
+      },
     }),
   view: (h, model) => {
     const setup = AsyncResult.isSuccess(h.queries.setup)
@@ -130,29 +351,18 @@ export const PecuniaApp = Html.component({
       ? h.queries.savedProfile.value
       : null;
 
-    const rememberedProfileId =
-      savedProfileId !== null &&
-      setup !== null &&
-      setup.profiles.some((profile) => profile.id === savedProfileId)
-        ? savedProfileId
-        : null;
+    const activeProfileId = resolveActiveProfileId(
+      setup,
+      savedProfileId,
+      model.selectedProfileId
+    );
 
-    const activeProfileId =
-      model.selectedProfileId ??
-      rememberedProfileId ??
-      setup?.setting?.primaryProfileId ??
-      setup?.profiles[0]?.id ??
-      "";
+    const scopeProfileIds = scopeProfileIdsOf(setup, activeProfileId);
 
-    const scopeProfileIds =
-      setup === null
-        ? activeProfileId
-        : [
-            activeProfileId,
-            ...setup.profiles
-              .map((profile) => profile.id)
-              .filter((id) => id !== activeProfileId),
-          ].join(",");
+    const collapsed =
+      model.sidebarCollapsed ??
+      (AsyncResult.isSuccess(h.queries.savedSidebar) &&
+        h.queries.savedSidebar.value);
 
     const currentPath = PecuniaRoute.printPath(model.route);
 
@@ -255,111 +465,21 @@ export const PecuniaApp = Html.component({
         }),
     });
 
-    const dark = model.theme === "dark";
-
     return h.div
       .attr("data-theme", model.theme)
-      .class(
-        sx(
-          shell.frame,
-          dark ? stripeDark : stripeLight,
-          dark && workstationDark,
-          dark ? layout.darkScheme : layout.lightScheme
-        )
-      )
+      .class(frameClassOf(model.theme, collapsed))
       .children(
-        h.div.class(sx(shell.sidebar)).children(
-          h.a
-            .attr("href", PecuniaRoute.print(PecuniaRoute.Dashboard()))
-            .class(sx(shell.brand, styles.focus))
-            .children(
-              h.span.attr("aria-hidden", "true").class(sx(shell.brandMark)),
-              "Pecunia"
-            ),
-          setup !== null && setup.profiles.length > 0
-            ? h.select
-                .attr("aria-label", "Active profile")
-                .class(sx(shell.profileSelect, styles.focus))
-                .value(activeProfileId)
-                .on("change", ({ value }) =>
-                  PecuniaAppMessage.SelectedProfile({ profileId: value })
-                )
-                .children(
-                  setup.profiles.map((profile) =>
-                    h.option
-                      .key(profile.id)
-                      .attr("value", profile.id)
-                      .children(`${profile.name} (${profile.baseCurrency})`)
-                  )
-                )
-            : h.p
-                .class(sx(shell.profileText))
-                .children(routeTitle(model.route)),
-          h.nav
-            .attr("aria-label", "Main")
-            .class(sx(shell.nav))
-            .children(
-              navSections.map((heading) =>
-                h.div
-                  .key(heading)
-                  .class(sx(shell.navSection))
-                  .children(
-                    h.p.class(sx(shell.navHeading)).children(heading),
-                    h.ul.class(sx(shell.navList)).children(
-                      navItems
-                        .filter((item) => item.section === heading)
-                        .map((item) => {
-                          const href = PecuniaRoute.print(item.route);
-
-                          const active = Predicate.isTagged(
-                            model.route,
-                            item.route._tag
-                          );
-
-                          return h.li.key(href).children(
-                            h.a
-                              .attr("aria-current", active ? "page" : "false")
-                              .attr("href", href)
-                              .class(
-                                sx(
-                                  shell.navLink,
-                                  active && shell.navLinkActive,
-                                  styles.focus
-                                )
-                              )
-                              .children(item.label)
-                          );
-                        })
-                    )
-                  )
-              )
-            ),
-          h.div
-            .attr("aria-label", "Theme")
-            .attr("role", "group")
-            .class(sx(shell.themeGroup))
-            .children(
-              (["light", "dark"] as const).map((themeOption) =>
-                h.button
-                  .key(themeOption)
-                  .attr("type", "button")
-                  .attr("aria-pressed", String(model.theme === themeOption))
-                  .class(
-                    sx(
-                      shell.themeButton,
-                      model.theme === themeOption && shell.themeButtonActive,
-                      styles.focus
-                    )
-                  )
-                  .on(
-                    "click",
-                    PecuniaAppMessage.ClickedTheme({ theme: themeOption })
-                  )
-                  .children(themeOption === "light" ? "Light" : "Dark")
-              )
-            )
-        ),
-        h.main.class(sx(shell.main)).children(activeScreen)
+        renderSidebar({
+          activeProfileId,
+          collapsed,
+          h,
+          route: model.route,
+          setup,
+          theme: model.theme,
+        }),
+        h.main
+          .class(sx(shell.main))
+          .children(renderExpandSidebar(h, collapsed), activeScreen)
       );
   },
 });
