@@ -337,18 +337,18 @@ const loadUnlinkedDocuments = (
     const sql = yield* SqliteClient;
 
     const rows =
-      profileId !== undefined
+      profileId === undefined
         ? yield* sql
             .query(
-              "SELECT id, profile_id, document_date, amount_minor, amount_currency, original_filename FROM invoice_documents WHERE transaction_id IS NULL AND profile_id = ? ORDER BY document_date DESC, id ASC",
-              [profileId],
+              "SELECT id, profile_id, document_date, amount_minor, amount_currency, original_filename FROM invoice_documents WHERE transaction_id IS NULL ORDER BY document_date DESC, id ASC",
+              [],
               UnlinkedDocRowSchema
             )
             .pipe(Effect.mapError(sqlError("read unlinked invoice documents")))
         : yield* sql
             .query(
-              "SELECT id, profile_id, document_date, amount_minor, amount_currency, original_filename FROM invoice_documents WHERE transaction_id IS NULL ORDER BY document_date DESC, id ASC",
-              [],
+              "SELECT id, profile_id, document_date, amount_minor, amount_currency, original_filename FROM invoice_documents WHERE transaction_id IS NULL AND profile_id = ? ORDER BY document_date DESC, id ASC",
+              [profileId],
               UnlinkedDocRowSchema
             )
             .pipe(Effect.mapError(sqlError("read unlinked invoice documents")));
@@ -370,18 +370,18 @@ const loadUninvoicedTransactions = (
     const sql = yield* SqliteClient;
 
     const rows =
-      profileId !== undefined
+      profileId === undefined
         ? yield* sql
             .query(
-              `${SELECT_UNINVOICED_TX_BASE} AND t.profile_id = ? ORDER BY t.value_date DESC, t.id ASC`,
-              [profileId],
+              `${SELECT_UNINVOICED_TX_BASE} ORDER BY t.value_date DESC, t.id ASC`,
+              [],
               UninvoicedTxRowSchema
             )
             .pipe(Effect.mapError(sqlError("read uninvoiced transactions")))
         : yield* sql
             .query(
-              `${SELECT_UNINVOICED_TX_BASE} ORDER BY t.value_date DESC, t.id ASC`,
-              [],
+              `${SELECT_UNINVOICED_TX_BASE} AND t.profile_id = ? ORDER BY t.value_date DESC, t.id ASC`,
+              [profileId],
               UninvoicedTxRowSchema
             )
             .pipe(Effect.mapError(sqlError("read uninvoiced transactions")));
