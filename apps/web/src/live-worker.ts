@@ -1,4 +1,5 @@
 import { JwksCache, verifyAccess } from "@pecunia/access";
+import type { OpenRouterConfig } from "@pecunia/ai-sorting";
 import { pecuniaRpcWebHandler } from "@pecunia/api/rpc-handler";
 import { syncWiseToD1 } from "@pecunia/bank-sync/d1";
 import type { WiseD1SyncSummary } from "@pecunia/bank-sync/d1";
@@ -41,6 +42,9 @@ import {
 import { Base64, Hex } from "effect/encoding";
 import { FetchHttpClient } from "effect/http";
 
+import { categorizePendingInD1 } from "./live-categorize.js";
+import type { CategorizeD1Summary } from "./live-categorize.js";
+
 interface FetcherLike {
   readonly fetch: (request: Request) => Promise<Response>;
 }
@@ -71,6 +75,8 @@ interface LiveEnv {
   readonly GOOGLE_DRIVE_CLIENT_SECRET?: string;
   readonly GOOGLE_DRIVE_REFRESH_TOKEN?: string;
   readonly INVOICES_BUCKET?: R2BucketLike;
+  readonly OPENROUTER_API_KEY?: string;
+  readonly OPENROUTER_MODEL?: string;
   readonly OWNER_EMAILS?: string;
   readonly WISE_API_TOKEN?: string;
 }
@@ -115,6 +121,8 @@ const LiveBindingsSchema = Schema.Struct({
   GOOGLE_DRIVE_CLIENT_SECRET: Schema.optional(Schema.String),
   GOOGLE_DRIVE_REFRESH_TOKEN: Schema.optional(Schema.String),
   INVOICES_BUCKET: Schema.optional(Schema.declare<R2BucketLike>(isR2Bucket)),
+  OPENROUTER_API_KEY: Schema.optional(Schema.String),
+  OPENROUTER_MODEL: Schema.optional(Schema.String),
   OWNER_EMAILS: Schema.optional(Schema.String),
   WISE_API_TOKEN: Schema.optional(Schema.String),
 });
@@ -225,6 +233,23 @@ const driveSecretsOf = (bindings: LiveBindings): OAuthSecrets | undefined => {
     : undefined;
 };
 
+const openRouterConfigOf = (
+  bindings: LiveBindings
+): OpenRouterConfig | undefined => {
+  const apiKey = secretOf(bindings.OPENROUTER_API_KEY);
+
+  if (apiKey.length === 0) {
+    return undefined;
+  }
+
+  const model = secretOf(bindings.OPENROUTER_MODEL);
+
+  return {
+    apiKey: Redacted.make(apiKey),
+    model: model.length > 0 ? model : undefined,
+  };
+};
+
 const sanitizedSummaryOf = (summary: WiseD1SyncSummary) => ({
   profileCount: summary.profiles.length,
   profiles: summary.profiles.map((profile) => ({
@@ -269,6 +294,7 @@ interface InvoiceUploadBody {
 
 type LiveJsonBody =
   | AutoMatchSummary
+  | CategorizeD1Summary
   | DriveMirrorSummary
   | FreeAgentBackfillSummary
   | FreeAgentD1SyncSummary
@@ -283,6 +309,17 @@ const AutoMatchRequestSchema = Schema.Struct({
 });
 
 type AutoMatchRequest = typeof AutoMatchRequestSchema.Type;
+
+const CategorizeRequestSchema = Schema.Struct({
+  limitPerProfile: Schema.optional(Schema.Int),
+  minConfidence: Schema.optional(Schema.Finite),
+  profileId: Schema.optional(Schema.NonEmptyString),
+  sinceDate: Schema.optional(
+    Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u))
+  ),
+});
+
+type CategorizeRequest = typeof CategorizeRequestSchema.Type;
 
 const DriveMirrorRequestSchema = Schema.Struct({
   limit: Schema.optional(Schema.Int),
@@ -488,6 +525,23 @@ const runFreeAgentBackfill = (
     profileId: options.profileId,
     writeObject: (r2Key, bytes, contentType) =>
       writeR2ObjectBytes(bucket, r2Key, bytes, contentType),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(d1SqliteClientLayer(bindings.DB), FetchHttpClient.layer)
+    )
+  );
+
+const runCategorize = (
+  bindings: LiveBindings,
+  config: OpenRouterConfig,
+  options: CategorizeRequest = {}
+) =>
+  categorizePendingInD1({
+    config,
+    limitPerProfile: options.limitPerProfile,
+    minConfidence: options.minConfidence,
+    profileId: options.profileId,
+    sinceDate: options.sinceDate,
   }).pipe(
     Effect.provide(
       Layer.mergeAll(d1SqliteClientLayer(bindings.DB), FetchHttpClient.layer)
@@ -788,6 +842,77 @@ const syncDriveResponse = (
     }
 
     return jsonResponse(mirrored.success, 200);
+  });
+
+const parseOptionalCategorizeRequest = (
+  request: Request
+): Effect.Effect<CategorizeRequest, Response> =>
+  Effect.gen(function* readCategorizeRequest() {
+    const textResult = yield* Effect.tryPromise({
+      catch: () => "BodyReadFailed" as const,
+      try: () => request.text(),
+    }).pipe(Effect.result);
+
+    if (Result.isFailure(textResult)) {
+      return yield* Effect.fail(jsonResponse({ error: "InvalidRequest" }, 400));
+    }
+
+    const trimmed = textResult.success.trim();
+
+    if (trimmed.length === 0) {
+      return {};
+    }
+
+    const parsed = yield* Schema.decodeEffect(
+      Schema.fromJsonString(CategorizeRequestSchema)
+    )(trimmed).pipe(Effect.result);
+
+    if (Result.isFailure(parsed)) {
+      return yield* Effect.fail(jsonResponse({ error: "InvalidRequest" }, 400));
+    }
+
+    return parsed.success;
+  });
+
+const syncCategorizeResponse = (
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> =>
+  Effect.gen(function* handleCategorize() {
+    const refused = yield* accessRefusal(request, bindings);
+
+    if (Option.isSome(refused)) {
+      return refused.value;
+    }
+
+    const config = openRouterConfigOf(bindings);
+
+    if (config === undefined) {
+      return jsonResponse({ error: "OpenRouterNotConfigured" }, 503);
+    }
+
+    const optionsResult = yield* parseOptionalCategorizeRequest(request).pipe(
+      Effect.result
+    );
+
+    if (Result.isFailure(optionsResult)) {
+      return optionsResult.failure;
+    }
+
+    const categorized = yield* runCategorize(
+      bindings,
+      config,
+      optionsResult.success
+    ).pipe(Effect.result);
+
+    if (Result.isFailure(categorized)) {
+      return jsonResponse(
+        { error: categorized.failure._tag, reason: categorized.failure.reason },
+        502
+      );
+    }
+
+    return jsonResponse(categorized.success, 200);
   });
 
 const syncFreeAgentBackfillResponse = (
@@ -1218,6 +1343,36 @@ const scheduledDriveMirror = (
     Effect.asVoid
   );
 
+const scheduledCategorize = (
+  bindings: LiveBindings,
+  config: OpenRouterConfig
+) =>
+  runCategorize(bindings, config, { limitPerProfile: 50 }).pipe(
+    Effect.matchEffect({
+      onFailure: (failure) =>
+        Effect.logWarning("Scheduled Jev sort failed", failure._tag),
+      onSuccess: (summary) =>
+        Effect.logInfo("Scheduled Jev sort finished", summary.totalCategorized),
+    }),
+    Effect.exit,
+    Effect.asVoid
+  );
+
+const scheduledBankWork = (bindings: LiveBindings): Effect.Effect<void> =>
+  Effect.gen(function* runScheduledBankWork() {
+    const wiseToken = wiseTokenOf(bindings);
+
+    if (wiseToken !== undefined) {
+      yield* scheduledWiseSync(bindings, wiseToken);
+    }
+
+    const openRouterConfig = openRouterConfigOf(bindings);
+
+    if (openRouterConfig !== undefined) {
+      yield* scheduledCategorize(bindings, openRouterConfig);
+    }
+  });
+
 const routePostSync = (
   pathname: string,
   request: Request,
@@ -1233,6 +1388,10 @@ const routePostSync = (
 
   if (pathname === "/app/sync/freeagent") {
     return syncFreeAgentResponse(request, bindings);
+  }
+
+  if (pathname === "/app/sync/categorize") {
+    return syncCategorizeResponse(request, bindings);
   }
 
   if (pathname === "/app/sync/invoices/auto-match") {
@@ -1320,11 +1479,7 @@ export default {
 
     ctx.waitUntil(Effect.runPromise(scheduledPriceSync(bindings)));
 
-    const wiseToken = wiseTokenOf(bindings);
-
-    if (wiseToken !== undefined) {
-      ctx.waitUntil(Effect.runPromise(scheduledWiseSync(bindings, wiseToken)));
-    }
+    ctx.waitUntil(Effect.runPromise(scheduledBankWork(bindings)));
 
     const bucket = bindings.INVOICES_BUCKET;
     const driveSecrets = driveSecretsOf(bindings);

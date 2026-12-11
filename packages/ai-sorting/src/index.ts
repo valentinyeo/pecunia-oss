@@ -71,3 +71,24 @@ export {
 } from "./fake-sorter.js";
 
 export type { FakeSorterMode, FakeSorterOptions } from "./fake-sorter.js";
+
+export {
+  DEFAULT_OPENROUTER_BASE_URL,
+  DEFAULT_OPENROUTER_MIN_CONFIDENCE,
+  DEFAULT_OPENROUTER_MODEL,
+  DEFAULT_OPENROUTER_REFERER,
+  DEFAULT_OPENROUTER_TITLE,
+  makeOpenRouterSorter,
+  OpenRouterCategoryChoiceSchema,
+  parseOpenRouterBatchContent,
+  suggestBatchWithOpenRouter,
+} from "./openrouter.js";
+
+export type {
+  OpenRouterBatchItem,
+  OpenRouterBatchRequest,
+  OpenRouterBatchSuggestion,
+  OpenRouterCategoryChoice,
+  OpenRouterConfig,
+  OpenRouterHistoryExample,
+} from "./openrouter.js";

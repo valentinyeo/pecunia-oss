@@ -1,0 +1,380 @@
+import { describe, expect, it } from "@effect/vitest";
+import { SqliteClient } from "@pecunia/database/sqlite-client";
+import type { SqlStatement, SqlValue } from "@pecunia/database/sqlite-client";
+import { Effect, Layer, Predicate, Redacted, Ref, Schema } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import { TestClock } from "effect/testing";
+
+import { categorizePendingInD1 } from "../src/live-categorize.js";
+import type { CategorizeD1Options } from "../src/live-categorize.js";
+
+const now = 1_765_000_000_000;
+
+const profiles = [
+  { base_currency: "GBP", id: "profile-person", name: "Demo Person" },
+  { base_currency: "GBP", id: "profile-ltd", name: "Example Ltd" },
+];
+
+const categories = [
+  {
+    id: "category-groceries",
+    name: "Groceries",
+    parent_id: null,
+    profile_id: "profile-person",
+    spending_type: "personal",
+  },
+  {
+    id: "category-hosting",
+    name: "Hosting",
+    parent_id: "category-software",
+    profile_id: "profile-ltd",
+    spending_type: "business",
+  },
+  {
+    id: "category-software",
+    name: "Software",
+    parent_id: null,
+    profile_id: "profile-ltd",
+    spending_type: "business",
+  },
+];
+
+const examples = [
+  {
+    category_id: "category-software",
+    cnt: 4,
+    profile_id: "profile-ltd",
+    raw_merchant: "Demo Editor",
+  },
+];
+
+const pendingRow = (
+  id: string,
+  profileId: string,
+  merchant: string,
+  description: string,
+  valueDate: string
+) => ({
+  direction: "out",
+  id,
+  profile_id: profileId,
+  raw_description: description,
+  raw_merchant: merchant,
+  source_currency: "GBP",
+  source_minor: 1200,
+  value_date: valueDate,
+});
+
+const pending = [
+  pendingRow("tx-market", "profile-person", "Demo Market", "", "2026-11-04"),
+  pendingRow("tx-cloud-1", "profile-ltd", "Demo Cloud", "", "2026-11-03"),
+  pendingRow("tx-print", "profile-ltd", "", "Example Print", "2026-10-20"),
+  pendingRow("tx-blank", "profile-ltd", "  ", " ", "2026-10-15"),
+  pendingRow("tx-mystery", "profile-ltd", "Mystery Shop", "", "2026-10-10"),
+  pendingRow("tx-cloud-2", "profile-ltd", " demo cloud ", "", "2026-10-03"),
+];
+
+const byProfile = <Row extends { readonly profile_id: string }>(
+  rows: readonly Row[],
+  profileId: SqlValue | undefined
+): readonly Row[] => rows.filter((row) => row.profile_id === profileId);
+
+const rowsFor = (
+  sql: string,
+  params: readonly SqlValue[]
+): readonly object[] => {
+  const [profileId, since] = params;
+
+  if (sql.includes("FROM profiles")) {
+    return profileId === undefined
+      ? profiles
+      : profiles.filter((profile) => profile.id === profileId);
+  }
+
+  if (sql.includes("FROM categories")) {
+    return byProfile(categories, profileId);
+  }
+
+  if (sql.includes("COUNT(*)")) {
+    return byProfile(examples, profileId);
+  }
+
+  return byProfile(pending, profileId).filter(
+    (row) => typeof since !== "string" || row.value_date >= since
+  );
+};
+
+interface FakeDatabase {
+  readonly layer: Layer.Layer<SqliteClient>;
+  readonly writes: Effect.Effect<readonly SqlStatement[]>;
+}
+
+const fakeDatabase = (): Effect.Effect<FakeDatabase> =>
+  Effect.gen(function* fakeDatabaseServer() {
+    const writes = yield* Ref.make<readonly SqlStatement[]>([]);
+
+    const layer = Layer.succeed(
+      SqliteClient,
+      SqliteClient.of({
+        batch: (statements) =>
+          Effect.gen(function* recordBatch() {
+            yield* Ref.update(writes, (all) => [...all, ...statements]);
+
+            return statements.map((statement) => ({
+              changes: statement.params.length - 5,
+            }));
+          }),
+        execute: () => Effect.succeed({ changes: 0 }),
+        query: (sql, params, rowSchema) =>
+          // oxlint-disable-next-line unicorn/no-array-method-this-argument -- Effect.forEach is not Array#forEach; the callback is an effectful mapper.
+          Effect.forEach(rowsFor(sql, params), (row) => {
+            // @effect-diagnostics-next-line preferTypedSchemaDecoder:off -- The fake driver hands back plain rows and decodes them against rowSchema like the D1 client.
+            const decoded = Schema.decodeUnknownEffect(rowSchema)(row);
+
+            return Effect.orDie(decoded);
+          }),
+      })
+    );
+
+    return { layer, writes: Ref.get(writes) };
+  });
+
+const SentBodySchema = Schema.Struct({
+  messages: Schema.Array(
+    Schema.Struct({ content: Schema.String, role: Schema.String })
+  ),
+  model: Schema.String,
+});
+
+const PromptSchema = Schema.Struct({
+  allowedCategories: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      parentName: Schema.NullOr(Schema.String),
+    })
+  ),
+  confirmedHistory: Schema.Array(Schema.Struct({ merchant: Schema.String })),
+  items: Schema.Array(
+    Schema.Struct({ count: Schema.Finite, key: Schema.String })
+  ),
+  profileName: Schema.String,
+});
+
+type Prompt = typeof PromptSchema.Type;
+
+const decodeSentBody = Schema.decodeEffect(
+  Schema.fromJsonString(SentBodySchema)
+);
+
+const decodePrompt = Schema.decodeEffect(Schema.fromJsonString(PromptSchema));
+
+interface FakeOpenRouter {
+  readonly client: HttpClient.HttpClient;
+  readonly prompts: Effect.Effect<readonly Prompt[]>;
+}
+
+const fakeOpenRouter = (
+  respond: (prompt: Prompt) => Response
+): Effect.Effect<FakeOpenRouter> =>
+  Effect.gen(function* fakeOpenRouterServer() {
+    const prompts = yield* Ref.make<readonly Prompt[]>([]);
+
+    const client = HttpClient.make((request) =>
+      Effect.gen(function* serve() {
+        const text = Predicate.isTagged(request.body, "Uint8Array")
+          ? new TextDecoder().decode(request.body.body)
+          : "";
+
+        const sent = yield* decodeSentBody(text).pipe(Effect.orDie);
+
+        const userContent = sent.messages.at(1)?.content ?? "";
+
+        const prompt = yield* decodePrompt(userContent).pipe(Effect.orDie);
+
+        yield* Ref.update(prompts, (all) => [...all, prompt]);
+
+        return HttpClientResponse.fromWeb(request, respond(prompt));
+      })
+    );
+
+    return { client, prompts: Ref.get(prompts) };
+  });
+
+const completion = (suggestions: readonly object[]): Response =>
+  Response.json({
+    choices: [{ message: { content: JSON.stringify({ suggestions }) } }],
+  });
+
+const suggestion = (key: string, categoryId: string, confidence: number) => ({
+  categoryId,
+  confidence,
+  key,
+});
+
+const answerEveryProfile = (prompt: Prompt): Response => {
+  if (prompt.profileName === "Demo Person") {
+    return completion([suggestion("demo market", "category-groceries", 0.9)]);
+  }
+
+  return completion([
+    suggestion("demo cloud", "category-hosting", 0.92),
+    suggestion("example print", "category-invented", 0.99),
+    suggestion("mystery shop", "category-software", 0.5),
+  ]);
+};
+
+const failPersonProfile = (prompt: Prompt): Response => {
+  if (prompt.profileName === "Demo Person") {
+    return new Response("upstream unavailable", { status: 503 });
+  }
+
+  return answerEveryProfile(prompt);
+};
+
+const options: CategorizeD1Options = {
+  config: {
+    apiKey: Redacted.make("demo-openrouter-key-not-a-real-credential"),
+  },
+};
+
+const categorize = (
+  database: FakeDatabase,
+  openRouter: FakeOpenRouter,
+  overrides: Partial<CategorizeD1Options> = {}
+) =>
+  categorizePendingInD1({ ...options, ...overrides }).pipe(
+    Effect.provide(database.layer),
+    Effect.provideService(HttpClient.HttpClient, openRouter.client)
+  );
+
+const suggestedWrite = (
+  categoryId: string,
+  profileId: string,
+  ids: readonly string[]
+) => ({
+  params: [
+    categoryId,
+    "jev:google/gemini-2.5-flash",
+    now,
+    now,
+    profileId,
+    ...ids,
+  ],
+  sql: expect.stringContaining("categorization = 'suggested'"),
+});
+
+describe("categorizePendingInD1", () => {
+  it.effect(
+    "suggests one category per merchant for every profile and skips answers it cannot trust",
+    () =>
+      Effect.gen(function* sortEveryProfile() {
+        yield* TestClock.setTime(now);
+
+        const database = yield* fakeDatabase();
+        const openRouter = yield* fakeOpenRouter(answerEveryProfile);
+
+        const summary = yield* categorize(database, openRouter);
+
+        expect(yield* database.writes).toEqual([
+          suggestedWrite("category-groceries", "profile-person", ["tx-market"]),
+          suggestedWrite("category-hosting", "profile-ltd", [
+            "tx-cloud-1",
+            "tx-cloud-2",
+          ]),
+        ]);
+
+        expect(summary).toEqual({
+          model: "google/gemini-2.5-flash",
+          profiles: [
+            {
+              categorized: 1,
+              evaluatedMerchants: 1,
+              failures: 0,
+              pendingBefore: 1,
+              profileId: "profile-person",
+            },
+            {
+              categorized: 2,
+              evaluatedMerchants: 3,
+              failures: 0,
+              pendingBefore: 5,
+              profileId: "profile-ltd",
+            },
+          ],
+          totalCategorized: 3,
+          totalEvaluatedMerchants: 4,
+          totalFailures: 0,
+          totalPendingBefore: 6,
+        });
+
+        const [personPrompt, ltdPrompt] = yield* openRouter.prompts;
+
+        expect(personPrompt?.profileName).toBe("Demo Person");
+        expect(personPrompt?.allowedCategories).toEqual([
+          { id: "category-groceries", parentName: null },
+        ]);
+        expect(ltdPrompt?.profileName).toBe("Example Ltd");
+        expect(ltdPrompt?.allowedCategories).toEqual([
+          { id: "category-hosting", parentName: "Software" },
+          { id: "category-software", parentName: null },
+        ]);
+        expect(ltdPrompt?.confirmedHistory).toEqual([
+          { merchant: "Demo Editor" },
+        ]);
+        expect(ltdPrompt?.items).toEqual([
+          { count: 2, key: "demo cloud" },
+          { count: 1, key: "example print" },
+          { count: 1, key: "mystery shop" },
+        ]);
+      })
+  );
+
+  it.effect("keeps sorting other profiles when one batch fails", () =>
+    Effect.gen(function* survivePartialOutage() {
+      yield* TestClock.setTime(now);
+
+      const database = yield* fakeDatabase();
+      const openRouter = yield* fakeOpenRouter(failPersonProfile);
+
+      const summary = yield* categorize(database, openRouter);
+
+      expect(yield* database.writes).toEqual([
+        suggestedWrite("category-hosting", "profile-ltd", [
+          "tx-cloud-1",
+          "tx-cloud-2",
+        ]),
+      ]);
+      const failures = summary.profiles.map((profile) => profile.failures);
+
+      expect(failures).toEqual([1, 0]);
+      expect(summary.totalFailures).toBe(1);
+      expect(summary.totalCategorized).toBe(2);
+    })
+  );
+
+  it.effect("limits the run to one profile and recent transactions", () =>
+    Effect.gen(function* sortOneProfileSince() {
+      yield* TestClock.setTime(now);
+
+      const database = yield* fakeDatabase();
+      const openRouter = yield* fakeOpenRouter(answerEveryProfile);
+
+      const summary = yield* categorize(database, openRouter, {
+        profileId: "profile-ltd",
+        sinceDate: "2026-11-01",
+      });
+
+      const prompts = yield* openRouter.prompts;
+
+      expect(prompts.map((prompt) => prompt.items)).toEqual([
+        [{ count: 1, key: "demo cloud" }],
+      ]);
+      expect(yield* database.writes).toEqual([
+        suggestedWrite("category-hosting", "profile-ltd", ["tx-cloud-1"]),
+      ]);
+      const sorted = summary.profiles.map((profile) => profile.profileId);
+
+      expect(sorted).toEqual(["profile-ltd"]);
+    })
+  );
+});

@@ -4,7 +4,12 @@
     "plugins": [
       {
         "name": "@effect/language-service",
-        "allowedUnstableApis": ["@effect/vitest"]
+        "allowedUnstableApis": [
+          "@effect/vitest",
+          "effect/http/HttpClient",
+          "effect/http/HttpClientRequest",
+          "effect/http/HttpClientResponse"
+        ]
       }
     ]
   },
