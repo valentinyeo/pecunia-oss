@@ -566,9 +566,7 @@ const renderVendor = (
           .class(sx(fixedCostsStyles.recurringTag))
           .children("↻")
       : null,
-    compact
-      ? null
-      : h.span.class(sx(fixedCostsStyles.vendorAmount)).children(amount)
+    h.span.class(sx(fixedCostsStyles.vendorAmount)).children(amount)
   );
 };
 
