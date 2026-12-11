@@ -130,6 +130,36 @@ describe("live Worker", () => {
       })
   );
 
+  it.effect(
+    "checks the Access token before saying whether OpenRouter is configured",
+    () =>
+      Effect.gen(function* rejectCategorize() {
+        const missing = yield* send(
+          new Request(`${origin}/app/sync/categorize`, { method: "POST" })
+        );
+
+        expect(missing.status).toBe(401);
+        expect(yield* readErrorBody(missing)).toEqual({
+          error: "Unauthenticated",
+          reason: "missing",
+        });
+
+        const forged = yield* send(
+          new Request(`${origin}/app/sync/categorize`, {
+            body: "{}",
+            headers: { "cf-access-jwt-assertion": "not-a-signed-token" },
+            method: "POST",
+          })
+        );
+
+        expect(forged.status).toBe(401);
+        expect(yield* readErrorBody(forged)).toEqual({
+          error: "Unauthenticated",
+          reason: "malformed",
+        });
+      })
+  );
+
   it.effect("fails closed when the Access audience binding is missing", () =>
     Effect.gen(function* missingBindings() {
       const response = yield* send(new Request(`${origin}/app/rpc`), {
