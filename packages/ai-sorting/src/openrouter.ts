@@ -12,7 +12,7 @@ import type { SortingProviderPort } from "./provider.js";
 import { SortingProviderError } from "./sorting-provider-error.js";
 import { SuggestionSchema } from "./suggestion.js";
 
-export const DEFAULT_OPENROUTER_MODEL = "google/gemini-2.5-flash";
+export const DEFAULT_OPENROUTER_MODEL = "google/gemini-3.8-flash";
 
 export const DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 

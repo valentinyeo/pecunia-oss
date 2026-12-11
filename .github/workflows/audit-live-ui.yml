@@ -61,6 +61,7 @@ jobs:
             { id: "subscriptions", path: "/app/subscriptions", expectText: "Subscriptions" },
             { id: "investments", path: "/app/investments", expectText: "Investments" },
             { id: "spending", path: "/app/spending", expectText: "Spending" },
+            { id: "fixed-costs", path: "/app/fixed-costs", expectText: "All expenses" },
             { id: "income", path: "/app/income", expectText: "Income" },
             { id: "months", path: "/app/months", expectText: "Monthly" },
             { id: "categories", path: "/app/categories", expectText: "Categories" },
@@ -128,6 +129,24 @@ jobs:
                   { timeout: 25000 }
                 );
                 await page.waitForTimeout(250);
+
+                if (route.id === "dashboard") {
+                  await page
+                    .locator('[aria-label="Period"] button', { hasText: /^All time$/ })
+                    .first()
+                    .click();
+                  await page.waitForFunction(
+                    () => {
+                      const pressed = document.querySelector('[aria-label="Period"] button[aria-pressed="true"]');
+                      const text = document.body?.innerText ?? "";
+                      return pressed?.textContent?.trim() === "All time" && !text.includes("Loading ");
+                    },
+                    null,
+                    { timeout: 15000 }
+                  );
+                  await page.waitForLoadState("networkidle");
+                  await page.waitForTimeout(250);
+                }
 
                 for (const theme of themes) {
                   const targetLabel = theme === "dark" ? "Dark" : "Light";

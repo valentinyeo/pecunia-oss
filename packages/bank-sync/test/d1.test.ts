@@ -1070,7 +1070,7 @@ describe("@pecunia/bank-sync/d1", () => {
   );
 
   it.effect(
-    "suggests a confirmed vendor's category, books Wise currency conversions as internal transfers through a rule the user can see, and keeps that rule off once the user disables it",
+    "confirms a known vendor's category, books Wise currency conversions as internal transfers through a rule the user can see, and keeps that rule off once the user disables it",
     () =>
       withD1(
         Effect.gen(function* vendorHistoryAndConversions() {
@@ -1206,10 +1206,9 @@ describe("@pecunia/bank-sync/d1", () => {
             },
             {
               ...untouched,
-              categorization: "suggested",
+              categorization: "confirmed",
               category_id: softwareId,
               external_id: "wise-activity-p-host-2",
-              suggestion_model: "vendor-history",
             },
             { ...untouched, external_id: "wise-activity-p-kiosk" },
           ]);

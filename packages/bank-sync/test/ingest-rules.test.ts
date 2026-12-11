@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
-  VENDOR_HISTORY_MODEL,
   ingestStatementsOf,
   isWiseFxConversion,
   vendorHistoryOf,
@@ -102,7 +101,7 @@ describe("vendor history", () => {
     expect(statement?.sql).toContain("categorization = 'applied'");
   });
 
-  it("suggests the historical category when no rule matches, and only for an uncategorised line", () => {
+  it("confirms the historical category when no rule matches, and only for an uncategorised line", () => {
     const history = new Map([["demo host", softwareId]]);
 
     const statements = ingestStatementsOf(
@@ -114,8 +113,8 @@ describe("vendor history", () => {
 
     expect(statements).toEqual([
       {
-        params: [softwareId, VENDOR_HISTORY_MODEL, 1000, 1000, "line-host"],
-        sql: "UPDATE transactions SET category_id = ?, categorization = 'suggested', suggestion_model = ?, suggested_at = ?, updated_at = ? WHERE id = ? AND categorization = 'none'",
+        params: [softwareId, 1000, "line-host"],
+        sql: "UPDATE transactions SET category_id = ?, categorization = 'confirmed', suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE id = ? AND categorization = 'none'",
       },
     ]);
   });

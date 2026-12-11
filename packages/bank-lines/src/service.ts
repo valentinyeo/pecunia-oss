@@ -229,15 +229,14 @@ const outrankingPriorityOf = (
 ): number =>
   Math.max(
     rule.priority,
-    ...rules
-      .filter(
-        (other) =>
-          other.id !== rule.id &&
-          other.kind === "categorize" &&
-          other.categoryId !== rule.categoryId &&
-          lines.some((line) => ruleMatches(other, line))
-      )
-      .map((other) => other.priority + 1)
+    ...rules.flatMap((other) =>
+      other.id !== rule.id &&
+      other.kind === "categorize" &&
+      other.categoryId !== rule.categoryId &&
+      lines.some((line) => ruleMatches(other, line))
+        ? [other.priority + 1]
+        : []
+    )
   );
 
 const targetsOf = (

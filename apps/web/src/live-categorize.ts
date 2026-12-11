@@ -13,6 +13,7 @@ import type {
 import { SqliteClient } from "@pecunia/database/sqlite-client";
 import type {
   SqliteClientError,
+  SqliteRunResult,
   SqlStatement,
   SqlValue,
 } from "@pecunia/database/sqlite-client";
@@ -21,7 +22,9 @@ import type { HttpClient } from "effect/http";
 
 export const DEFAULT_CATEGORIZE_LIMIT_PER_PROFILE = 150;
 
-export const DEFAULT_CATEGORIZE_MIN_CONFIDENCE = 0.75;
+export const DEFAULT_CATEGORIZE_MIN_CONFIDENCE = 0.65;
+
+export const DEFAULT_CATEGORIZE_AUTO_CONFIRM_CONFIDENCE = 0.85;
 
 const MIN_LIMIT_PER_PROFILE = 1;
 
@@ -32,6 +35,7 @@ const MERCHANTS_PER_BATCH = 25;
 const IDS_PER_UPDATE = 80;
 
 export interface CategorizeD1Options {
+  readonly autoConfirmConfidence?: number | undefined;
   readonly config: OpenRouterConfig;
   readonly limitPerProfile?: number | undefined;
   readonly minConfidence?: number | undefined;
@@ -40,20 +44,24 @@ export interface CategorizeD1Options {
 }
 
 export interface CategorizeProfileSummary {
+  readonly autoConfirmed: number;
   readonly categorized: number;
   readonly evaluatedMerchants: number;
   readonly failures: number;
   readonly pendingBefore: number;
   readonly profileId: string;
+  readonly suggested: number;
 }
 
 export interface CategorizeD1Summary {
   readonly model: string;
   readonly profiles: readonly CategorizeProfileSummary[];
+  readonly totalAutoConfirmed: number;
   readonly totalCategorized: number;
   readonly totalEvaluatedMerchants: number;
   readonly totalFailures: number;
   readonly totalPendingBefore: number;
+  readonly totalSuggested: number;
 }
 
 export class CategorizeD1Error extends Data.TaggedError("CategorizeD1Error")<{
@@ -82,6 +90,11 @@ const PENDING_ORDER = " ORDER BY value_date DESC, occurred_at DESC";
 
 const UPDATE_SUGGESTED =
   "UPDATE transactions SET category_id = ?, categorization = 'suggested', suggestion_model = ?, suggested_at = ?, updated_at = ? WHERE profile_id = ? AND categorization = 'none' AND category_id IS NULL AND id IN";
+
+const UPDATE_CONFIRMED =
+  "UPDATE transactions SET category_id = ?, categorization = 'confirmed', suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE profile_id = ? AND categorization = 'none' AND category_id IS NULL AND id IN";
+
+const INCOME_CATEGORY_NAME = "income";
 
 const ProfileRowSchema = Schema.Struct({
   base_currency: Schema.String,
@@ -127,6 +140,7 @@ interface MerchantGroup {
 }
 
 interface CategorizeSettings {
+  readonly autoConfirmConfidence: number;
   readonly config: OpenRouterConfig;
   readonly limitPerProfile: number;
   readonly minConfidence: number;
@@ -167,9 +181,9 @@ const clampLimit = (raw: number | undefined): number => {
   );
 };
 
-const clampConfidence = (raw: number | undefined): number => {
+const clampConfidence = (raw: number | undefined, fallback: number): number => {
   if (raw === undefined || !Number.isFinite(raw)) {
-    return DEFAULT_CATEGORIZE_MIN_CONFIDENCE;
+    return fallback;
   }
 
   return Math.min(1, Math.max(0, raw));
@@ -275,12 +289,40 @@ const itemOf = (group: MerchantGroup): OpenRouterBatchItem => ({
 });
 
 interface SuggestionWrite {
+  readonly autoConfirmConfidence: number;
+  readonly incomeCategoryIds: ReadonlySet<string>;
   readonly model: string;
   readonly now: number;
   readonly profileId: string;
 }
 
-const updateStatementOf = (
+type SortBand = "confirmed" | "suggested";
+
+interface SortWrites {
+  readonly confirmed: readonly SqlStatement[];
+  readonly suggested: readonly SqlStatement[];
+}
+
+interface SortCounts {
+  readonly autoConfirmed: number;
+  readonly suggested: number;
+}
+
+const incomeCategoryIdsOf = (
+  categories: readonly OpenRouterCategoryChoice[]
+): ReadonlySet<string> =>
+  new Set(
+    categories.flatMap((category) =>
+      category.name.trim().toLowerCase() === INCOME_CATEGORY_NAME
+        ? [category.id]
+        : []
+    )
+  );
+
+const placeholdersOf = (ids: readonly string[]): string =>
+  `(${ids.map(() => "?").join(", ")})`;
+
+const suggestedStatementOf = (
   write: SuggestionWrite,
   categoryId: string,
   ids: readonly string[]
@@ -293,33 +335,83 @@ const updateStatementOf = (
     write.profileId,
     ...ids,
   ],
-  sql: `${UPDATE_SUGGESTED} (${ids.map(() => "?").join(", ")})`,
+  sql: `${UPDATE_SUGGESTED} ${placeholdersOf(ids)}`,
 });
 
-const updatesFor = (
+const confirmedStatementOf = (
+  write: SuggestionWrite,
+  categoryId: string,
+  ids: readonly string[]
+): SqlStatement => ({
+  params: [categoryId, write.now, write.profileId, ...ids],
+  sql: `${UPDATE_CONFIRMED} ${placeholdersOf(ids)}`,
+});
+
+const bandOf = (
+  group: MerchantGroup,
+  suggestion: OpenRouterBatchSuggestion,
+  write: SuggestionWrite
+): SortBand | undefined => {
+  if (
+    group.latest.direction === "out" &&
+    write.incomeCategoryIds.has(suggestion.categoryId)
+  ) {
+    return undefined;
+  }
+
+  if (suggestion.confidence >= write.autoConfirmConfidence) {
+    return "confirmed";
+  }
+
+  return "suggested";
+};
+
+const statementsIn = (
+  band: SortBand,
   groups: readonly MerchantGroup[],
   suggestions: readonly OpenRouterBatchSuggestion[],
   write: SuggestionWrite
 ): readonly SqlStatement[] => {
-  const idsByKey = new Map(
-    groups.map((group) => [group.merchantKey, group.ids] as const)
+  const groupsByKey = new Map(
+    groups.map((group) => [group.merchantKey, group] as const)
   );
 
-  return suggestions.flatMap((suggestion) => {
-    const ids = idsByKey.get(suggestion.key) ?? [];
+  const statementOf =
+    band === "confirmed" ? confirmedStatementOf : suggestedStatementOf;
 
-    return chunksOf(ids, IDS_PER_UPDATE).map((chunk) =>
-      updateStatementOf(write, suggestion.categoryId, chunk)
+  return suggestions.flatMap((suggestion) => {
+    const group = groupsByKey.get(suggestion.key);
+
+    if (group === undefined || bandOf(group, suggestion, write) !== band) {
+      return [];
+    }
+
+    return chunksOf(group.ids, IDS_PER_UPDATE).map((chunk) =>
+      statementOf(write, suggestion.categoryId, chunk)
     );
   });
 };
 
-const writeSuggestions = (
-  statements: readonly SqlStatement[]
-): Effect.Effect<number, CategorizeD1Error, SqliteClient> =>
-  Effect.gen(function* writeSuggestionsToD1() {
+const writesFor = (
+  groups: readonly MerchantGroup[],
+  suggestions: readonly OpenRouterBatchSuggestion[],
+  write: SuggestionWrite
+): SortWrites => ({
+  confirmed: statementsIn("confirmed", groups, suggestions, write),
+  suggested: statementsIn("suggested", groups, suggestions, write),
+});
+
+const changesOf = (results: readonly SqliteRunResult[]): number =>
+  results.reduce((total, result) => total + result.changes, 0);
+
+const writeSorts = (
+  writes: SortWrites
+): Effect.Effect<SortCounts, CategorizeD1Error, SqliteClient> =>
+  Effect.gen(function* writeSortsToD1() {
+    const statements = [...writes.confirmed, ...writes.suggested];
+
     if (statements.length === 0) {
-      return 0;
+      return { autoConfirmed: 0, suggested: 0 };
     }
 
     const client = yield* SqliteClient;
@@ -327,10 +419,13 @@ const writeSuggestions = (
     const written = client.batch(statements);
 
     const results = yield* written.pipe(
-      Effect.mapError(storeError("write Jev suggestions"))
+      Effect.mapError(storeError("write Jev sorts"))
     );
 
-    return results.reduce((total, result) => total + result.changes, 0);
+    return {
+      autoConfirmed: changesOf(results.slice(0, writes.confirmed.length)),
+      suggested: changesOf(results.slice(writes.confirmed.length)),
+    };
   });
 
 const profileQueryOf = (profileId: string | undefined): SqlStatement => {
@@ -393,7 +488,10 @@ const categorizeProfile = (
 
     const examples = examplesOf(exampleRows, categories);
 
-    let categorized = 0;
+    const incomeCategoryIds = incomeCategoryIdsOf(categories);
+
+    let autoConfirmed = 0;
+    let suggested = 0;
     let failures = 0;
 
     for (const chunk of chunksOf(groups, MERCHANTS_PER_BATCH)) {
@@ -410,22 +508,29 @@ const categorizeProfile = (
       } else {
         const now = yield* Clock.currentTimeMillis;
 
-        const statements = updatesFor(chunk, answered.success, {
+        const writes = writesFor(chunk, answered.success, {
+          autoConfirmConfidence: settings.autoConfirmConfidence,
+          incomeCategoryIds,
           model: settings.suggestionModel,
           now,
           profileId: profile.id,
         });
 
-        categorized += yield* writeSuggestions(statements);
+        const counts = yield* writeSorts(writes);
+
+        autoConfirmed += counts.autoConfirmed;
+        suggested += counts.suggested;
       }
     }
 
     return {
-      categorized,
+      autoConfirmed,
+      categorized: autoConfirmed + suggested,
       evaluatedMerchants: groups.length,
       failures,
       pendingBefore: pending.length,
       profileId: profile.id,
+      suggested,
     };
   });
 
@@ -440,9 +545,16 @@ export const categorizePendingInD1 = (
     const model = options.config.model ?? DEFAULT_OPENROUTER_MODEL;
 
     const settings: CategorizeSettings = {
+      autoConfirmConfidence: clampConfidence(
+        options.autoConfirmConfidence,
+        DEFAULT_CATEGORIZE_AUTO_CONFIRM_CONFIDENCE
+      ),
       config: options.config,
       limitPerProfile: clampLimit(options.limitPerProfile),
-      minConfidence: clampConfidence(options.minConfidence),
+      minConfidence: clampConfidence(
+        options.minConfidence,
+        DEFAULT_CATEGORIZE_MIN_CONFIDENCE
+      ),
       sinceDate: options.sinceDate,
       suggestionModel: `jev:${model}`,
     };
@@ -464,6 +576,10 @@ export const categorizePendingInD1 = (
     return {
       model,
       profiles: summaries,
+      totalAutoConfirmed: summaries.reduce(
+        (total, summary) => total + summary.autoConfirmed,
+        0
+      ),
       totalCategorized: summaries.reduce(
         (total, summary) => total + summary.categorized,
         0
@@ -478,6 +594,10 @@ export const categorizePendingInD1 = (
       ),
       totalPendingBefore: summaries.reduce(
         (total, summary) => total + summary.pendingBefore,
+        0
+      ),
+      totalSuggested: summaries.reduce(
+        (total, summary) => total + summary.suggested,
         0
       ),
     };

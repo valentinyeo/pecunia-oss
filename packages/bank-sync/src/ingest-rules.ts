@@ -43,8 +43,6 @@ export const VendorHistoryRowSchema = Schema.Struct({
 
 export type VendorHistoryRow = typeof VendorHistoryRowSchema.Type;
 
-export const VENDOR_HISTORY_MODEL = "vendor-history";
-
 const VENDOR_MAJORITY_PARTS = 4;
 
 const VENDOR_MAJORITY_WHOLE = 5;
@@ -210,8 +208,8 @@ const vendorStatementOf = (
   }
 
   return {
-    params: [categoryId, VENDOR_HISTORY_MODEL, now, now, line.id],
-    sql: "UPDATE transactions SET category_id = ?, categorization = 'suggested', suggestion_model = ?, suggested_at = ?, updated_at = ? WHERE id = ? AND categorization = 'none'",
+    params: [categoryId, now, line.id],
+    sql: "UPDATE transactions SET category_id = ?, categorization = 'confirmed', suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE id = ? AND categorization = 'none'",
   };
 };
 

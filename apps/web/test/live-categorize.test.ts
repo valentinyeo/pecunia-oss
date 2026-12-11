@@ -37,6 +37,13 @@ const categories = [
     profile_id: "profile-ltd",
     spending_type: "business",
   },
+  {
+    id: "category-income",
+    name: " Income ",
+    parent_id: null,
+    profile_id: "profile-ltd",
+    spending_type: "business",
+  },
 ];
 
 const examples = [
@@ -70,6 +77,7 @@ const pending = [
   pendingRow("tx-cloud-1", "profile-ltd", "Demo Cloud", "", "2026-11-03"),
   pendingRow("tx-print", "profile-ltd", "", "Example Print", "2026-10-20"),
   pendingRow("tx-blank", "profile-ltd", "  ", " ", "2026-10-15"),
+  pendingRow("tx-payout", "profile-ltd", "Demo Payout", "", "2026-10-12"),
   pendingRow("tx-mystery", "profile-ltd", "Mystery Shop", "", "2026-10-10"),
   pendingRow("tx-cloud-2", "profile-ltd", " demo cloud ", "", "2026-10-03"),
 ];
@@ -121,7 +129,9 @@ const fakeDatabase = (): Effect.Effect<FakeDatabase> =>
             yield* Ref.update(writes, (all) => [...all, ...statements]);
 
             return statements.map((statement) => ({
-              changes: statement.params.length - 5,
+              changes: statement.params.filter(
+                (param) => typeof param === "string" && param.startsWith("tx-")
+              ).length,
             }));
           }),
         execute: () => Effect.succeed({ changes: 0 }),
@@ -213,13 +223,14 @@ const suggestion = (key: string, categoryId: string, confidence: number) => ({
 
 const answerEveryProfile = (prompt: Prompt): Response => {
   if (prompt.profileName === "Demo Person") {
-    return completion([suggestion("demo market", "category-groceries", 0.9)]);
+    return completion([suggestion("demo market", "category-groceries", 0.65)]);
   }
 
   return completion([
-    suggestion("demo cloud", "category-hosting", 0.92),
+    suggestion("demo cloud", "category-hosting", 0.85),
     suggestion("example print", "category-invented", 0.99),
-    suggestion("mystery shop", "category-software", 0.5),
+    suggestion("demo payout", "category-income", 0.97),
+    suggestion("mystery shop", "category-software", 0.64),
   ]);
 };
 
@@ -254,18 +265,31 @@ const suggestedWrite = (
 ) => ({
   params: [
     categoryId,
-    "jev:google/gemini-2.5-flash",
+    "jev:google/gemini-3.8-flash",
     now,
     now,
     profileId,
     ...ids,
   ],
-  sql: expect.stringContaining("categorization = 'suggested'"),
+  sql: expect.stringContaining(
+    "categorization = 'suggested', suggestion_model = ?, suggested_at = ?"
+  ),
+});
+
+const confirmedWrite = (
+  categoryId: string,
+  profileId: string,
+  ids: readonly string[]
+) => ({
+  params: [categoryId, now, profileId, ...ids],
+  sql: expect.stringContaining(
+    "categorization = 'confirmed', suggestion_model = NULL, suggested_at = NULL"
+  ),
 });
 
 describe("categorizePendingInD1", () => {
   it.effect(
-    "suggests one category per merchant for every profile and skips answers it cannot trust",
+    "confirms sure answers, sends uncertain ones to review, and leaves untrusted or outgoing Income answers untouched",
     () =>
       Effect.gen(function* sortEveryProfile() {
         yield* TestClock.setTime(now);
@@ -277,34 +301,40 @@ describe("categorizePendingInD1", () => {
 
         expect(yield* database.writes).toEqual([
           suggestedWrite("category-groceries", "profile-person", ["tx-market"]),
-          suggestedWrite("category-hosting", "profile-ltd", [
+          confirmedWrite("category-hosting", "profile-ltd", [
             "tx-cloud-1",
             "tx-cloud-2",
           ]),
         ]);
 
         expect(summary).toEqual({
-          model: "google/gemini-2.5-flash",
+          model: "google/gemini-3.8-flash",
           profiles: [
             {
+              autoConfirmed: 0,
               categorized: 1,
               evaluatedMerchants: 1,
               failures: 0,
               pendingBefore: 1,
               profileId: "profile-person",
+              suggested: 1,
             },
             {
+              autoConfirmed: 2,
               categorized: 2,
-              evaluatedMerchants: 3,
+              evaluatedMerchants: 4,
               failures: 0,
-              pendingBefore: 5,
+              pendingBefore: 6,
               profileId: "profile-ltd",
+              suggested: 0,
             },
           ],
+          totalAutoConfirmed: 2,
           totalCategorized: 3,
-          totalEvaluatedMerchants: 4,
+          totalEvaluatedMerchants: 5,
           totalFailures: 0,
-          totalPendingBefore: 6,
+          totalPendingBefore: 7,
+          totalSuggested: 1,
         });
 
         const [personPrompt, ltdPrompt] = yield* openRouter.prompts;
@@ -317,6 +347,7 @@ describe("categorizePendingInD1", () => {
         expect(ltdPrompt?.allowedCategories).toEqual([
           { id: "category-hosting", parentName: "Software" },
           { id: "category-software", parentName: null },
+          { id: "category-income", parentName: null },
         ]);
         expect(ltdPrompt?.confirmedHistory).toEqual([
           { merchant: "Demo Editor" },
@@ -324,6 +355,7 @@ describe("categorizePendingInD1", () => {
         expect(ltdPrompt?.items).toEqual([
           { count: 2, key: "demo cloud" },
           { count: 1, key: "example print" },
+          { count: 1, key: "demo payout" },
           { count: 1, key: "mystery shop" },
         ]);
       })
@@ -339,7 +371,7 @@ describe("categorizePendingInD1", () => {
       const summary = yield* categorize(database, openRouter);
 
       expect(yield* database.writes).toEqual([
-        suggestedWrite("category-hosting", "profile-ltd", [
+        confirmedWrite("category-hosting", "profile-ltd", [
           "tx-cloud-1",
           "tx-cloud-2",
         ]),
@@ -352,29 +384,32 @@ describe("categorizePendingInD1", () => {
     })
   );
 
-  it.effect("limits the run to one profile and recent transactions", () =>
-    Effect.gen(function* sortOneProfileSince() {
-      yield* TestClock.setTime(now);
+  it.effect(
+    "limits the run to one profile and recent transactions and honours a stricter auto-confirm bar",
+    () =>
+      Effect.gen(function* sortOneProfileSince() {
+        yield* TestClock.setTime(now);
 
-      const database = yield* fakeDatabase();
-      const openRouter = yield* fakeOpenRouter(answerEveryProfile);
+        const database = yield* fakeDatabase();
+        const openRouter = yield* fakeOpenRouter(answerEveryProfile);
 
-      const summary = yield* categorize(database, openRouter, {
-        profileId: "profile-ltd",
-        sinceDate: "2026-11-01",
-      });
+        const summary = yield* categorize(database, openRouter, {
+          autoConfirmConfidence: 0.9,
+          profileId: "profile-ltd",
+          sinceDate: "2026-11-01",
+        });
 
-      const prompts = yield* openRouter.prompts;
+        const prompts = yield* openRouter.prompts;
 
-      expect(prompts.map((prompt) => prompt.items)).toEqual([
-        [{ count: 1, key: "demo cloud" }],
-      ]);
-      expect(yield* database.writes).toEqual([
-        suggestedWrite("category-hosting", "profile-ltd", ["tx-cloud-1"]),
-      ]);
-      const sorted = summary.profiles.map((profile) => profile.profileId);
+        expect(prompts.map((prompt) => prompt.items)).toEqual([
+          [{ count: 1, key: "demo cloud" }],
+        ]);
+        expect(yield* database.writes).toEqual([
+          suggestedWrite("category-hosting", "profile-ltd", ["tx-cloud-1"]),
+        ]);
+        const sorted = summary.profiles.map((profile) => profile.profileId);
 
-      expect(sorted).toEqual(["profile-ltd"]);
-    })
+        expect(sorted).toEqual(["profile-ltd"]);
+      })
   );
 });

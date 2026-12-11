@@ -81,6 +81,11 @@ const waitForIdle = (pending: () => readonly unknown[]) =>
     }
   });
 
+const categoryColumn = (name: string) =>
+  HtmlLocator.role("group", { name: `${name} category` });
+
+const vendorButton = (name: string) => HtmlLocator.role("button", { name });
+
 const renderStudioPath = (path: string) =>
   Effect.gen(function* renderStudioScreen() {
     const layer = yield* acquireLivePecuniaLayer(path);
@@ -297,21 +302,21 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             Router.props(PecuniaRoute)
           );
 
-          const column = (name: string) =>
-            HtmlLocator.role("group", { name: `${name} category` });
-
-          const vendor = (name: string) => HtmlLocator.role("button", { name });
-
           yield* waitForIdle(() => play.root.pending());
           yield* play.click(
             HtmlLocator.role("button", { name: "Time frame: All" })
           );
           yield* waitForIdle(() => play.root.pending());
           yield* play
-            .expect(Locator.inside(column("Software"), vendor("Demo Coffee")))
+            .expect(
+              Locator.inside(
+                categoryColumn("Software"),
+                vendorButton("Demo Coffee")
+              )
+            )
             .toBeAbsent();
 
-          yield* play.drop(column("Software"), {
+          yield* play.drop(categoryColumn("Software"), {
             data: {
               "application/x-pecunia-category":
                 "0192f0c1-0011-79f9-8c9a-c9af5a7eff0d",
@@ -325,10 +330,15 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
               "Moved Demo Coffee (2 transactions) to Software and saved rule for future payments."
             );
           yield* play
-            .expect(Locator.inside(column("Software"), vendor("Demo Coffee")))
+            .expect(
+              Locator.inside(
+                categoryColumn("Software"),
+                vendorButton("Demo Coffee")
+              )
+            )
             .toExist();
 
-          yield* play.click(vendor("Demo Cloud Hosting"));
+          yield* play.click(vendorButton("Demo Cloud Hosting"));
           yield* waitForIdle(() => play.root.pending());
           yield* play.change(
             HtmlLocator.label("Move vendor to category"),
@@ -347,7 +357,10 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           yield* waitForIdle(() => play.root.pending());
           yield* play
             .expect(
-              Locator.inside(column("Meals"), vendor("Demo Cloud Hosting"))
+              Locator.inside(
+                categoryColumn("Meals"),
+                vendorButton("Demo Cloud Hosting")
+              )
             )
             .toExist();
         }).pipe(Effect.provide(Layer.mergeAll(layer, TestHost.layer())));

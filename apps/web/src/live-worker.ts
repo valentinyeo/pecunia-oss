@@ -311,6 +311,7 @@ const AutoMatchRequestSchema = Schema.Struct({
 type AutoMatchRequest = typeof AutoMatchRequestSchema.Type;
 
 const CategorizeRequestSchema = Schema.Struct({
+  autoConfirmConfidence: Schema.optional(Schema.Finite),
   limitPerProfile: Schema.optional(Schema.Int),
   minConfidence: Schema.optional(Schema.Finite),
   profileId: Schema.optional(Schema.NonEmptyString),
@@ -537,6 +538,7 @@ const runCategorize = (
   options: CategorizeRequest = {}
 ) =>
   categorizePendingInD1({
+    autoConfirmConfidence: options.autoConfirmConfidence,
     config,
     limitPerProfile: options.limitPerProfile,
     minConfidence: options.minConfidence,
