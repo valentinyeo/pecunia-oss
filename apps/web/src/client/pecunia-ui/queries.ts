@@ -23,6 +23,7 @@ import {
   DeletedResultSchema,
   MatchFieldSchema,
   NoteChangeSchema,
+  OccurredRangeSchema,
   ProfileIdSchema as BankLineProfileIdSchema,
   ReapplyRulesResultSchema,
   ReassignVendorResultSchema,
@@ -75,6 +76,7 @@ import {
   CategoryReportSchema,
   ControlRoomSchema,
   DashboardSchema,
+  DateOnlySchema as ReportDateOnlySchema,
   FixedCostsReportSchema,
   FixedCostsWindowSchema,
   IncomeReportSchema,
@@ -85,6 +87,8 @@ import {
   ProfileIdSchema as ReportProfileIdSchema,
   SpendingReportSchema,
   YearMonthSchema,
+  ordinalOf,
+  resolveFixedCostsWindow,
 } from "@pecunia/reporting";
 import {
   CurrencyCodeSchema,
@@ -132,6 +136,8 @@ export const InvoicesTag = Query.Tag("pecunia/Invoices");
 export const ImportTargetsTag = Query.Tag("pecunia/ImportTargets");
 
 export const StudioTag = Query.Tag("pecunia/Studio");
+
+export const TodayTag = Query.Tag("pecunia/Today");
 
 export const PecuniaUiError = Schema.Struct({
   message: Schema.String,
@@ -518,6 +524,47 @@ const reviewFilterOf = (filter: ReviewFilterNameType) => {
   return ReviewFilterSchema.cases.Any.make({});
 };
 
+const DAY_MILLIS = 86_400_000;
+
+const readToday = DateTime.now.pipe(
+  Effect.flatMap((now) =>
+    Schema.decodeEffect(ReportDateOnlySchema)(
+      DateTime.formatIso(now).slice(0, 10)
+    )
+  )
+);
+
+export class ReadTodayQuery extends Query.Service<ReadTodayQuery>()(
+  "pecunia/ReadToday",
+  {
+    args: {},
+    error: PecuniaUiError,
+    staleTime: "1 minute",
+    success: ReportDateOnlySchema,
+    tags: [TodayTag],
+  }
+) {
+  static readonly layer = this.toLayer(() =>
+    readToday.pipe(Effect.mapError(toUiError))
+  );
+}
+
+const occurredRangeOf = (window: typeof FixedCostsWindowSchema.Type) =>
+  Effect.gen(function* resolveOccurredRange() {
+    const bound = resolveFixedCostsWindow(window, yield* readToday);
+
+    if (bound._tag === "All") {
+      return Option.none();
+    }
+
+    const range = yield* Schema.decodeEffect(OccurredRangeSchema)({
+      from: ordinalOf(bound.from) * DAY_MILLIS,
+      to: (ordinalOf(bound.to) + 1) * DAY_MILLIS - 1,
+    });
+
+    return Option.some(range);
+  });
+
 export class ListBankLinesQuery extends Query.Service<ListBankLinesQuery>()(
   "pecunia/ListBankLines",
   {
@@ -526,6 +573,7 @@ export class ListBankLinesQuery extends Query.Service<ListBankLinesQuery>()(
       profileId: Schema.String,
       review: ReviewFilterName,
       search: Schema.String,
+      window: FixedCostsWindowSchema,
     },
     error: PecuniaUiError,
     staleTime: "15 seconds",
@@ -537,7 +585,7 @@ export class ListBankLinesQuery extends Query.Service<ListBankLinesQuery>()(
     Effect.gen(function* makeListBankLines() {
       const api = yield* PecuniaApi;
 
-      return ({ direction, profileId, review, search }) =>
+      return ({ direction, profileId, review, search, window }) =>
         Effect.gen(function* runListBankLines() {
           const decodedProfile = yield* Schema.decodeEffect(
             BankLineProfileIdSchema
@@ -545,6 +593,8 @@ export class ListBankLinesQuery extends Query.Service<ListBankLinesQuery>()(
 
           const decodedSearch =
             yield* Schema.decodeEffect(SearchTextSchema)(search);
+
+          const occurred = yield* occurredRangeOf(window);
 
           return yield* api.listBankLines({
             cursor: Option.none(),
@@ -554,7 +604,7 @@ export class ListBankLinesQuery extends Query.Service<ListBankLinesQuery>()(
               category: CategoryFilterSchema.cases.Any.make({}),
               direction:
                 direction === "Any" ? Option.none() : Option.some(direction),
-              occurred: Option.none(),
+              occurred,
               review: reviewFilterOf(review),
             },
             limit: 50,
@@ -2109,6 +2159,7 @@ export class AutoMatchInvoicesCommand extends Command.Service<AutoMatchInvoicesC
 
 export const pecuniaQueryLayer = Layer.mergeAll(
   ReadSetupQuery.layer,
+  ReadTodayQuery.layer,
   ReadSavedProfileQuery.layer,
   ReadSidebarCollapsedQuery.layer,
   ReadDashboardQuery.layer,
@@ -2161,6 +2212,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
 
 export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   ReadSetupQuery.toLayer(() => Effect.never),
+  ReadTodayQuery.toLayer(() => Effect.never),
   ReadSavedProfileQuery.toLayer(() => Effect.succeed(null)),
   ReadSidebarCollapsedQuery.toLayer(() => Effect.succeed(false)),
   ReadDashboardQuery.toLayer(() => Effect.never),

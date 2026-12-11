@@ -39,6 +39,15 @@ import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { categoryLabelOf, sharePercentOf } from "./period.js";
 import { fixedCostsStyles, pecuniaUiStyles, styles, sx } from "./styles.js";
+import type { Timeframe } from "./timeframe.js";
+import {
+  TIMEFRAME_LABEL,
+  TimeframeSchema,
+  timeframeOfParam,
+  timeframeParamOf,
+  timeframes,
+  windowOfTimeframe,
+} from "./timeframe.js";
 
 const windows = FixedCostsWindowSchema.cases;
 
@@ -51,18 +60,6 @@ const COMPACT_SHARE_BASIS_POINTS = 600;
 const VENDOR_DRAG_TYPE = "application/x-pecunia-vendor";
 
 const SOURCE_DRAG_TYPE = "application/x-pecunia-category";
-
-const PresetSchema = Schema.Literals([
-  "ThisMonth",
-  "LastMonth",
-  "Months3",
-  "Months6",
-  "UkTaxYear",
-  "Months12",
-  "All",
-]);
-
-type Preset = typeof PresetSchema.Type;
 
 const ScopeSchema = Schema.Literals([
   "All",
@@ -84,20 +81,6 @@ type Scale = typeof ScaleSchema.Type;
 const HistoryRangeSchema = Schema.Literals(["Timeframe", "AllDates"]);
 
 type HistoryRange = typeof HistoryRangeSchema.Type;
-
-const presets: readonly {
-  readonly id: Preset;
-  readonly label: string;
-  readonly param: string;
-}[] = [
-  { id: "ThisMonth", label: "This Month", param: "this-month" },
-  { id: "LastMonth", label: "Last Month", param: "last-month" },
-  { id: "Months3", label: "3M", param: "3m" },
-  { id: "Months6", label: "6M", param: "6m" },
-  { id: "UkTaxYear", label: "UK Tax Year", param: "uk-tax-year" },
-  { id: "Months12", label: "12M", param: "12m" },
-  { id: "All", label: "All", param: "all" },
-];
 
 const scopes: readonly {
   readonly id: Scope;
@@ -154,18 +137,6 @@ const shadeOf = (categoryIndex: number, vendorIndex: number): string => {
   return palette.shades[vendorIndex % palette.shades.length] ?? fallbackShade;
 };
 
-const windowOfPreset = (preset: Preset): FixedCostsWindow =>
-  Match.value(preset).pipe(
-    Match.when("ThisMonth", () => windows.ThisMonth.make({})),
-    Match.when("LastMonth", () => windows.LastMonth.make({})),
-    Match.when("Months3", () => windows.Months.make({ count: 3 })),
-    Match.when("Months6", () => windows.Months.make({ count: 6 })),
-    Match.when("UkTaxYear", () => windows.UkTaxYear.make({})),
-    Match.when("Months12", () => windows.Months.make({ count: 12 })),
-    Match.when("All", () => windows.All.make({})),
-    Match.exhaustive
-  );
-
 const customWindowOf = (from: string, to: string): FixedCostsWindow | null => {
   if (!isDateOnly(from) || !isDateOnly(to) || from > to) {
     return null;
@@ -179,7 +150,7 @@ export interface FixedCostsUrlState {
   readonly customTo: string;
   readonly historyRange: HistoryRange;
   readonly order: Order;
-  readonly preset: Preset | null;
+  readonly preset: Timeframe | null;
   readonly scale: Scale;
   readonly scope: Scope;
   readonly search: string;
@@ -195,14 +166,14 @@ const textParam = (value: string | null): string | null =>
 
 const windowParamsOf = (
   window: FixedCostsWindow,
-  preset: Preset | null
+  preset: Timeframe | null
 ): FixedCostsUrlParams =>
   window._tag === "Between"
     ? { from: window.from, to: window.to, window: "custom" }
     : {
         from: null,
         to: null,
-        window: presets.find((option) => option.id === preset)?.param ?? null,
+        window: preset === null ? null : timeframeParamOf(preset),
       };
 
 export const fixedCostsUrlParams = (
@@ -239,15 +210,13 @@ const windowStateOf = (params: URLSearchParams): WindowState => {
     return { customFrom: from, customTo: to, preset: null, window: custom };
   }
 
-  const preset =
-    presets.find((option) => option.param === params.get("window"))?.id ??
-    "LastMonth";
+  const preset = timeframeOfParam(params.get("window")) ?? "LastMonth";
 
   return {
     customFrom: "",
     customTo: "",
     preset,
-    window: windowOfPreset(preset),
+    window: windowOfTimeframe(preset),
   };
 };
 
@@ -315,7 +284,7 @@ const FixedCostsModelSchema = Schema.Struct({
   feedback: Schema.NullOr(Schema.String),
   historyRange: HistoryRangeSchema,
   order: OrderSchema,
-  preset: Schema.NullOr(PresetSchema),
+  preset: Schema.NullOr(TimeframeSchema),
   scale: ScaleSchema,
   scope: ScopeSchema,
   search: Schema.String,
@@ -335,7 +304,7 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   ClickedHistoryRange: {},
   ClickedLine: { lineId: Schema.String },
   ClickedOrder: {},
-  ClickedPreset: { preset: PresetSchema },
+  ClickedPreset: { preset: TimeframeSchema },
   ClickedReview: { lineId: Schema.String },
   ClickedScale: {},
   ClickedScope: { scope: ScopeSchema },
@@ -656,9 +625,9 @@ const renderTopbar = (
     h.div.class(sx(fixedCostsStyles.controls)).children(
       renderSegments(h, {
         active: model.preset,
-        label: "Time frame",
+        label: TIMEFRAME_LABEL,
         messageOf: (preset) => FixedCostsMessage.ClickedPreset({ preset }),
-        options: presets,
+        options: timeframes,
       }),
       renderDateField(h, "From", {
         onChange: (value) => FixedCostsMessage.ChangedFrom({ value }),
@@ -1282,6 +1251,7 @@ export const FixedCostsPage = Html.component({
               profileId: props.profileId,
               review: "Any",
               search: model.selectedVendor.slice(0, SEARCH_LIMIT),
+              window: windows.All.make({}),
             },
       query: ListBankLinesQuery,
     },
@@ -1388,7 +1358,7 @@ export const FixedCostsPage = Html.component({
           customFrom: "",
           customTo: "",
           preset,
-          window: windowOfPreset(preset),
+          window: windowOfTimeframe(preset),
         };
 
         return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));

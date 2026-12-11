@@ -20,6 +20,14 @@ import {
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
+import { timeframeControl } from "./timeframe-control.js";
+import type { Timeframe } from "./timeframe.js";
+import {
+  TimeframeSchema,
+  timeframeOfParam,
+  timeframeParamOf,
+  windowOfTimeframe,
+} from "./timeframe.js";
 
 const reviewFilters: readonly {
   readonly id: typeof ReviewFilterName.Type;
@@ -45,6 +53,7 @@ interface TransactionFilters {
   readonly direction: typeof DirectionFilterName.Type;
   readonly review: typeof ReviewFilterName.Type;
   readonly search: string;
+  readonly timeframe: Timeframe;
 }
 
 const directionParamOf = (direction: typeof DirectionFilterName.Type) =>
@@ -63,11 +72,13 @@ const syncTransactionsUrl = ({
   direction,
   review,
   search,
+  timeframe,
 }: TransactionFilters) =>
   replaceUrlParams({
     flow: directionParamOf(direction),
     q: search,
     review: reviewParamOf(review),
+    window: timeframeParamOf(timeframe),
   });
 
 export const TransactionsMessage = UiSchema.TaggedEnum({
@@ -77,6 +88,7 @@ export const TransactionsMessage = UiSchema.TaggedEnum({
   ClickedEdit: { lineId: Schema.String, note: Schema.String },
   ClickedFilter: { review: ReviewFilterName },
   ClickedReview: { lineId: Schema.String },
+  ClickedTimeframe: { timeframe: TimeframeSchema },
   FailedMutation: { message: Schema.String },
   SubmittedNote: {},
   SucceededMutation: { message: Schema.String },
@@ -93,6 +105,7 @@ export const TransactionsPage = Html.component({
     noteDraft: Schema.String,
     review: ReviewFilterName,
     search: Schema.String,
+    timeframe: TimeframeSchema,
   }),
   name: "TransactionsPage",
   props: Schema.Struct({
@@ -120,6 +133,7 @@ export const TransactionsPage = Html.component({
               profileId: props.profileId,
               review: model.review,
               search: model.search,
+              window: windowOfTimeframe(model.timeframe),
             },
       debounce: "150 millis",
       query: ListBankLinesQuery,
@@ -137,6 +151,7 @@ export const TransactionsPage = Html.component({
       noteDraft: "",
       review: reviewOfParam(params.get("review")) ?? props.initialReview,
       search: params.get("q") ?? "",
+      timeframe: timeframeOfParam(params.get("window")) ?? "All",
     };
   },
   update: ($, message) =>
@@ -184,6 +199,10 @@ export const TransactionsPage = Html.component({
                 }),
             })
           )
+        ),
+      ClickedTimeframe: ({ timeframe }) =>
+        $.evolve({ feedback: null, timeframe }).run(
+          syncTransactionsUrl({ ...$.model, timeframe })
         ),
       FailedMutation: ({ message: text }) => $.evolve({ feedback: text }),
       SubmittedNote: () => {
@@ -298,7 +317,10 @@ export const TransactionsPage = Html.component({
                     )
                     .children(choice.label)
                 )
-              )
+              ),
+            timeframeControl(h, model.timeframe, (timeframe) =>
+              TransactionsMessage.ClickedTimeframe({ timeframe })
+            )
           ),
           AsyncResult.match(h.queries.page, {
             onFailure: ({ cause }) =>
@@ -314,7 +336,9 @@ export const TransactionsPage = Html.component({
               page.lines.length === 0
                 ? h.p
                     .class(sx(pecuniaUiStyles.muted, pecuniaUiStyles.panelBody))
-                    .children("No bank line matches this search or filter.")
+                    .children(
+                      "No bank line matches this search, filter or time frame."
+                    )
                 : h.div.class(sx(pecuniaUiStyles.tableWrap)).children(
                     h.table.class(sx(pecuniaUiStyles.table)).children(
                       h.thead.children(

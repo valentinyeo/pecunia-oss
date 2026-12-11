@@ -51,7 +51,7 @@ Checks this drive runs, on top of the six cross-cutting checks (the four generic
 - `web-review-suggests-categories`: the Demo Coffee row suggests `Meals` and its picker starts on `Meals`, because a suggestion is not a write.
 - `web-search-is-a-later-slice`: Search renders the same later-slice sentence.
 - `web-budgets-is-a-later-slice`: Budgets renders the same later-slice sentence.
-- `web-subscriptions-lists-repeat-payments`: the list holds `Demo Cloud Hosting` and `Demo Coffee`, in that order.
+- `web-subscriptions-lists-repeat-payments`: the page opens on Active, so the drive clicks All first; the list then holds `Demo Cloud Hosting` and `Demo Coffee`, in that order.
 - `web-subscriptions-shows-frequency`: the two rows read `Monthly · €3,588.00 a year` and `Weekly · €2,210.00 a year`.
 - `web-subscriptions-shows-confidence`: the two rows read `96% confidence` and `61% confidence`.
 - `web-subscriptions-shows-the-annual-total`: the totals read `€299.00` active monthly and `€3,588.00` active yearly.

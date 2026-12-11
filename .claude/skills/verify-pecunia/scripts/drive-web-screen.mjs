@@ -472,6 +472,10 @@ const screens = {
   subscriptions: {
     path: "/app/subscriptions",
     drive: async (page) => {
+      await waitForSubscriptionRows(page, 1);
+      await buttonNamed(page, "All").click();
+      await waitForSubscriptionRows(page, 2);
+      await settle(page);
       const rows = await subscriptionRows(page);
       const monthly = await subscriptionTotal(page, "Active monthly");
       const annual = await subscriptionTotal(page, "Active yearly");

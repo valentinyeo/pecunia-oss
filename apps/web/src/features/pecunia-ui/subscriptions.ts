@@ -1,26 +1,106 @@
 import { Command, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
+import type { SubscriptionView } from "@pecunia/subscriptions";
 import { Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
   ChangeSubscriptionStatusCommand,
   ListSubscriptionsQuery,
+  ReadTodayQuery,
   SubscriptionFilterName,
 } from "../../client/pecunia-ui/queries.js";
+import {
+  readSearchParams,
+  replaceUrlParams,
+} from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
+import { timeframeControl } from "./timeframe-control.js";
+import type { Timeframe } from "./timeframe.js";
+import {
+  TimeframeSchema,
+  dateBoundsOf,
+  isWithinBounds,
+  timeframeOfParam,
+  timeframeParamOf,
+} from "./timeframe.js";
 
 const frequencyLabel = (frequency: string): string =>
   frequency.length === 0
     ? frequency
     : `${frequency[0]?.toUpperCase() ?? ""}${frequency.slice(1)}`;
 
+const StatusFilterSchema = Schema.Literals(["Active", "Ended", "All"]);
+
+type StatusFilter = typeof StatusFilterSchema.Type;
+
+const statusFilters: readonly {
+  readonly id: StatusFilter;
+  readonly param: string;
+}[] = [
+  { id: "Active", param: "active" },
+  { id: "Ended", param: "ended" },
+  { id: "All", param: "all" },
+];
+
+const ALL_SUBSCRIPTIONS: typeof SubscriptionFilterName.Type = "All";
+
+const statusFilterOfParam = (raw: string | null) =>
+  statusFilters.find((choice) => choice.param === raw)?.id;
+
+const statusFilterParamOf = (filter: StatusFilter) =>
+  statusFilters.find((choice) => choice.id === filter)?.param ?? null;
+
+const syncSubscriptionsUrl = (filter: StatusFilter, timeframe: Timeframe) =>
+  replaceUrlParams({
+    filter: statusFilterParamOf(filter),
+    window: timeframeParamOf(timeframe),
+  });
+
+const isActive = (sub: SubscriptionView): boolean =>
+  Option.isSome(sub.nextCharge);
+
+const keepsStatus = (filter: StatusFilter, sub: SubscriptionView): boolean => {
+  if (filter === "All") {
+    return true;
+  }
+
+  return filter === "Active" ? isActive(sub) : !isActive(sub);
+};
+
+const activeTotalsOf = (subs: readonly SubscriptionView[]) => {
+  let annual = 0;
+  let monthly = 0;
+
+  for (const sub of subs) {
+    if (isActive(sub)) {
+      annual += sub.cost.annual.minor;
+      monthly += sub.cost.monthly.minor;
+    }
+  }
+
+  return { annual, monthly };
+};
+
+const recencyOf = (sub: SubscriptionView, today: string | null): string => {
+  const lastCharged = `Last charged ${formatDay(sub.lastChargedOn)}`;
+
+  return Option.match(sub.nextCharge, {
+    onNone: () => lastCharged,
+    onSome: (date) =>
+      today !== null && date < today
+        ? `${lastCharged} · Overdue / possibly cancelled`
+        : `${lastCharged} · Next due ${formatDay(date)}`,
+  });
+};
+
 export const SubscriptionsMessage = UiSchema.TaggedEnum({
   ClickedCancel: { subscriptionId: Schema.String },
-  ClickedFilter: { filter: SubscriptionFilterName },
+  ClickedFilter: { filter: StatusFilterSchema },
   ClickedRestore: { subscriptionId: Schema.String },
+  ClickedTimeframe: { timeframe: TimeframeSchema },
   FailedStatusChange: { message: Schema.String },
   SucceededStatusChange: { payeeName: Schema.String, statusTag: Schema.String },
 });
@@ -29,7 +109,8 @@ export const SubscriptionsPage = Html.component({
   message: SubscriptionsMessage,
   model: Schema.Struct({
     feedback: Schema.NullOr(Schema.String),
-    filter: SubscriptionFilterName,
+    filter: StatusFilterSchema,
+    timeframe: TimeframeSchema,
   }),
   name: "SubscriptionsPage",
   props: Schema.Struct({
@@ -37,16 +118,28 @@ export const SubscriptionsPage = Html.component({
   }),
   queries: {
     page: {
-      args: ({ model, props }) =>
+      args: ({ props }) =>
         props.profileId.length === 0
           ? undefined
-          : { filter: model.filter, profileId: props.profileId },
+          : { filter: ALL_SUBSCRIPTIONS, profileId: props.profileId },
       query: ListSubscriptionsQuery,
+    },
+    today: {
+      args: () => ({}),
+      query: ReadTodayQuery,
     },
   },
 }).make({
   head: () => [Head.title("Subscriptions")],
-  init: () => ({ feedback: null, filter: "All" }),
+  init: () => {
+    const params = readSearchParams();
+
+    return {
+      feedback: null,
+      filter: statusFilterOfParam(params.get("filter")) ?? "Active",
+      timeframe: timeframeOfParam(params.get("window")) ?? "All",
+    };
+  },
   update: ($, message) =>
     SubscriptionsMessage.match(message, {
       ClickedCancel: ({ subscriptionId }) =>
@@ -69,7 +162,10 @@ export const SubscriptionsPage = Html.component({
             })
           )
         ),
-      ClickedFilter: ({ filter }) => $.evolve({ feedback: null, filter }),
+      ClickedFilter: ({ filter }) =>
+        $.evolve({ feedback: null, filter }).run(
+          syncSubscriptionsUrl(filter, $.model.timeframe)
+        ),
       ClickedRestore: ({ subscriptionId }) =>
         $.evolve({ feedback: null }).run(
           ChangeSubscriptionStatusCommand.make({
@@ -90,42 +186,57 @@ export const SubscriptionsPage = Html.component({
             })
           )
         ),
+      ClickedTimeframe: ({ timeframe }) =>
+        $.evolve({ feedback: null, timeframe }).run(
+          syncSubscriptionsUrl($.model.filter, timeframe)
+        ),
       FailedStatusChange: ({ message: text }) => $.evolve({ feedback: text }),
       SucceededStatusChange: ({ payeeName, statusTag }) =>
         $.evolve({
           feedback: `${payeeName} updated to ${statusTag} and saved to D1.`,
         }),
     }),
-  view: (h, model) =>
-    h.section
+  view: (h, model) => {
+    const today = AsyncResult.isSuccess(h.queries.today)
+      ? h.queries.today.value
+      : null;
+
+    const bounds = today === null ? null : dateBoundsOf(model.timeframe, today);
+
+    return h.section
       .attr("aria-label", "Subscriptions")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
         h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
           h.h1.class(sx(styles.pageTitle)).children("Subscriptions"),
-          h.div
-            .attr("aria-label", "Filter subscriptions")
-            .attr("role", "group")
-            .class(sx(pecuniaUiStyles.segmented))
-            .children(
-              (["All", "Active"] as const).map((choice) =>
-                h.button
-                  .key(choice)
-                  .attr("type", "button")
-                  .attr("aria-pressed", String(model.filter === choice))
-                  .class(
-                    sx(
-                      pecuniaUiStyles.segment,
-                      model.filter === choice && pecuniaUiStyles.segmentOn
+          h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+            timeframeControl(h, model.timeframe, (timeframe) =>
+              SubscriptionsMessage.ClickedTimeframe({ timeframe })
+            ),
+            h.div
+              .attr("aria-label", "Filter subscriptions")
+              .attr("role", "group")
+              .class(sx(pecuniaUiStyles.segmented))
+              .children(
+                statusFilters.map((choice) =>
+                  h.button
+                    .key(`status:${choice.id}`)
+                    .attr("type", "button")
+                    .attr("aria-pressed", String(model.filter === choice.id))
+                    .class(
+                      sx(
+                        pecuniaUiStyles.segment,
+                        model.filter === choice.id && pecuniaUiStyles.segmentOn
+                      )
                     )
-                  )
-                  .on(
-                    "click",
-                    SubscriptionsMessage.ClickedFilter({ filter: choice })
-                  )
-                  .children(choice)
+                    .on(
+                      "click",
+                      SubscriptionsMessage.ClickedFilter({ filter: choice.id })
+                    )
+                    .children(choice.id)
+                )
               )
-            )
+          )
         ),
         model.feedback === null
           ? null
@@ -143,8 +254,18 @@ export const SubscriptionsPage = Html.component({
             h.p
               .class(sx(pecuniaUiStyles.muted))
               .children("Loading repeat payments…"),
-          onSuccess: ({ value: page }) =>
-            h.div.class(sx(pecuniaUiStyles.stack)).children(
+          onSuccess: ({ value: page }) => {
+            const charged = page.subscriptions.filter((sub) =>
+              isWithinBounds(bounds, sub.lastChargedOn)
+            );
+
+            const shown = charged.filter((sub) =>
+              keepsStatus(model.filter, sub)
+            );
+
+            const totals = activeTotalsOf(charged);
+
+            return h.div.class(sx(pecuniaUiStyles.stack)).children(
               h.ul
                 .class(sx(styles.cardGrid))
                 .children(
@@ -157,10 +278,7 @@ export const SubscriptionsPage = Html.component({
                       h.p
                         .class(sx(styles.cardValue))
                         .children(
-                          formatMinor(
-                            page.activeMonthly.minor,
-                            page.activeMonthly.currency
-                          )
+                          formatMinor(totals.monthly, page.baseCurrency)
                         )
                     ),
                   h.li
@@ -171,29 +289,21 @@ export const SubscriptionsPage = Html.component({
                         .children("Active yearly"),
                       h.p
                         .class(sx(styles.cardValue))
-                        .children(
-                          formatMinor(
-                            page.activeAnnual.minor,
-                            page.activeAnnual.currency
-                          )
-                        )
+                        .children(formatMinor(totals.annual, page.baseCurrency))
                     )
                 ),
-              page.subscriptions.length === 0
+              shown.length === 0
                 ? h.p
                     .class(sx(pecuniaUiStyles.muted))
-                    .children("No repeat payments match this filter.")
+                    .children(
+                      "No repeat payments match this filter and time frame."
+                    )
                 : h.ul.class(sx(styles.card, styles.accountList)).children(
-                    page.subscriptions.map((sub) => {
+                    shown.map((sub) => {
                       const isCancelled = Predicate.isTagged(
                         sub.status,
                         "Cancelled"
                       );
-
-                      const nextChargeText = Option.match(sub.nextCharge, {
-                        onNone: () => "No upcoming charge",
-                        onSome: (date) => `Next due ${formatDay(date)}`,
-                      });
 
                       return h.li
                         .key(sub.id)
@@ -206,7 +316,7 @@ export const SubscriptionsPage = Html.component({
                             h.span
                               .class(sx(pecuniaUiStyles.rowMeta))
                               .children(
-                                `${frequencyLabel(sub.frequency)} · ${formatMinor(sub.cost.annual.minor, sub.cost.annual.currency)} a year · ${Math.round(sub.confidence * 100)}% confidence · ${nextChargeText}`
+                                `${frequencyLabel(sub.frequency)} · ${formatMinor(sub.cost.annual.minor, sub.cost.annual.currency)} a year · ${Math.round(sub.confidence * 100)}% confidence · ${recencyOf(sub, today)}`
                               )
                           ),
                           h.div.class(sx(pecuniaUiStyles.actionRow)).children(
@@ -238,7 +348,9 @@ export const SubscriptionsPage = Html.component({
                         );
                     })
                   )
-            ),
+            );
+          },
         })
-      ),
+      );
+  },
 });

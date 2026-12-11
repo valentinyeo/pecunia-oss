@@ -8,6 +8,7 @@ import type {
   MatchProposal,
   PaymentInvoiceStatus,
 } from "@pecunia/invoices";
+import type { DateOnly } from "@pecunia/reporting";
 import { Match, Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
@@ -19,6 +20,7 @@ import {
   ListInvoiceStatusQuery,
   MatchInvoicesQuery,
   ReadArchivePlacesQuery,
+  ReadTodayQuery,
   RecordInvoiceExceptionCommand,
   RemoveInvoiceDocumentCommand,
   SetArchivePlaceCommand,
@@ -32,6 +34,15 @@ import {
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
+import { timeframeControl } from "./timeframe-control.js";
+import type { DateBounds, Timeframe } from "./timeframe.js";
+import {
+  TimeframeSchema,
+  dateBoundsOf,
+  isWithinBounds,
+  timeframeOfParam,
+  timeframeParamOf,
+} from "./timeframe.js";
 
 const InvoiceFilterSchema = Schema.Literals([
   "All",
@@ -254,6 +265,18 @@ const effectiveMonthOf = (
 
   return monthChoice ?? coverageMonths.at(0)?.month ?? null;
 };
+
+const rowsInTimeframeOf = (
+  rows: readonly InvoiceStatusRow[],
+  bounds: DateBounds | null
+): readonly InvoiceStatusRow[] =>
+  rows.filter((row) => isWithinBounds(bounds, row.paidOn));
+
+const boundsOf = (timeframe: Timeframe, today: DateOnly | null) =>
+  today === null ? null : dateBoundsOf(timeframe, today);
+
+const monthChoiceOfTimeframe = (timeframe: Timeframe): string | null =>
+  timeframe === "All" ? null : ALL_MONTHS;
 
 const rowsInMonthOf = (
   rows: readonly InvoiceStatusRow[],
@@ -552,6 +575,7 @@ export const InvoicesMessage = UiSchema.TaggedEnum({
   ClickedSelectDocumentTab: { documentId: Schema.String },
   ClickedSelectRow: { id: Schema.String },
   ClickedSyncDrive: {},
+  ClickedTimeframe: { timeframe: TimeframeSchema },
   ClickedTogglePersonal: {},
   ClickedToggleUpload: {},
   ClickedToggleViewerExpanded: {},
@@ -1720,6 +1744,7 @@ export const InvoicesPage = Html.component({
     selectedDocId: Schema.NullOr(Schema.String),
     selectedId: Schema.NullOr(Schema.String),
     showPersonal: Schema.Boolean,
+    timeframe: TimeframeSchema,
     uploadDate: Schema.String,
     uploadOpen: Schema.Boolean,
     uploadTargetId: Schema.String,
@@ -1765,11 +1790,16 @@ export const InvoicesPage = Html.component({
           : { month: null, profileId: props.profileId },
       query: ListInvoiceStatusQuery,
     },
+    today: {
+      args: () => ({}),
+      query: ReadTodayQuery,
+    },
   },
 }).make({
   head: () => [Head.title("Invoices")],
   init: () => {
     const params = readSearchParams();
+    const timeframe = timeframeOfParam(params.get("window")) ?? "All";
 
     return {
       attachDocPick: "",
@@ -1778,11 +1808,12 @@ export const InvoicesPage = Html.component({
       exceptionDraft: "",
       feedback: null,
       filter: filterOfParam(params.get("filter")),
-      monthChoice: null,
+      monthChoice: monthChoiceOfTimeframe(timeframe),
       search: params.get("q") ?? "",
       selectedDocId: null,
       selectedId: null,
       showPersonal: params.get("personal") === "1",
+      timeframe,
       uploadDate: "",
       uploadOpen: false,
       uploadTargetId: "",
@@ -1799,8 +1830,15 @@ export const InvoicesPage = Html.component({
     const moveSelection = (delta: -1 | 1) => {
       const statusLoaded = AsyncResult.isSuccess($.queries.status);
 
+      const today = AsyncResult.isSuccess($.queries.today)
+        ? $.queries.today.value
+        : null;
+
       const selectedId = movedSelectionIdOf({
-        allRows: statusLoaded ? $.queries.status.value.rows : [],
+        allRows: rowsInTimeframeOf(
+          statusLoaded ? $.queries.status.value.rows : [],
+          boundsOf($.model.timeframe, today)
+        ),
         coverageMonths: AsyncResult.isSuccess($.queries.coverage)
           ? $.queries.coverage.value.months
           : [],
@@ -1913,6 +1951,15 @@ export const InvoicesPage = Html.component({
             })
           )
         ),
+      ClickedTimeframe: ({ timeframe }) =>
+        $.evolve({
+          exceptionDraft: "",
+          feedback: null,
+          monthChoice: monthChoiceOfTimeframe(timeframe),
+          selectedDocId: null,
+          selectedId: null,
+          timeframe,
+        }).run(replaceUrlParams({ window: timeframeParamOf(timeframe) })),
       ClickedTogglePersonal: () => {
         const showPersonal = !$.model.showPersonal;
 
@@ -2035,6 +2082,10 @@ export const InvoicesPage = Html.component({
   view: (h, model) => {
     const statusLoaded = AsyncResult.isSuccess(h.queries.status);
 
+    const today = AsyncResult.isSuccess(h.queries.today)
+      ? h.queries.today.value
+      : null;
+
     const allDocuments = AsyncResult.isSuccess(h.queries.documents)
       ? h.queries.documents.value.documents
       : [];
@@ -2054,7 +2105,10 @@ export const InvoicesPage = Html.component({
       visibleMonths,
     } = deriveInvoicesViewData({
       allDocuments,
-      allRows: statusLoaded ? h.queries.status.value.rows : [],
+      allRows: rowsInTimeframeOf(
+        statusLoaded ? h.queries.status.value.rows : [],
+        boundsOf(model.timeframe, today)
+      ),
       fallbackMonths: AsyncResult.isSuccess(h.queries.coverage)
         ? h.queries.coverage.value.months
         : [],
@@ -2098,6 +2152,9 @@ export const InvoicesPage = Html.component({
               h,
               uploadOpen: model.uploadOpen,
             }),
+            timeframeControl(h, model.timeframe, (timeframe) =>
+              InvoicesMessage.ClickedTimeframe({ timeframe })
+            ),
             renderFilterPills(h, model.filter, counts),
             renderSummaryRow({
               coveragePct: coveragePctOf(counts),
