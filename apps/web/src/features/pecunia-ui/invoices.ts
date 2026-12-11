@@ -1506,32 +1506,30 @@ const renderDriveArchiveBar = ({
           .children(`${stats.failed} failed`)
       : null,
     drivePlace === undefined
-      ? h.form
-          .class(sx(pecuniaUiStyles.invoiceArchiveForm))
-          .on("submit", InvoicesMessage.SubmittedDriveFolder())
-          .children(
-            h.input
-              .attr("aria-label", "Google Drive folder ID or URL")
-              .attr("placeholder", "Google Drive folder ID or URL")
-              .attr("type", "text")
-              .class(
-                sx(pecuniaUiStyles.input, pecuniaUiStyles.invoiceArchiveInput)
+      ? h.div.class(sx(pecuniaUiStyles.invoiceArchiveForm)).children(
+          h.input
+            .attr("aria-label", "Google Drive folder ID or URL")
+            .attr("placeholder", "Google Drive folder ID or URL")
+            .attr("type", "text")
+            .class(
+              sx(pecuniaUiStyles.input, pecuniaUiStyles.invoiceArchiveInput)
+            )
+            .value(driveFolderDraft)
+            .on("input", ({ value }) =>
+              InvoicesMessage.UpdatedDriveFolderDraft({ value })
+            ),
+          h.button
+            .attr("type", "button")
+            .class(
+              sx(
+                pecuniaUiStyles.button,
+                pecuniaUiStyles.buttonPrimary,
+                pecuniaUiStyles.invoiceCompactBtn
               )
-              .value(driveFolderDraft)
-              .on("input", ({ value }) =>
-                InvoicesMessage.UpdatedDriveFolderDraft({ value })
-              ),
-            h.button
-              .attr("type", "submit")
-              .class(
-                sx(
-                  pecuniaUiStyles.button,
-                  pecuniaUiStyles.buttonPrimary,
-                  pecuniaUiStyles.invoiceCompactBtn
-                )
-              )
-              .children("Save Drive folder")
-          )
+            )
+            .on("click", InvoicesMessage.SubmittedDriveFolder())
+            .children("Save Drive folder")
+        )
       : h.div.class(sx(pecuniaUiStyles.actionRow)).children(
           h.a
             .attr(
