@@ -288,6 +288,7 @@ export const shell = stylex.create({
       "@media (max-width: 840px)": "minmax(0, 1fr)",
     },
     lineHeight: 1.45,
+    maxWidth: "100%",
     minHeight: "100vh",
     width: "100%",
   },
@@ -311,9 +312,16 @@ export const shell = stylex.create({
     },
   },
   mainFullBleed: {
+    maxWidth: "100%",
     paddingBlockEnd: "0.9rem",
-    paddingBlockStart: "0.75rem",
-    paddingInline: "1rem",
+    paddingBlockStart: {
+      default: "0.75rem",
+      "@media (max-width: 840px)": "0.55rem",
+    },
+    paddingInline: {
+      default: "1rem",
+      "@media (max-width: 840px)": "0.65rem",
+    },
   },
   nav: {
     display: "flex",
@@ -329,6 +337,7 @@ export const shell = stylex.create({
       default: "1rem",
       "@media (max-width: 840px)": "0.15rem",
     },
+    maxWidth: "100%",
     minWidth: 0,
     order: {
       default: 0,
@@ -338,6 +347,11 @@ export const shell = stylex.create({
       default: "visible",
       "@media (max-width: 840px)": "auto",
     },
+    paddingBlockEnd: {
+      default: 0,
+      "@media (max-width: 840px)": "0.2rem",
+    },
+    width: "100%",
   },
   navHeading: {
     color: pecunia.inkMuted,
@@ -401,7 +415,10 @@ export const shell = stylex.create({
       "@media (max-width: 840px)": "100%",
     },
     fontFamily: fonts.sans,
-    fontSize: "0.8125rem",
+    fontSize: {
+      default: "0.8125rem",
+      "@media (max-width: 840px)": "1rem",
+    },
     fontWeight: 500,
     minHeight: "2.1rem",
     minWidth: 0,
@@ -458,6 +475,7 @@ export const shell = stylex.create({
       default: "100vh",
       "@media (max-width: 840px)": "auto",
     },
+    maxWidth: "100%",
     minWidth: 0,
     overflowY: {
       default: "auto",
@@ -473,6 +491,7 @@ export const shell = stylex.create({
       "@media (max-width: 840px)": "static",
     },
     top: 0,
+    width: "100%",
   },
   sidebarHidden: {
     display: {
@@ -710,7 +729,10 @@ export const pecuniaUiStyles = stylex.create({
     borderWidth: "1px",
     color: pecunia.ink,
     fontFamily: fonts.sans,
-    fontSize: "0.875rem",
+    fontSize: {
+      default: "0.875rem",
+      "@media (max-width: 840px)": "1rem",
+    },
     minHeight: "2.15rem",
     minWidth: 0,
     paddingBlock: "0.3rem",
@@ -1195,6 +1217,7 @@ export const pecuniaUiStyles = stylex.create({
     flexWrap: "nowrap",
     gap: "2px",
     maxWidth: "100%",
+    minWidth: 0,
     overflowX: "auto",
     padding: "2px",
   },
@@ -1378,7 +1401,7 @@ export const fixedCostsStyles = stylex.create({
     gap: "0.45rem",
     minHeight: {
       default: 0,
-      "@media (max-width: 840px)": "22rem",
+      "@media (max-width: 840px)": "auto",
     },
     minWidth: 0,
   },
@@ -1438,6 +1461,12 @@ export const fixedCostsStyles = stylex.create({
     display: "flex",
     flexWrap: "wrap",
     gap: "0.5rem",
+    maxWidth: "100%",
+    minWidth: 0,
+    width: {
+      default: "auto",
+      "@media (max-width: 840px)": "100%",
+    },
   },
   crumbs: {
     alignItems: "center",
@@ -1449,8 +1478,14 @@ export const fixedCostsStyles = stylex.create({
     alignItems: "center",
     color: pecunia.inkMuted,
     display: "inline-flex",
+    flexGrow: {
+      default: 0,
+      "@media (max-width: 840px)": 1,
+    },
     fontSize: "0.72rem",
     gap: "0.3rem",
+    maxWidth: "100%",
+    minWidth: 0,
   },
   dateInput: {
     backgroundColor: pecunia.surface,
@@ -1460,8 +1495,13 @@ export const fixedCostsStyles = stylex.create({
     borderWidth: "1px",
     color: pecunia.ink,
     fontFamily: fonts.sans,
-    fontSize: "0.75rem",
+    fontSize: {
+      default: "0.75rem",
+      "@media (max-width: 840px)": "1rem",
+    },
+    maxWidth: "100%",
     minHeight: "1.75rem",
+    minWidth: 0,
     paddingInline: "0.4rem",
   },
   detail: {
@@ -1549,9 +1589,13 @@ export const fixedCostsStyles = stylex.create({
     gap: "0.75rem",
     gridTemplateColumns: {
       default: "repeat(auto-fit, minmax(11rem, 1fr))",
-      "@media (max-width: 840px)": "repeat(auto-fill, minmax(9rem, 1fr))",
+      "@media (max-width: 840px)":
+        "repeat(auto-fill, minmax(min(100%, 15rem), 1fr))",
     },
-    minHeight: "calc(100vh - 104px)",
+    minHeight: {
+      default: "calc(100vh - 104px)",
+      "@media (max-width: 840px)": "auto",
+    },
   },
   moveField: {
     alignItems: "center",
@@ -1564,7 +1608,9 @@ export const fixedCostsStyles = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: "0.6rem",
+    maxWidth: "100%",
     minWidth: 0,
+    width: "100%",
   },
   recurringTag: {
     backgroundColor: "rgba(255, 255, 255, 0.24)",
@@ -1585,10 +1631,21 @@ export const fixedCostsStyles = stylex.create({
     backgroundColor: pecunia.chartTrack,
   },
   search: {
-    flexBasis: "11rem",
+    flexBasis: {
+      default: "11rem",
+      "@media (max-width: 840px)": "100%",
+    },
     flexGrow: 1,
-    maxWidth: "16rem",
+    maxWidth: {
+      default: "16rem",
+      "@media (max-width: 840px)": "100%",
+    },
     minHeight: "1.75rem",
+    minWidth: 0,
+    width: {
+      default: "auto",
+      "@media (max-width: 840px)": "100%",
+    },
   },
   spark: {
     alignItems: "flex-end",
@@ -1626,7 +1683,10 @@ export const fixedCostsStyles = stylex.create({
     color: pecunia.inkMuted,
     fontSize: "0.78rem",
     fontVariantNumeric: "tabular-nums",
-    whiteSpace: "nowrap",
+    whiteSpace: {
+      default: "nowrap",
+      "@media (max-width: 840px)": "normal",
+    },
   },
   swatch: {
     borderRadius: "3px",
@@ -1646,6 +1706,8 @@ export const fixedCostsStyles = stylex.create({
     display: "flex",
     flexWrap: "wrap",
     gap: "0.25rem 0.6rem",
+    maxWidth: "100%",
+    minWidth: 0,
   },
   topbar: {
     alignItems: "center",
@@ -1658,8 +1720,11 @@ export const fixedCostsStyles = stylex.create({
     flexWrap: "wrap",
     gap: "0.5rem 0.75rem",
     justifyContent: "space-between",
+    maxWidth: "100%",
+    minWidth: 0,
     paddingBlock: "0.45rem",
     paddingInline: "0.75rem",
+    width: "100%",
   },
   vendor: {
     alignItems: "center",
@@ -1674,15 +1739,26 @@ export const fixedCostsStyles = stylex.create({
     },
     flexDirection: "row",
     fontFamily: fonts.sans,
-    fontSize: "0.75rem",
+    fontSize: {
+      default: "0.75rem",
+      "@media (max-width: 840px)": "0.875rem",
+    },
     gap: "0.4rem",
     justifyContent: "space-between",
     lineHeight: 1.2,
-    minHeight: "18px",
+    minHeight: {
+      default: "18px",
+      "@media (max-width: 840px)": "2.25rem",
+    },
     overflow: "hidden",
-    paddingBlock: "2px",
+    paddingBlock: {
+      default: "2px",
+      "@media (max-width: 840px)": "0.45rem",
+    },
     paddingInline: "0.55rem",
     textAlign: "start",
+    touchAction: "manipulation",
+    userSelect: "none",
     width: "100%",
   },
   vendorAmount: {
@@ -1691,8 +1767,14 @@ export const fixedCostsStyles = stylex.create({
     whiteSpace: "nowrap",
   },
   vendorCompact: {
-    fontSize: "0.62rem",
-    paddingBlock: 0,
+    fontSize: {
+      default: "0.62rem",
+      "@media (max-width: 840px)": "0.8rem",
+    },
+    paddingBlock: {
+      default: 0,
+      "@media (max-width: 840px)": "0.35rem",
+    },
   },
   vendorName: {
     fontWeight: 600,
@@ -1708,7 +1790,10 @@ export const fixedCostsStyles = stylex.create({
     flexDirection: "column",
     flexGrow: 1,
     justifyContent: "flex-end",
-    minHeight: "18rem",
+    minHeight: {
+      default: "18rem",
+      "@media (max-width: 840px)": "auto",
+    },
     overflow: "hidden",
     padding: "4px",
   },
