@@ -14,8 +14,8 @@ import type {
   CurrencyCode,
   DateOnly,
   FixedCostCategory,
-  FixedCostVendor,
   FixedCostsReport,
+  FixedCostVendor,
   RecurringCharge,
   SpendBucket,
   YearMonth,
@@ -115,13 +115,11 @@ export const recurringVendorKeysOf = (
   return keys;
 };
 
-const rootOf = (
-  tree: CategoryTree,
-  flow: Flow
-): Option.Option<Category> => {
-  let current = Option.flatMap(
-    categorisedIdOf(flow.transaction.categorization),
-    (categoryId) => Option.fromNullishOr(tree.byId.get(categoryId))
+const rootOf = (tree: CategoryTree, flow: Flow): Option.Option<Category> => {
+  let current = categorisedIdOf(flow.transaction.categorization).pipe(
+    Option.flatMap((categoryId) =>
+      Option.fromNullishOr(tree.byId.get(categoryId))
+    )
   );
 
   for (let depth = 0; depth <= tree.byId.size; depth += 1) {
@@ -129,8 +127,10 @@ const rootOf = (
       return current;
     }
 
-    const parent = Option.flatMap(current.value.parentId, (parentId) =>
-      Option.fromNullishOr(tree.byId.get(parentId))
+    const parent = current.value.parentId.pipe(
+      Option.flatMap((parentId) =>
+        Option.fromNullishOr(tree.byId.get(parentId))
+      )
     );
 
     if (Option.isNone(parent)) {

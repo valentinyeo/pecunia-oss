@@ -481,24 +481,20 @@ const renderColumn = (h: FixedCostsHtml, input: ColumnInput) => {
             )
           )
       ),
-      h.div
-        .class(sx(fixedCostsStyles.columnFoot))
-        .children(
-          h.div
-            .class(sx(fixedCostsStyles.columnName))
-            .children(
-              h.span
-                .attr("aria-hidden", "true")
-                .attr("style", `background-color: ${shadeOf(index, 0)}`)
-                .class(sx(fixedCostsStyles.swatch)),
-              category.label
-            ),
-          h.div
-            .class(sx(fixedCostsStyles.columnMeta))
-            .children(
-              `${vendors} ${vendors === 1 ? "vendor" : "vendors"} · ${category.transactionCount} tx`
-            )
-        )
+      h.div.class(sx(fixedCostsStyles.columnFoot)).children(
+        h.div.class(sx(fixedCostsStyles.columnName)).children(
+          h.span
+            .attr("aria-hidden", "true")
+            .attr("style", `background-color: ${shadeOf(index, 0)}`)
+            .class(sx(fixedCostsStyles.swatch)),
+          category.label
+        ),
+        h.div
+          .class(sx(fixedCostsStyles.columnMeta))
+          .children(
+            `${vendors} ${vendors === 1 ? "vendor" : "vendors"} · ${category.transactionCount} tx`
+          )
+      )
     );
 };
 
@@ -569,55 +565,48 @@ const renderLineDetail = (
 
   const reviewed = Predicate.isTagged(line.review, "Reviewed");
 
-  return h.div
-    .class(sx(fixedCostsStyles.card))
-    .children(
-      h.h2
-        .class(sx(styles.sectionTitle))
-        .children(model.selectedVendor ?? titleOf(line)),
-      h.p
-        .class(sx(fixedCostsStyles.detailAmount))
-        .children(formatMinor(line.amount.minor, line.amount.currency)),
-      h.dl
-        .class(sx(fixedCostsStyles.factList))
-        .children(
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Date"),
-          h.dd
-            .class(sx(fixedCostsStyles.factValue))
-            .children(formatDay(line.valueDate)),
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Description"),
-          h.dd
-            .class(sx(fixedCostsStyles.factValue))
-            .children(line.raw.description),
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Reference"),
-          h.dd
-            .class(sx(fixedCostsStyles.factValue))
-            .children(line.raw.reference.length > 0 ? line.raw.reference : "—"),
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Note"),
-          h.dd
-            .class(sx(fixedCostsStyles.factValue))
-            .children(line.note.length > 0 ? line.note : "—"),
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Status"),
-          h.dd.class(sx(fixedCostsStyles.factValue)).children(line.status)
-        ),
-      h.div
-        .class(sx(pecuniaUiStyles.actionRow))
-        .children(
-          h.span
-            .class(sx(pecuniaUiStyles.badge))
-            .children(reviewed ? "Reviewed" : "Awaiting review"),
-          reviewed
-            ? null
-            : h.button
-                .attr("type", "button")
-                .class(sx(pecuniaUiStyles.button, styles.focus))
-                .on(
-                  "click",
-                  FixedCostsMessage.ClickedReview({ lineId: line.id })
-                )
-                .children("Mark reviewed")
-        )
-    );
+  return h.div.class(sx(fixedCostsStyles.card)).children(
+    h.h2
+      .class(sx(styles.sectionTitle))
+      .children(model.selectedVendor ?? titleOf(line)),
+    h.p
+      .class(sx(fixedCostsStyles.detailAmount))
+      .children(formatMinor(line.amount.minor, line.amount.currency)),
+    h.dl
+      .class(sx(fixedCostsStyles.factList))
+      .children(
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Date"),
+        h.dd
+          .class(sx(fixedCostsStyles.factValue))
+          .children(formatDay(line.valueDate)),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Description"),
+        h.dd
+          .class(sx(fixedCostsStyles.factValue))
+          .children(line.raw.description),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Reference"),
+        h.dd
+          .class(sx(fixedCostsStyles.factValue))
+          .children(line.raw.reference.length > 0 ? line.raw.reference : "—"),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Note"),
+        h.dd
+          .class(sx(fixedCostsStyles.factValue))
+          .children(line.note.length > 0 ? line.note : "—"),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Status"),
+        h.dd.class(sx(fixedCostsStyles.factValue)).children(line.status)
+      ),
+    h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+      h.span
+        .class(sx(pecuniaUiStyles.badge))
+        .children(reviewed ? "Reviewed" : "Awaiting review"),
+      reviewed
+        ? null
+        : h.button
+            .attr("type", "button")
+            .class(sx(pecuniaUiStyles.button, styles.focus))
+            .on("click", FixedCostsMessage.ClickedReview({ lineId: line.id }))
+            .children("Mark reviewed")
+    )
+  );
 };
 
 const renderSparkline = (
@@ -693,18 +682,16 @@ const renderLedger = (
             .key(line.id)
             .class(sx(line.id === selectedId && fixedCostsStyles.rowSelected))
             .children(
-              h.td
-                .class(sx(pecuniaUiStyles.tableCell))
-                .children(
-                  h.button
-                    .attr("type", "button")
-                    .class(sx(pecuniaUiStyles.linkButton, styles.focus))
-                    .on(
-                      "click",
-                      FixedCostsMessage.ClickedLine({ lineId: line.id })
-                    )
-                    .children(formatDay(line.valueDate))
-                ),
+              h.td.class(sx(pecuniaUiStyles.tableCell)).children(
+                h.button
+                  .attr("type", "button")
+                  .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+                  .on(
+                    "click",
+                    FixedCostsMessage.ClickedLine({ lineId: line.id })
+                  )
+                  .children(formatDay(line.valueDate))
+              ),
               h.td
                 .class(sx(pecuniaUiStyles.tableCell))
                 .children(line.raw.description),

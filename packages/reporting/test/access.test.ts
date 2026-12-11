@@ -27,10 +27,7 @@ import {
 } from "../src/demo.js";
 import type { ReportContractFailure } from "../src/errors.js";
 import type { ProfileId } from "../src/model.js";
-import {
-  FixedCostsWindowSchema,
-  PeriodChoiceSchema,
-} from "../src/model.js";
+import { FixedCostsWindowSchema, PeriodChoiceSchema } from "../src/model.js";
 import type { ReportService } from "../src/service.js";
 import { dateOf, monthOf } from "./fixtures.js";
 import {

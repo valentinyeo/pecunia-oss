@@ -191,7 +191,7 @@ it.effect(
         "Transport",
       ]);
 
-      const living = report.categories[1];
+      const [, living] = report.categories;
 
       expect(living?.spendMinor).toBe(29_945);
       expect(living?.spendBucket).toBe("personal");
@@ -212,18 +212,16 @@ it.effect(
     })
 );
 
-it.effect(
-  "the last three months stop at today and leave later lines out",
-  () =>
-    Effect.gen(function* lastThreeMonths() {
-      const report = yield* readWindow(windows.Months.make({ count: 3 }));
+it.effect("the last three months stop at today and leave later lines out", () =>
+  Effect.gen(function* lastThreeMonths() {
+    const report = yield* readWindow(windows.Months.make({ count: 3 }));
 
-      expectWholeReport(report);
-      expect(report.bound).toStrictEqual(
-        boundOf(dateOf("2024-01-01"), dateOf("2024-03-15"))
-      );
-      expect(report.spendMinor).toBe(98_345);
-    })
+    expectWholeReport(report);
+    expect(report.bound).toStrictEqual(
+      boundOf(dateOf("2024-01-01"), dateOf("2024-03-15"))
+    );
+    expect(report.spendMinor).toBe(98_345);
+  })
 );
 
 it.effect("an empty custom range has no categories and no spend", () =>
