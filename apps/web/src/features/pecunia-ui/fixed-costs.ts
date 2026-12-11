@@ -181,7 +181,12 @@ export const fixedCostsUrlParams = (state: FixedCostsUrlState) => {
   return {
     ...windowParamsOf(state.window, state.preset),
     category: drilled ? textParam(state.selectedCategory) : null,
-    history: drilled && state.historyRange === "AllDates" ? "all-dates" : null,
+    history:
+      drilled && state.historyRange === "Timeframe"
+        ? "timeframe"
+        : drilled
+          ? "all-dates"
+          : null,
     order: state.order.toLowerCase(),
     q: textParam(state.search),
     scale: state.scale.toLowerCase(),
@@ -225,7 +230,7 @@ export const fixedCostsStateFromUrl = (
   return {
     ...windowStateOf(params),
     historyRange:
-      vendor !== null && params.get("history") === "all-dates"
+      vendor !== null && params.get("history") !== "timeframe"
         ? "AllDates"
         : "Timeframe",
     order: params.get("order") === "largest" ? "Largest" : "Grouped",
@@ -1297,6 +1302,24 @@ const renderLedger = (
 const chronological = (left: BankLine, right: BankLine): number =>
   left.occurredAt - right.occurredAt;
 
+const historyHeadingOf = (lines: readonly BankLine[]): string => {
+  if (lines.length === 0) {
+    return "Payment history";
+  }
+
+  let totalMinor = 0;
+
+  for (const line of lines) {
+    totalMinor += Math.abs(line.baseAmount.minor);
+  }
+
+  const currency = lines[0]?.baseAmount.currency ?? "EUR";
+  const countLabel =
+    lines.length === 1 ? "1 payment" : `${lines.length} payments`;
+
+  return `Payment history · ${countLabel} · ${formatMinor(totalMinor, currency)} total`;
+};
+
 const renderHistory = (
   h: FixedCostsHtml,
   model: FixedCostsModel,
@@ -1326,7 +1349,7 @@ const renderHistory = (
     }),
     h.div.class(sx(fixedCostsStyles.card)).children(
       h.div.class(sx(pecuniaUiStyles.cardHead)).children(
-        h.h2.class(sx(styles.sectionTitle)).children("Payment history"),
+        h.h2.class(sx(styles.sectionTitle)).children(historyHeadingOf(lines)),
         h.button
           .attr("type", "button")
           .class(sx(pecuniaUiStyles.button, styles.focus))
@@ -1612,14 +1635,14 @@ export const FixedCostsPage = Html.component({
       ClickedVendor: ({ category, vendor }) =>
         $.evolve({
           feedback: null,
-          historyRange: "Timeframe",
+          historyRange: "AllDates",
           selectedCategory: category,
           selectedLineId: null,
           selectedVendor: vendor,
         }).run(
           syncFixedCostsUrl({
             ...$.model,
-            historyRange: "Timeframe",
+            historyRange: "AllDates",
             selectedCategory: category,
             selectedVendor: vendor,
           })
