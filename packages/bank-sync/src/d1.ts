@@ -902,13 +902,13 @@ const ensureWiseFxRules = (
       return;
     }
 
+    // oxlint-disable-next-line unicorn/no-array-method-this-argument -- Effect.forEach is not Array#forEach; the callback is an effectful mapper.
     const statements = yield* Effect.forEach(patterns, (pattern) =>
-      Effect.map(
-        deterministicUuidV7(0, `wise-fx-rule:${profileId}:${pattern}`),
-        (ruleId) => ({
+      deterministicUuidV7(0, `wise-fx-rule:${profileId}:${pattern}`).pipe(
+        Effect.map((ruleId) => ({
           params: [ruleId, profileId, pattern, WISE_FX_RULE_PRIORITY, now, now],
           sql: "INSERT INTO rules (id, profile_id, kind, match_field, match_type, pattern, direction, priority, enabled, created_at, updated_at) VALUES (?, ?, 'internal_transfer', 'merchant', 'exact', ?, 'any', ?, 1, ?, ?) ON CONFLICT DO NOTHING",
-        })
+        }))
       )
     );
 

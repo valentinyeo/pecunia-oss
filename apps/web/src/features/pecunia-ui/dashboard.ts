@@ -171,7 +171,7 @@ export const DashboardPage = Html.component({
   },
 }).make({
   head: () => [Head.title("Dashboard")],
-  init: () => ({ preset: "All", scope: null }),
+  init: () => ({ preset: "LastMonth", scope: null }),
   update: ($, message) =>
     DashboardMessage.match(message, {
       ClickedAllScope: () => $.evolve({ scope: null }),

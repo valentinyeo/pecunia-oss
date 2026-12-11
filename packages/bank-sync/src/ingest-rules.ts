@@ -70,7 +70,11 @@ const fxPatternOf = (line: IngestLineRow): string =>
 export const wiseFxPatternsOf = (
   lines: readonly IngestLineRow[]
 ): readonly string[] => [
-  ...new Set(lines.filter(isWiseFxConversion).map(fxPatternOf)),
+  ...new Set(
+    lines.flatMap((line) =>
+      isWiseFxConversion(line) ? [fxPatternOf(line)] : []
+    )
+  ),
 ];
 
 export const vendorHistoryOf = (
@@ -249,9 +253,11 @@ export const ingestStatementsOf = (
 ): readonly IngestStatement[] =>
   lines.flatMap((line) => {
     const statements: IngestStatement[] = [];
+
     const categorize =
       categorizeStatementOf(rules, line, now) ??
       vendorStatementOf(vendorHistory, line, now);
+
     const classify = classifyStatementOf(rules, line, now);
 
     if (categorize !== undefined) {

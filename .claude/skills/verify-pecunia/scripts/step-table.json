@@ -748,6 +748,7 @@
         "readControlRoom",
         "readCategories",
         "readSpending",
+        "readFixedCosts",
         "readCategoryPayments",
         "readIncome",
         "readMonth",
@@ -808,6 +809,11 @@
           "id": "reporting-spending-split",
           "equals": "business:12000:1319,mixed:0:0,personal:78945:8681,uncategorised:0:0",
           "capability": "readSpending"
+        },
+        {
+          "id": "reporting-fixed-costs",
+          "equals": "spend=90945 categories=4 vendors=5",
+          "capability": "readFixedCosts"
         },
         {
           "id": "reporting-parent-payments",

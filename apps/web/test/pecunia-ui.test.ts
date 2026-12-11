@@ -94,7 +94,7 @@ const renderStudioPath = (path: string) =>
 
 describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () => {
   it.effect(
-    "server-renders Dashboard with exact D1 sums (posted spend €3,289.55, tax owed €3,125.00) and daily SVG chart",
+    "server-renders Dashboard on last month's D1 sums (posted spend €89.00, tax owed €3,125.00), then shows the full book (€3,289.55) under All time",
     () =>
       Effect.gen(function* testSsrDashboard() {
         const layer = yield* acquireLivePecuniaLayer("/app");
@@ -107,13 +107,32 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
 
         expect(rendered.html).toContain("Dashboard");
         expect(rendered.html).toContain("Example Ltd");
-        expect(rendered.html).toContain("€3,289.55");
-        expect(rendered.html).toContain("€4,835.00");
+        expect(rendered.html).toContain("€89.00");
+        expect(rendered.html).not.toContain("€3,289.55");
         expect(rendered.html).toContain("€3,125.00");
-        expect(rendered.html).toContain("<svg");
         expect(rendered.html).toContain("Total net worth");
         expect(rendered.html).toContain("Entity breakdown");
         expect(rendered.html).toContain("Compliance watchdogs");
+
+        const playLayer = yield* acquireLivePecuniaLayer("/app");
+
+        yield* Effect.gen(function* driveDashboard() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Last month" }))
+            .toHaveAttribute("aria-pressed", "true");
+          yield* play.expect(Locator.text("€3,289.55")).toBeAbsent();
+
+          yield* play.click(HtmlLocator.role("button", { name: "All time" }));
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("€3,289.55")).toExist();
+          yield* play.expect(Locator.text("€4,835.00")).toExist();
+        }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
       })
   );
 
@@ -144,6 +163,13 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           );
 
           yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Last month" }))
+            .toHaveAttribute("aria-pressed", "true");
+          yield* play.expect(Locator.text("€3,289.55")).toBeAbsent();
+
+          yield* play.click(HtmlLocator.role("button", { name: "All time" }));
+          yield* waitForIdle(() => play.root.pending());
           yield* play.expect(Locator.text("€3,289.55")).toExist();
           yield* play
             .expect(Locator.text("Personal vs business split"))
@@ -170,11 +196,12 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
         const rendered = yield* renderStudioPath("/app/fixed-costs");
 
         expect(rendered.html).toContain("All expenses");
-        expect(rendered.html).toContain("Demo Cloud Hosting");
-        expect(rendered.html).toContain("Software");
+        expect(rendered.html).toContain("Demo Coffee");
+        expect(rendered.html).toContain("Meals");
         expect(rendered.html).toContain("This Month");
         expect(rendered.html).toContain("Last Month");
         expect(rendered.html).toContain("Business only");
+        expect(rendered.html).toContain("Private only");
         expect(rendered.html).toContain("Recurring only");
         expect(rendered.html).toContain("UK Tax Year");
         expect(rendered.html).not.toContain("Total spend");
@@ -188,7 +215,13 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           );
 
           yield* waitForIdle(() => play.root.pending());
-          yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
+          yield* play
+            .expect(
+              HtmlLocator.role("button", { name: "Time frame: Last Month" })
+            )
+            .toHaveAttribute("aria-pressed", "true");
+          yield* play.expect(Locator.text("Demo Coffee")).toExist();
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toBeAbsent();
 
           yield* play.click(
             HtmlLocator.role("button", { name: "Time frame: 3M" })
@@ -220,8 +253,20 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           yield* play.expect(Locator.text("Demo Coffee")).toBeAbsent();
           yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
 
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Scope: Private only" })
+          );
+          yield* play.expect(Locator.text("Demo Coffee")).toBeAbsent();
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toBeAbsent();
+          yield* play
+            .expect(Locator.text("No spend matches this time frame"))
+            .toExist();
+
           yield* play.click(HtmlLocator.role("button", { name: "Scope: All" }));
           yield* play.expect(Locator.text("Demo Coffee")).toExist();
+          yield* play
+            .expect(HtmlLocator.role("img", { name: "Recurring subscription" }))
+            .toExist();
 
           yield* play.click(
             HtmlLocator.role("button", { name: "Demo Cloud Hosting" })
@@ -322,8 +367,28 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
         ).pipe(Effect.provide(incomeLayer));
 
         expect(incomeRendered.html).toContain("Client income");
-        expect(incomeRendered.html).toContain("€4,800.00");
-        expect(incomeRendered.html).toContain("€35.00");
+        expect(incomeRendered.html).not.toContain("€4,800.00");
+
+        const incomePlayLayer = yield* acquireLivePecuniaLayer("/app/income");
+
+        yield* Effect.gen(function* driveIncome() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Last month" }))
+            .toHaveAttribute("aria-pressed", "true");
+
+          yield* play.click(HtmlLocator.role("button", { name: "All time" }));
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("€4,800.00")).toExist();
+          yield* play.expect(Locator.text("€35.00")).toExist();
+        }).pipe(
+          Effect.provide(Layer.mergeAll(incomePlayLayer, TestHost.layer()))
+        );
 
         const monthsLayer = yield* acquireLivePecuniaLayer("/app/months");
 
@@ -705,7 +770,7 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
         const rendered = yield* renderStudioPath("/app/fixed-costs");
 
         expect(rendered.html).toContain("All expenses");
-        expect(rendered.html).toContain("Demo Cloud Hosting");
+        expect(rendered.html).toContain("Demo Coffee");
         expect(rendered.html).toContain("UK Tax Year");
 
         const playLayer = yield* acquireLivePecuniaLayer("/app/fixed-costs");
@@ -718,13 +783,16 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
 
           yield* waitForIdle(() => play.root.pending());
           yield* play
-            .expect(HtmlLocator.role("button", { name: "Demo Cloud Hosting" }))
+            .expect(HtmlLocator.role("button", { name: "Demo Coffee" }))
             .toExist();
 
           yield* play.click(
             HtmlLocator.role("button", { name: "Time frame: All" })
           );
           yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Demo Cloud Hosting" }))
+            .toExist();
 
           yield* play.click(
             HtmlLocator.role("button", { name: "Scope: Business only" })

@@ -147,7 +147,7 @@ export const CategoriesPage = Html.component({
     feedback: null,
     formOpen: false,
     name: "",
-    preset: "All",
+    preset: "LastMonth",
     spendingType: "personal",
   }),
   update: ($, message) =>

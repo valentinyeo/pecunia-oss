@@ -96,7 +96,7 @@ export const SpendingPage = Html.component({
   head: () => [Head.title("Spending")],
   init: () => ({
     feedback: null,
-    preset: "All",
+    preset: "LastMonth",
     selectedCategoryId: null,
     selectedCategoryName: null,
   }),

@@ -10,6 +10,7 @@ import {
   readCategoryPayments,
   readControlRoom,
   readDashboard,
+  readFixedCosts,
   readIncome,
   readMonth,
   readSpending,
@@ -24,6 +25,7 @@ import {
 import { memoryReportSourceLayer } from "../../../../packages/reporting/dist/memory.js";
 import {
   BoundSchema,
+  FixedCostsWindowSchema,
   PeriodChoiceSchema,
 } from "../../../../packages/reporting/dist/model.js";
 import { ReportService } from "../../../../packages/reporting/dist/service.js";
@@ -72,6 +74,11 @@ const observations = await Effect.runPromise(
 
     const spending = yield* readSpending.handler(request);
 
+    const fixedCosts = yield* readFixedCosts.handler({
+      profileId: demoProfileId,
+      window: FixedCostsWindowSchema.cases.ThisMonth.make({}),
+    });
+
     const payments = yield* readCategoryPayments.handler({
       ...request,
       categoryId: demoLivingCategoryId,
@@ -113,6 +120,10 @@ const observations = await Effect.runPromise(
           )
           .toSorted()
           .join(","),
+      }),
+      observe({
+        id: "reporting-fixed-costs",
+        value: `spend=${fixedCosts.spendMinor} categories=${fixedCosts.categories.length} vendors=${fixedCosts.vendorCount}`,
       }),
       observe({
         id: "reporting-parent-payments",

@@ -65,7 +65,7 @@ export const IncomePage = Html.component({
   },
 }).make({
   head: () => [Head.title("Income")],
-  init: () => ({ clientId: "", preset: "All" }),
+  init: () => ({ clientId: "", preset: "LastMonth" }),
   update: ($, message) =>
     IncomeMessage.match(message, {
       ClickedPeriod: ({ preset }) => $.evolve({ preset }),

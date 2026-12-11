@@ -60,7 +60,12 @@ const PresetSchema = Schema.Literals([
 
 type Preset = typeof PresetSchema.Type;
 
-const ScopeSchema = Schema.Literals(["All", "Business", "Recurring"]);
+const ScopeSchema = Schema.Literals([
+  "All",
+  "Business",
+  "Private",
+  "Recurring",
+]);
 
 type Scope = typeof ScopeSchema.Type;
 
@@ -88,6 +93,11 @@ const scopes: readonly {
     id: "Business",
     label: "Business only",
     title: "Only business-tagged categories",
+  },
+  {
+    id: "Private",
+    label: "Private only",
+    title: "Only private personal categories",
   },
   {
     id: "Recurring",
@@ -264,6 +274,9 @@ const scopedVendorsOf = (
     Match.when("All", () => category.vendors),
     Match.when("Business", () =>
       category.spendBucket === "business" ? category.vendors : []
+    ),
+    Match.when("Private", () =>
+      category.spendBucket === "personal" ? category.vendors : []
     ),
     Match.when("Recurring", () =>
       category.vendors.filter((vendor) => vendor.recurring)
@@ -545,6 +558,14 @@ const renderVendor = (
 
   return source.children(
     h.span.class(sx(fixedCostsStyles.vendorName)).children(vendor.vendor),
+    vendor.recurring
+      ? h.span
+          .attr("aria-label", "Recurring subscription")
+          .attr("role", "img")
+          .attr("title", "Recurring / subscription")
+          .class(sx(fixedCostsStyles.recurringTag))
+          .children("↻")
+      : null,
     compact
       ? null
       : h.span.class(sx(fixedCostsStyles.vendorAmount)).children(amount)
@@ -674,11 +695,29 @@ const inTimeframe = (line: BankLine, bound: Bound): boolean =>
 const titleOf = (line: BankLine): string =>
   line.raw.merchant.length > 0 ? line.raw.merchant : line.raw.description;
 
+const isRecurringVendor = (
+  model: FixedCostsModel,
+  report: FixedCostsReport | null
+): boolean =>
+  report !== null &&
+  report.categories.some(
+    (category) =>
+      categoryLabelOf(category.category) === model.selectedCategory &&
+      category.vendors.some(
+        (vendor) => vendor.vendor === model.selectedVendor && vendor.recurring
+      )
+  );
+
 const renderLineDetail = (
   h: FixedCostsHtml,
   model: FixedCostsModel,
-  line: BankLine | undefined
+  detail: {
+    readonly line: BankLine | undefined;
+    readonly recurring: boolean;
+  }
 ) => {
+  const { line, recurring } = detail;
+
   if (line === undefined) {
     return h.div
       .class(sx(fixedCostsStyles.card))
@@ -724,6 +763,12 @@ const renderLineDetail = (
       h.span
         .class(sx(pecuniaUiStyles.badge))
         .children(reviewed ? "Reviewed" : "Awaiting review"),
+      recurring
+        ? h.span
+            .attr("title", "Recurring / subscription")
+            .class(sx(pecuniaUiStyles.badge))
+            .children("Recurring")
+        : null,
       reviewed
         ? null
         : h.button
@@ -865,7 +910,10 @@ const renderHistory = (
   const selectedId = selected === undefined ? null : selected.id;
 
   return h.div.class(sx(fixedCostsStyles.detail)).children(
-    renderLineDetail(h, model, selected),
+    renderLineDetail(h, model, {
+      line: selected,
+      recurring: isRecurringVendor(model, input.report),
+    }),
     h.div.class(sx(fixedCostsStyles.card)).children(
       h.div.class(sx(pecuniaUiStyles.cardHead)).children(
         h.h2.class(sx(styles.sectionTitle)).children("Payment history"),
@@ -1042,14 +1090,14 @@ export const FixedCostsPage = Html.component({
     dragVendor: null,
     feedback: null,
     historyRange: "Timeframe",
-    preset: "Months12",
+    preset: "LastMonth",
     scale: "Proportional",
     scope: "All",
     search: "",
     selectedCategory: null,
     selectedLineId: null,
     selectedVendor: null,
-    window: windowOfPreset("Months12"),
+    window: windowOfPreset("LastMonth"),
   }),
   subscriptions: () => [
     HtmlSubscription.shortcuts([

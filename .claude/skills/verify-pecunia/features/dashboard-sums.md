@@ -63,12 +63,13 @@ Checks this drive runs, on top of the six cross-cutting checks (the four generic
 - `dashboard-category`: posted `Cloud` is 299000.
 - `dashboard-parent-category`: `Software` includes its `Cloud` child and is also 299000.
 
-The same drive also calls all eleven reporting capability handlers against `packages/reporting/src/demo.ts`. These checks use its March 2024 book, not the SQLite totals above:
+The same drive also calls all twelve reporting capability handlers against `packages/reporting/src/demo.ts`. These checks use its March 2024 book, not the SQLite totals above:
 
 - `reporting-dashboard-totals`: spend is 90945, income 205200, refunds 2500, balance 422000, and tax owed 120000.
 - `reporting-control-room`: one entity in view; cash 422000 and nothing invested, so net worth is 422000; spend 90945 against income 205200 saves 114255, a savings rate of 5568 basis points.
 - `reporting-category-totals`: Living is 29945, Rent 45000, Software 12000, and Transport 4000.
 - `reporting-spending-split`: business spend is 12000 and personal spend 78945, with shares totaling 10000 basis points.
+- `reporting-fixed-costs`: this month's fixed costs total 90945 across four root categories and five vendors.
 - `reporting-parent-payments`: Living carries four child payments totaling 29945, newest first.
 - `reporting-income-clients`: Example Ltd contributes 150000 and Example Studio 55200; refunds stay separate.
 - `reporting-month-statement`: March has 31 daily rows totaling 90945 and eleven counted payments.

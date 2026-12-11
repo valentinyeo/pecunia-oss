@@ -105,6 +105,7 @@ it("last month ends the day before this month starts and covers that whole month
     const today = randomDate();
     const lastDay = addDays(startOfMonth(monthOfDate(today)), -1);
     const previous = monthOfDate(lastDay);
+
     const bound = resolvePeriod(
       PeriodChoiceSchema.cases.LastMonth.make({}),
       today

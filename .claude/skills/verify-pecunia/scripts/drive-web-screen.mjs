@@ -89,6 +89,12 @@ const tableRows = (page) =>
 const buttonNamed = (page, name) =>
   page.getByRole("button", { exact: true, name });
 
+const showAllTime = async (page, fullBookText) => {
+  await buttonNamed(page, "All time").click();
+  await waitForText(page, fullBookText);
+  await settle(page);
+};
+
 const formFields = (page, label) =>
   page.evaluate((name) => {
     const form = document.querySelector(`main form[aria-label="${name}"]`);
@@ -249,6 +255,8 @@ const screens = {
   categories: {
     path: "/app/categories",
     drive: async (page) => {
+      await showAllTime(page, "€2,990.00");
+
       const tables = await tableRows(page);
 
       const heading = await page.evaluate(
@@ -296,6 +304,8 @@ const screens = {
   dashboard: {
     path: "/app",
     drive: async (page) => {
+      await showAllTime(page, "€3,289.55");
+
       const figures = await dashboardFigures(page);
 
       return [
