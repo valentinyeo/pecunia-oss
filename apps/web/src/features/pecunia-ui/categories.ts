@@ -16,7 +16,9 @@ import {
   ReadStudioQuery,
   SaveCategoryCommand,
 } from "../../client/pecunia-ui/queries.js";
+import { replaceUrlParams } from "../../client/pecunia-ui/url-state.js";
 import { formatMinor } from "../pecunia/money-format.js";
+import { initialPeriodOf, periodToUrlParam } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 
 const PeriodPresetSchema = Schema.Literals([
@@ -147,7 +149,7 @@ export const CategoriesPage = Html.component({
     feedback: null,
     formOpen: false,
     name: "",
-    preset: "LastMonth",
+    preset: initialPeriodOf(presets, "LastMonth"),
     spendingType: "personal",
   }),
   update: ($, message) =>
@@ -183,7 +185,10 @@ export const CategoriesPage = Html.component({
         ),
       ClickedNewCategory: () =>
         $.evolve({ feedback: null, formOpen: !$.model.formOpen }),
-      ClickedPeriod: ({ preset }) => $.evolve({ preset }),
+      ClickedPeriod: ({ preset }) =>
+        $.evolve({ preset }).run(
+          replaceUrlParams({ period: periodToUrlParam(preset) })
+        ),
       FailedAction: ({ message: text }) => $.evolve({ feedback: text }),
       SubmittedCategory: () => {
         const name = $.model.name.trim();

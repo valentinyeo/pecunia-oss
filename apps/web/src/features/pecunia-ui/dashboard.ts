@@ -11,6 +11,7 @@ import {
   ReadSetupQuery,
 } from "../../client/pecunia-ui/queries.js";
 import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
+import { replaceUrlParams } from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { dailyBarChart, horizontalShareBar, paletteColor } from "./charts.js";
@@ -25,8 +26,10 @@ import {
 import {
   allPeriodPresets,
   categoryLabelOf,
+  initialPeriodOf,
   periodChoiceOf,
   PeriodPresetSchema,
+  periodToUrlParam,
   sharePercentOf,
 } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
@@ -171,11 +174,17 @@ export const DashboardPage = Html.component({
   },
 }).make({
   head: () => [Head.title("Dashboard")],
-  init: () => ({ preset: "LastMonth", scope: null }),
+  init: () => ({
+    preset: initialPeriodOf(allPeriodPresets, "LastMonth"),
+    scope: null,
+  }),
   update: ($, message) =>
     DashboardMessage.match(message, {
       ClickedAllScope: () => $.evolve({ scope: null }),
-      ClickedPeriod: ({ preset }) => $.evolve({ preset }),
+      ClickedPeriod: ({ preset }) =>
+        $.evolve({ preset }).run(
+          replaceUrlParams({ period: periodToUrlParam(preset) })
+        ),
       ClickedScope: ({ profileId }) => $.evolve({ scope: profileId }),
     }),
   view: (h, model) =>

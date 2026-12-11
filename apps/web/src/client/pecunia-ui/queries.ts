@@ -1472,7 +1472,7 @@ const ACTIVE_PROFILE_STORAGE_KEY = "pecunia.activeProfileId";
 
 export const SavedProfileTag = Query.Tag("pecunia/SavedProfile");
 
-const readStoredProfileId = (): string | null => {
+export const readStoredProfileId = (): string | null => {
   try {
     if (globalThis.localStorage === undefined) {
       return null;
@@ -1503,7 +1503,7 @@ export class ReadSavedProfileQuery extends Query.Service<ReadSavedProfileQuery>(
   {
     args: {},
     error: PecuniaUiError,
-    staleTime: "Infinity",
+    staleTime: "0 millis",
     success: Schema.NullOr(Schema.String),
     tags: [SavedProfileTag],
   }
