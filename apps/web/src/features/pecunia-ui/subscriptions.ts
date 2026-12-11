@@ -4,11 +4,11 @@ import type { SubscriptionView } from "@pecunia/subscriptions";
 import { Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
+import type { SubscriptionFilterName } from "../../client/pecunia-ui/queries.js";
 import {
   ChangeSubscriptionStatusCommand,
   ListSubscriptionsQuery,
   ReadTodayQuery,
-  SubscriptionFilterName,
 } from "../../client/pecunia-ui/queries.js";
 import {
   readSearchParams,
@@ -320,6 +320,11 @@ export const SubscriptionsPage = Html.component({
                               )
                           ),
                           h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+                            h.span
+                              .class(sx(pecuniaUiStyles.monoValue))
+                              .children(
+                                `${formatMinor(sub.cost.monthly.minor, sub.cost.monthly.currency)}/mo`
+                              ),
                             h.span
                               .class(sx(pecuniaUiStyles.badge))
                               .children(sub.status._tag),
