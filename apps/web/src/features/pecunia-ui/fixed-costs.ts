@@ -15,12 +15,16 @@ import type {
 } from "@pecunia/reporting";
 import {
   BoundSchema,
+  CategoryReferenceSchema,
   DateOnlySchema,
   FixedCostsWindowSchema,
+  MinorUnitsSchema,
+  ShareBasisPointsSchema,
+  SpendBucketSchema,
   UNKNOWN_VENDOR,
   monthsOfBound,
 } from "@pecunia/reporting";
-import { Match, Predicate, Schema } from "effect";
+import { Match, Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
@@ -159,16 +163,11 @@ export interface FixedCostsUrlState {
   readonly window: FixedCostsWindow;
 }
 
-type FixedCostsUrlParams = Readonly<Record<string, string | null>>;
-
 const textParam = (value: string | null): string | null =>
   value === null || value.length === 0 ? null : value;
 
-const windowParamsOf = (
-  window: FixedCostsWindow,
-  preset: Timeframe | null
-): FixedCostsUrlParams =>
-  window._tag === "Between"
+const windowParamsOf = (window: FixedCostsWindow, preset: Timeframe | null) =>
+  Predicate.isTagged(window, "Between")
     ? { from: window.from, to: window.to, window: "custom" }
     : {
         from: null,
@@ -176,9 +175,7 @@ const windowParamsOf = (
         window: preset === null ? null : timeframeParamOf(preset),
       };
 
-export const fixedCostsUrlParams = (
-  state: FixedCostsUrlState
-): FixedCostsUrlParams => {
+export const fixedCostsUrlParams = (state: FixedCostsUrlState) => {
   const drilled = state.selectedVendor !== null;
 
   return {
@@ -276,6 +273,15 @@ const perMonthOf = (
 const shareOfTotal = (part: number, total: number): number =>
   total === 0 ? 0 : Math.floor((part * 10_000) / total);
 
+const PendingVendorMoveSchema = Schema.Struct({
+  categoryId: Schema.String,
+  categoryName: Schema.String,
+  spendBucket: SpendBucketSchema,
+  vendor: Schema.String,
+});
+
+type PendingVendorMove = typeof PendingVendorMoveSchema.Type;
+
 const FixedCostsModelSchema = Schema.Struct({
   customFrom: Schema.String,
   customTo: Schema.String,
@@ -283,7 +289,9 @@ const FixedCostsModelSchema = Schema.Struct({
   dragVendor: Schema.NullOr(Schema.String),
   feedback: Schema.NullOr(Schema.String),
   historyRange: HistoryRangeSchema,
+  justMovedVendor: Schema.NullOr(Schema.String),
   order: OrderSchema,
+  pendingMoves: Schema.Array(PendingVendorMoveSchema),
   preset: Schema.NullOr(TimeframeSchema),
   scale: ScaleSchema,
   scope: ScopeSchema,
@@ -311,7 +319,11 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   ClickedVendor: { category: Schema.String, vendor: Schema.String },
   EndedDrag: {},
   EnteredDropTarget: { categoryId: Schema.String },
-  FailedMove: { message: Schema.String },
+  FailedMove: {
+    categoryId: Schema.String,
+    message: Schema.String,
+    vendor: Schema.String,
+  },
   FailedReview: { message: Schema.String },
   LeftDropTarget: { categoryId: Schema.String },
   PressedEscape: {},
@@ -343,6 +355,177 @@ const categoryIdOf = (reference: CategoryReference): string | null =>
     Match.exhaustive
   );
 
+const decodeMinorUnits = Schema.decodeOption(MinorUnitsSchema);
+
+const decodeShare = Schema.decodeOption(ShareBasisPointsSchema);
+
+const decodeCategoryId = Schema.decodeOption(
+  CategoryReferenceSchema.cases.Categorised.fields.categoryId
+);
+
+const isSameVendor = (left: string, right: string): boolean =>
+  left.toLowerCase() === right.toLowerCase();
+
+const byVendorSpend = (
+  left: FixedCostVendor,
+  right: FixedCostVendor
+): number => {
+  if (left.spendMinor !== right.spendMinor) {
+    return right.spendMinor - left.spendMinor;
+  }
+
+  return left.vendor.localeCompare(right.vendor);
+};
+
+const spendSumOf = (vendors: readonly FixedCostVendor[]): number => {
+  let total = 0;
+
+  for (const vendor of vendors) {
+    total += vendor.spendMinor;
+  }
+
+  return total;
+};
+
+const countSumOf = (vendors: readonly FixedCostVendor[]): number => {
+  let total = 0;
+
+  for (const vendor of vendors) {
+    total += vendor.transactionCount;
+  }
+
+  return total;
+};
+
+const regroupedOf = (
+  category: FixedCostCategory,
+  vendors: readonly FixedCostVendor[]
+): Option.Option<FixedCostCategory> =>
+  decodeMinorUnits(spendSumOf(vendors)).pipe(
+    Option.map((spendMinor) => ({
+      ...category,
+      spendMinor,
+      transactionCount: countSumOf(vendors),
+      vendors: vendors.toSorted(byVendorSpend),
+    }))
+  );
+
+const mergedVendorOf = (
+  entries: readonly FixedCostVendor[]
+): Option.Option<FixedCostVendor> => {
+  const [first] = entries;
+
+  if (first === undefined) {
+    return Option.none();
+  }
+
+  return decodeMinorUnits(spendSumOf(entries)).pipe(
+    Option.map((spendMinor) => ({
+      ...first,
+      recurring: entries.some((entry) => entry.recurring),
+      spendMinor,
+      transactionCount: countSumOf(entries),
+    }))
+  );
+};
+
+const emptyTargetOf = (
+  move: PendingVendorMove
+): Option.Option<FixedCostCategory> =>
+  Option.all({
+    categoryId: decodeCategoryId(move.categoryId),
+    share: decodeShare(0),
+    spendMinor: decodeMinorUnits(0),
+  }).pipe(
+    Option.map(({ categoryId, share, spendMinor }) => ({
+      category: CategoryReferenceSchema.cases.Categorised.make({
+        categoryId,
+        name: move.categoryName,
+      }),
+      shareBasisPoints: share,
+      spendBucket: move.spendBucket,
+      spendMinor,
+      transactionCount: 0,
+      vendors: [],
+    }))
+  );
+
+const leftBehindOf = (
+  category: FixedCostCategory,
+  isMoved: (vendor: FixedCostVendor) => boolean
+): readonly Option.Option<FixedCostCategory>[] => {
+  const kept = category.vendors.filter((vendor) => !isMoved(vendor));
+
+  if (kept.length === category.vendors.length) {
+    return [Option.some(category)];
+  }
+
+  return kept.length === 0 ? [] : [regroupedOf(category, kept)];
+};
+
+const applyPendingMove = (
+  report: FixedCostsReport,
+  move: PendingVendorMove
+): FixedCostsReport => {
+  const inTarget = (category: FixedCostCategory): boolean =>
+    categoryIdOf(category.category) === move.categoryId;
+
+  const isMoved = (vendor: FixedCostVendor): boolean =>
+    isSameVendor(vendor.vendor, move.vendor);
+
+  const moving = report.categories.flatMap((category) =>
+    inTarget(category) ? [] : category.vendors.filter(isMoved)
+  );
+
+  if (moving.length === 0) {
+    return report;
+  }
+
+  const existing = report.categories.find(inTarget);
+
+  const target =
+    existing === undefined ? emptyTargetOf(move) : Option.some(existing);
+
+  const categories = target.pipe(
+    Option.flatMap((base) =>
+      mergedVendorOf([...moving, ...base.vendors.filter(isMoved)]).pipe(
+        Option.flatMap((vendor) => {
+          const landed = regroupedOf(base, [
+            ...base.vendors.filter((entry) => !isMoved(entry)),
+            vendor,
+          ]);
+
+          const rebuilt = report.categories.flatMap((category) =>
+            inTarget(category) ? [landed] : leftBehindOf(category, isMoved)
+          );
+
+          return Option.all(
+            existing === undefined ? [...rebuilt, landed] : rebuilt
+          );
+        })
+      )
+    )
+  );
+
+  return Option.match(categories, {
+    onNone: () => report,
+    onSome: (next) => ({ ...report, categories: next }),
+  });
+};
+
+export const applyPendingMoves = (
+  report: FixedCostsReport,
+  pendingMoves: readonly PendingVendorMove[]
+): FixedCostsReport => {
+  let current = report;
+
+  for (const move of pendingMoves) {
+    current = applyPendingMove(current, move);
+  }
+
+  return current;
+};
+
 const moveTargetsOf = (
   studio: CategorizationStudio | null
 ): readonly CategoryItem[] =>
@@ -351,6 +534,36 @@ const moveTargetsOf = (
     : studio.categories
         .filter((category) => !category.archived)
         .toSorted((left, right) => left.name.localeCompare(right.name));
+
+interface MoveTarget {
+  readonly name: string;
+  readonly spendBucket: PendingVendorMove["spendBucket"];
+}
+
+const moveTargetOf = (input: {
+  readonly categoryId: string;
+  readonly report: FixedCostsReport | null;
+  readonly studio: CategorizationStudio | null;
+}): MoveTarget | undefined => {
+  const listed = moveTargetsOf(input.studio).find(
+    (candidate) => candidate.id === input.categoryId
+  );
+
+  if (listed !== undefined) {
+    return { name: listed.name, spendBucket: listed.spendingType };
+  }
+
+  const shown = input.report?.categories.find(
+    (category) => categoryIdOf(category.category) === input.categoryId
+  );
+
+  return shown === undefined
+    ? undefined
+    : {
+        name: categoryLabelOf(shown.category),
+        spendBucket: shown.spendBucket,
+      };
+};
 
 const requestedMoveOf = (
   data: Readonly<Record<string, string>>,
@@ -673,8 +886,10 @@ const renderTopbar = (
 interface ColumnInput {
   readonly category: VisibleCategory;
   readonly dragOver: string | null;
+  readonly dragVendor: string | null;
   readonly heightPercent: number;
   readonly index: number;
+  readonly justMovedVendor: string | null;
   readonly months: number;
   readonly report: FixedCostsReport;
   readonly total: number;
@@ -707,7 +922,11 @@ const renderVendor = (
     .class(
       sx(
         fixedCostsStyles.vendor,
+        vendor.vendor !== UNKNOWN_VENDOR && fixedCostsStyles.vendorGrab,
         compact && fixedCostsStyles.vendorCompact,
+        input.dragVendor === vendor.vendor && fixedCostsStyles.vendorDragging,
+        input.justMovedVendor === vendor.vendor &&
+          fixedCostsStyles.vendorJustMoved,
         styles.focus
       )
     )
@@ -842,10 +1061,11 @@ const renderColumns = (
 
   const total = totalOf(categories);
 
-  const largest = categories.reduce(
-    (best, category) => Math.max(best, category.spendMinor),
-    0
-  );
+  let largest = 0;
+
+  for (const category of categories) {
+    largest = Math.max(largest, category.spendMinor);
+  }
 
   const months = monthCountOf(report.bound);
 
@@ -857,11 +1077,13 @@ const renderColumns = (
         renderColumn(h, {
           category,
           dragOver: model.dragOver,
+          dragVendor: model.dragVendor,
           heightPercent:
             model.scale === "Full" || largest === 0
               ? 100
               : Math.max(3, Math.round((category.spendMinor * 100) / largest)),
           index,
+          justMovedVendor: model.justMovedVendor,
           months,
           report,
           total,
@@ -1277,6 +1499,8 @@ export const FixedCostsPage = Html.component({
     dragOver: null,
     dragVendor: null,
     feedback: null,
+    justMovedVendor: null,
+    pendingMoves: [],
     selectedLineId: null,
   }),
   subscriptions: () => [
@@ -1402,8 +1626,17 @@ export const FixedCostsPage = Html.component({
         ),
       EndedDrag: () => $.evolve({ dragOver: null, dragVendor: null }),
       EnteredDropTarget: ({ categoryId }) => $.evolve({ dragOver: categoryId }),
-      FailedMove: ({ message: text }) =>
-        $.evolve({ feedback: `Could not move the vendor: ${text}` }),
+      FailedMove: ({ categoryId, message: text, vendor }) =>
+        $.evolve({
+          feedback: `Could not move the vendor: ${text}`,
+          justMovedVendor:
+            $.model.justMovedVendor === vendor ? null : $.model.justMovedVendor,
+          pendingMoves: $.model.pendingMoves.filter(
+            (move) =>
+              !isSameVendor(move.vendor, vendor) ||
+              move.categoryId !== categoryId
+          ),
+        }),
       FailedReview: ({ message: text }) => $.evolve({ feedback: text }),
       LeftDropTarget: ({ categoryId }) =>
         $.model.dragOver === categoryId
@@ -1428,9 +1661,11 @@ export const FixedCostsPage = Html.component({
           ? $.queries.studio.value
           : null;
 
-        const target = moveTargetsOf(studio).find(
-          (candidate) => candidate.id === categoryId
-        );
+        const report = AsyncResult.isSuccess($.queries.report)
+          ? $.queries.report.value
+          : null;
+
+        const target = moveTargetOf({ categoryId, report, studio });
 
         const categoryName = target?.name ?? "the chosen category";
 
@@ -1438,6 +1673,18 @@ export const FixedCostsPage = Html.component({
           dragOver: null,
           dragVendor: null,
           feedback: `Moving ${vendor} to ${categoryName}…`,
+          justMovedVendor: vendor,
+          pendingMoves: [
+            ...$.model.pendingMoves.filter(
+              (move) => !isSameVendor(move.vendor, vendor)
+            ),
+            {
+              categoryId,
+              categoryName,
+              spendBucket: target?.spendBucket ?? "uncategorised",
+              vendor,
+            },
+          ],
         }).run(
           ReassignVendorCategoryCommand.make({
             categoryId,
@@ -1446,7 +1693,11 @@ export const FixedCostsPage = Html.component({
           }).pipe(
             Command.match({
               onFailure: (error) =>
-                FixedCostsMessage.FailedMove({ message: error.message }),
+                FixedCostsMessage.FailedMove({
+                  categoryId,
+                  message: error.message,
+                  vendor,
+                }),
               onSuccess: ({ movedCount }) =>
                 FixedCostsMessage.SucceededMove({
                   categoryName,
@@ -1457,7 +1708,8 @@ export const FixedCostsPage = Html.component({
           )
         );
       },
-      StartedDrag: ({ vendor }) => $.evolve({ dragVendor: vendor }),
+      StartedDrag: ({ vendor }) =>
+        $.evolve({ dragVendor: vendor, justMovedVendor: null }),
       SucceededMove: ({ categoryName, movedCount, vendor }) =>
         $.evolve({
           feedback: `Moved ${vendor} (${movedCount} transactions) to ${categoryName} and saved rule for future payments.`,
@@ -1471,7 +1723,7 @@ export const FixedCostsPage = Html.component({
     }),
   view: (h, model) => {
     const report = AsyncResult.isSuccess(h.queries.report)
-      ? h.queries.report.value
+      ? applyPendingMoves(h.queries.report.value, model.pendingMoves)
       : null;
 
     const targets = moveTargetsOf(
@@ -1506,7 +1758,12 @@ export const FixedCostsPage = Html.component({
                 h.p
                   .class(sx(fixedCostsStyles.empty))
                   .children("Loading expenses…"),
-              onSuccess: ({ value }) => renderColumns(h, model, value),
+              onSuccess: ({ value }) =>
+                renderColumns(
+                  h,
+                  model,
+                  applyPendingMoves(value, model.pendingMoves)
+                ),
             })
           : h.div.class(sx(fixedCostsStyles.page)).children(
               renderCrumbs(h, model, targets),

@@ -75,12 +75,16 @@ type PecuniaHtml = Html.H<typeof PecuniaAppMessage.Type>;
 
 type Theme = typeof ThemeSchema.Type;
 
-const rememberedProfileOf = (
+export const rememberedProfileOf = (
   setup: Setup | null,
   savedProfileId: string | null
 ): string | null => {
-  if (savedProfileId === null || setup === null) {
+  if (savedProfileId === null || savedProfileId.length === 0) {
     return null;
+  }
+
+  if (setup === null) {
+    return savedProfileId;
   }
 
   return setup.profiles.some((profile) => profile.id === savedProfileId)
@@ -109,6 +113,12 @@ interface ActiveProfileInput {
   readonly setup: Setup | null;
 }
 
+const awaitsUrlProfile = (
+  setup: Setup | null,
+  browserProfile: BrowserProfile | null
+): boolean =>
+  setup === null && (browserProfile?.urlProfileParam ?? "").length > 0;
+
 const resolveActiveProfileId = ({
   browserProfile,
   savedProfileId,
@@ -117,10 +127,12 @@ const resolveActiveProfileId = ({
 }: ActiveProfileInput): string =>
   selectedProfileId ??
   urlProfileOf(setup, browserProfile?.urlProfileParam ?? null) ??
-  rememberedProfileOf(
-    setup,
-    browserProfile?.storedProfileId ?? savedProfileId
-  ) ??
+  (awaitsUrlProfile(setup, browserProfile)
+    ? null
+    : rememberedProfileOf(
+        setup,
+        browserProfile?.storedProfileId ?? savedProfileId
+      )) ??
   setup?.setting?.primaryProfileId ??
   setup?.profiles[0]?.id ??
   "";
@@ -130,7 +142,7 @@ const scopeProfileIdsOf = (
   activeProfileId: string
 ): string =>
   setup === null
-    ? activeProfileId
+    ? ""
     : [
         activeProfileId,
         ...setup.profiles

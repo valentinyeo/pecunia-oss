@@ -7,14 +7,29 @@ import { pecuniaRpcWebHandler } from "@pecunia/api/rpc-handler";
 import { eventFlags, Flags } from "@pecunia/core/flags";
 import { openDemoSqliteLayer } from "@pecunia/database/node-sqlite";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
-import { DateOnlySchema } from "@pecunia/reporting";
+import {
+  BoundSchema,
+  CategoryReferenceSchema,
+  DateOnlySchema,
+  FixedCostsReportSchema,
+} from "@pecunia/reporting";
+import { SetupSchema } from "@pecunia/settings/contracts";
 import { Effect, Layer, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 
 import { PecuniaApi } from "../src/client/pecunia-ui/api.js";
-import { pecuniaQueryLayer } from "../src/client/pecunia-ui/queries.js";
+import {
+  pecuniaQueryLayer,
+  ReadSavedProfileQuery,
+  ReadSetupQuery,
+  ReassignVendorCategoryCommand,
+} from "../src/client/pecunia-ui/queries.js";
 import { PecuniaRoute } from "../src/client/pecunia-ui/route.js";
-import { PecuniaApp } from "../src/features/pecunia-ui/app.js";
+import {
+  PecuniaApp,
+  rememberedProfileOf,
+} from "../src/features/pecunia-ui/app.js";
+import { applyPendingMoves } from "../src/features/pecunia-ui/fixed-costs.js";
 
 const demoSqliteWithPersonalExpenseLayer = (): Layer.Layer<SqliteClient> =>
   Layer.effect(
@@ -96,6 +111,20 @@ const renderStudioPath = (path: string) =>
       { budget: "2 seconds" }
     ).pipe(Effect.provide(layer));
   });
+
+const decodeCategoryId = Schema.decodeEffect(
+  CategoryReferenceSchema.cases.Categorised.fields.categoryId
+);
+
+const decodeFixedCostsReport = Schema.decodeEffect(FixedCostsReportSchema);
+
+const vendorOf = (vendor: string, spendMinor: number, count: number) => ({
+  recurring: true,
+  shareBasisPoints: 0,
+  spendMinor,
+  transactionCount: count,
+  vendor,
+});
 
 describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () => {
   it.effect(
@@ -337,6 +366,14 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
               )
             )
             .toExist();
+          yield* play
+            .expect(
+              Locator.inside(
+                categoryColumn("Meals"),
+                vendorButton("Demo Coffee")
+              )
+            )
+            .toBeAbsent();
 
           yield* play.click(vendorButton("Demo Cloud Hosting"));
           yield* waitForIdle(() => play.root.pending());
@@ -364,6 +401,117 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             )
             .toExist();
         }).pipe(Effect.provide(Layer.mergeAll(layer, TestHost.layer())));
+      })
+  );
+
+  it.effect(
+    "shows a dropped vendor card in its new column before the server answers, and puts it back with the reason when the move fails",
+    () =>
+      Effect.gen(function* testOptimisticMove() {
+        const coffee = HtmlLocator.role("button", { name: "Demo Coffee" });
+
+        const dropCoffeeOnSoftware = Effect.gen(function* dropCoffee() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: All" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(Locator.inside(categoryColumn("Software"), coffee))
+            .toBeAbsent();
+          yield* play.drop(categoryColumn("Software"), {
+            data: {
+              "application/x-pecunia-category":
+                "0192f0c1-0011-79f9-8c9a-c9af5a7eff0d",
+              "application/x-pecunia-vendor": "Demo Coffee",
+            },
+          });
+          yield* waitForIdle(() => play.root.pending());
+
+          return play;
+        });
+
+        const unansweredLayer =
+          yield* acquireLivePecuniaLayer("/app/fixed-costs");
+
+        yield* Effect.gen(function* driveUnansweredMove() {
+          const play = yield* dropCoffeeOnSoftware;
+
+          yield* play
+            .expect(Locator.inside(categoryColumn("Software"), coffee))
+            .toExist();
+          yield* play
+            .expect(Locator.inside(categoryColumn("Meals"), coffee))
+            .toBeAbsent();
+          yield* play
+            .expect(HtmlLocator.role("status"))
+            .toHaveText("Moving Demo Coffee to Software…");
+        }).pipe(
+          Effect.provide(
+            ReassignVendorCategoryCommand.toLayer(() => Effect.never)
+          ),
+          Effect.provide(Layer.mergeAll(unansweredLayer, TestHost.layer()))
+        );
+
+        const failingLayer = yield* acquireLivePecuniaLayer("/app/fixed-costs");
+
+        yield* Effect.gen(function* driveFailedMove() {
+          const play = yield* dropCoffeeOnSoftware;
+
+          yield* play
+            .expect(Locator.inside(categoryColumn("Software"), coffee))
+            .toBeAbsent();
+          yield* play
+            .expect(Locator.inside(categoryColumn("Meals"), coffee))
+            .toExist();
+          yield* play
+            .expect(HtmlLocator.role("status"))
+            .toHaveText(
+              "Could not move the vendor: Demo Bank is offline. Try again."
+            );
+        }).pipe(
+          Effect.provide(
+            ReassignVendorCategoryCommand.toLayer(() =>
+              Effect.fail({ message: "Demo Bank is offline. Try again." })
+            )
+          ),
+          Effect.provide(Layer.mergeAll(failingLayer, TestHost.layer()))
+        );
+      })
+  );
+
+  it.effect(
+    "loads All expenses for the remembered profile while the setup read is still pending",
+    () =>
+      Effect.gen(function* testRememberedProfileFirstPaint() {
+        const layer = yield* acquireLivePecuniaLayer("/app/fixed-costs");
+
+        yield* Effect.gen(function* driveWithoutSetup() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Demo Coffee" }))
+            .toExist();
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ReadSetupQuery.toLayer(() => Effect.never),
+              ReadSavedProfileQuery.toLayer(() =>
+                Effect.succeed("0192f0c1-0001-702d-8484-48490b729601")
+              )
+            )
+          ),
+          Effect.provide(Layer.mergeAll(layer, TestHost.layer()))
+        );
       })
   );
 
@@ -828,5 +976,131 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             .toExist();
         }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
       })
+  );
+
+  it.effect("keeps the saved profile until a loaded setup lacks it", () =>
+    Effect.gen(function* testRememberedProfile() {
+      const setup = yield* Schema.decodeEffect(SetupSchema)({
+        profiles: [
+          {
+            baseCurrency: "EUR",
+            id: "profile-saved",
+            kind: "business",
+            name: "Example Ltd",
+          },
+        ],
+        setting: null,
+      });
+
+      expect(rememberedProfileOf(null, "profile-saved")).toBe("profile-saved");
+      expect(rememberedProfileOf(null, "")).toBeNull();
+      expect(rememberedProfileOf(null, null)).toBeNull();
+      expect(rememberedProfileOf(setup, "profile-saved")).toBe("profile-saved");
+      expect(rememberedProfileOf(setup, "missing-id")).toBeNull();
+    })
+  );
+
+  it.effect("moves dropped vendors before the server answers", () =>
+    Effect.gen(function* testPendingVendorMoves() {
+      const softwareId = yield* decodeCategoryId(
+        "0192f0c1-0094-7000-8000-000000000091"
+      );
+
+      const designId = yield* decodeCategoryId(
+        "0192f0c1-0094-7000-8000-000000000092"
+      );
+
+      const hostingId = yield* decodeCategoryId(
+        "0192f0c1-0094-7000-8000-000000000093"
+      );
+
+      const software = CategoryReferenceSchema.cases.Categorised.make({
+        categoryId: softwareId,
+        name: "Software",
+      });
+
+      const hosting = CategoryReferenceSchema.cases.Categorised.make({
+        categoryId: hostingId,
+        name: "Hosting",
+      });
+
+      const report = yield* decodeFixedCostsReport({
+        bound: BoundSchema.cases.All.make({}),
+        categories: [
+          {
+            category: software,
+            shareBasisPoints: 0,
+            spendBucket: "business",
+            spendMinor: 4000,
+            transactionCount: 4,
+            vendors: [
+              vendorOf("Demo Cloud Hosting", 3000, 3),
+              vendorOf("Demo Editor", 1000, 1),
+            ],
+          },
+          {
+            category: CategoryReferenceSchema.cases.Categorised.make({
+              categoryId: designId,
+              name: "Design",
+            }),
+            shareBasisPoints: 0,
+            spendBucket: "business",
+            spendMinor: 500,
+            transactionCount: 1,
+            vendors: [vendorOf("Demo Fonts", 500, 1)],
+          },
+          {
+            category: hosting,
+            shareBasisPoints: 0,
+            spendBucket: "business",
+            spendMinor: 2000,
+            transactionCount: 2,
+            vendors: [vendorOf("Demo Domains", 2000, 2)],
+          },
+        ],
+        currency: "EUR",
+        spendMinor: 6500,
+        today: "2025-12-31",
+        transactionCount: 7,
+        vendorCount: 4,
+      });
+
+      const moved = applyPendingMoves(report, [
+        {
+          categoryId: hostingId,
+          categoryName: "Hosting",
+          spendBucket: "business",
+          vendor: "demo cloud hosting",
+        },
+        {
+          categoryId: hostingId,
+          categoryName: "Hosting",
+          spendBucket: "business",
+          vendor: "Demo Fonts",
+        },
+      ]);
+
+      expect(
+        moved.categories.map((category) => ({
+          category: category.category,
+          spendMinor: category.spendMinor,
+          transactionCount: category.transactionCount,
+          vendors: category.vendors.map((vendor) => vendor.vendor),
+        }))
+      ).toEqual([
+        {
+          category: software,
+          spendMinor: 1000,
+          transactionCount: 1,
+          vendors: ["Demo Editor"],
+        },
+        {
+          category: hosting,
+          spendMinor: 5500,
+          transactionCount: 6,
+          vendors: ["Demo Cloud Hosting", "Demo Domains", "Demo Fonts"],
+        },
+      ]);
+    })
   );
 });

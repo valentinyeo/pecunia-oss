@@ -108,10 +108,11 @@ import {
   SubscriptionPageSchema,
   SubscriptionViewSchema,
 } from "@pecunia/subscriptions";
-import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import { DateTime, Effect, Layer, Option, Predicate, Schema } from "effect";
 import { Base64 } from "effect/encoding";
 
 import { PecuniaApi } from "./api.js";
+import { cachedRead, invalidateSnapshotTags } from "./snapshot-cache.js";
 
 export const SetupTag = Query.Tag("pecunia/Setup");
 
@@ -139,6 +140,104 @@ export const StudioTag = Query.Tag("pecunia/Studio");
 
 export const TodayTag = Query.Tag("pecunia/Today");
 
+const queryTags = {
+  BankLines: BankLinesTag,
+  Categories: CategoriesTag,
+  ControlRoom: ControlRoomTag,
+  Dashboard: DashboardTag,
+  ImportTargets: ImportTargetsTag,
+  Income: IncomeTag,
+  Investments: InvestmentsTag,
+  Invoices: InvoicesTag,
+  Months: MonthsTag,
+  Setup: SetupTag,
+  Studio: StudioTag,
+  Subscriptions: SubscriptionsTag,
+};
+
+type QueryTagName = keyof typeof queryTags;
+
+const tagsOf = (names: readonly QueryTagName[]) =>
+  names.map((name) => queryTags[name]);
+
+const afterWrite =
+  (names: readonly QueryTagName[]) =>
+  <A, E, R>(write: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    write.pipe(Effect.ensuring(invalidateSnapshotTags(names)));
+
+const setupReads: readonly QueryTagName[] = ["Setup"];
+
+const dashboardReads: readonly QueryTagName[] = ["Dashboard"];
+
+const controlRoomReads: readonly QueryTagName[] = ["ControlRoom", "Dashboard"];
+
+const categoryReads: readonly QueryTagName[] = ["Categories"];
+
+const categoryLineReads: readonly QueryTagName[] = ["Categories", "BankLines"];
+
+const incomeReads: readonly QueryTagName[] = ["Income", "Dashboard"];
+
+const monthReads: readonly QueryTagName[] = ["Months"];
+
+const investmentReads: readonly QueryTagName[] = ["Investments"];
+
+const importTargetReads: readonly QueryTagName[] = ["ImportTargets"];
+
+const bankLineReads: readonly QueryTagName[] = ["BankLines"];
+
+const subscriptionReads: readonly QueryTagName[] = ["Subscriptions"];
+
+const studioReads: readonly QueryTagName[] = ["Studio"];
+
+const invoiceReads: readonly QueryTagName[] = ["Invoices"];
+
+const lineWrites: readonly QueryTagName[] = [
+  "BankLines",
+  "Dashboard",
+  "Categories",
+];
+
+const lineCategoryWrites: readonly QueryTagName[] = [
+  "BankLines",
+  "Dashboard",
+  "Categories",
+  "Months",
+];
+
+const subscriptionWrites: readonly QueryTagName[] = [
+  "Subscriptions",
+  "Categories",
+];
+
+const studioWrites: readonly QueryTagName[] = [
+  "Studio",
+  "ControlRoom",
+  "Dashboard",
+  "BankLines",
+  "Categories",
+  "Months",
+  "Income",
+];
+
+const holdingWrites: readonly QueryTagName[] = ["Investments", "Dashboard"];
+
+const importWrites: readonly QueryTagName[] = [
+  "BankLines",
+  "Dashboard",
+  "Categories",
+  "Income",
+  "Months",
+  "Studio",
+  "Subscriptions",
+  "Invoices",
+];
+
+const settingsWrites: readonly QueryTagName[] = ["Setup", "Dashboard"];
+
+const profileWrites: readonly QueryTagName[] = ["Setup"];
+
+const invoiceWrites: readonly QueryTagName[] = ["Invoices"];
+
 export const PecuniaUiError = Schema.Struct({
   message: Schema.String,
 });
@@ -159,16 +258,22 @@ export class ReadSetupQuery extends Query.Service<ReadSetupQuery>()(
   {
     args: {},
     error: PecuniaUiError,
-    staleTime: "30 seconds",
+    staleTime: "10 minutes",
     success: SetupSchema,
-    tags: [SetupTag],
+    tags: tagsOf(setupReads),
   }
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* makeReadSetup() {
       const api = yield* PecuniaApi;
 
-      return () => api.readSetup({}).pipe(Effect.mapError(toUiError));
+      return () =>
+        cachedRead({
+          key: "ReadSetup",
+          load: () => api.readSetup({}).pipe(Effect.mapError(toUiError)),
+          schema: SetupSchema,
+          tags: setupReads,
+        });
     })
   );
 }
@@ -181,9 +286,9 @@ export class ReadDashboardQuery extends Query.Service<ReadDashboardQuery>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: DashboardSchema,
-    tags: [DashboardTag],
+    tags: tagsOf(dashboardReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -191,10 +296,18 @@ export class ReadDashboardQuery extends Query.Service<ReadDashboardQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ period, profileId }) =>
-        Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) => api.readDashboard({ period, profileId: id })),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ReadDashboard:${profileId}:${JSON.stringify(period)}`,
+          load: () =>
+            Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) =>
+                api.readDashboard({ period, profileId: id })
+              ),
+              Effect.mapError(toUiError)
+            ),
+          schema: DashboardSchema,
+          tags: dashboardReads,
+        });
     })
   );
 }
@@ -211,9 +324,9 @@ export class ReadControlRoomQuery extends Query.Service<ReadControlRoomQuery>()(
       profileIds: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: ControlRoomSchema,
-    tags: [ControlRoomTag, DashboardTag],
+    tags: tagsOf(controlRoomReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -221,12 +334,18 @@ export class ReadControlRoomQuery extends Query.Service<ReadControlRoomQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ period, profileIds }) =>
-        decodeProfileIds(profileIds.split(",")).pipe(
-          Effect.flatMap((ids) =>
-            api.readControlRoom({ period, profileIds: ids })
-          ),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ReadControlRoom:${profileIds}:${JSON.stringify(period)}`,
+          load: () =>
+            decodeProfileIds(profileIds.split(",")).pipe(
+              Effect.flatMap((ids) =>
+                api.readControlRoom({ period, profileIds: ids })
+              ),
+              Effect.mapError(toUiError)
+            ),
+          schema: ControlRoomSchema,
+          tags: controlRoomReads,
+        });
     })
   );
 }
@@ -239,9 +358,9 @@ export class ReadCategoriesQuery extends Query.Service<ReadCategoriesQuery>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: CategoryReportSchema,
-    tags: [CategoriesTag],
+    tags: tagsOf(categoryReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -249,10 +368,18 @@ export class ReadCategoriesQuery extends Query.Service<ReadCategoriesQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ period, profileId }) =>
-        Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) => api.readCategories({ period, profileId: id })),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ReadCategories:${profileId}:${JSON.stringify(period)}`,
+          load: () =>
+            Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) =>
+                api.readCategories({ period, profileId: id })
+              ),
+              Effect.mapError(toUiError)
+            ),
+          schema: CategoryReportSchema,
+          tags: categoryReads,
+        });
     })
   );
 }
@@ -265,9 +392,9 @@ export class ReadSpendingQuery extends Query.Service<ReadSpendingQuery>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: SpendingReportSchema,
-    tags: [CategoriesTag],
+    tags: tagsOf(categoryReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -275,10 +402,18 @@ export class ReadSpendingQuery extends Query.Service<ReadSpendingQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ period, profileId }) =>
-        Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) => api.readSpending({ period, profileId: id })),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ReadSpending:${profileId}:${JSON.stringify(period)}`,
+          load: () =>
+            Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) =>
+                api.readSpending({ period, profileId: id })
+              ),
+              Effect.mapError(toUiError)
+            ),
+          schema: SpendingReportSchema,
+          tags: categoryReads,
+        });
     })
   );
 }
@@ -291,9 +426,9 @@ export class ReadFixedCostsQuery extends Query.Service<ReadFixedCostsQuery>()(
       window: FixedCostsWindowSchema,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: FixedCostsReportSchema,
-    tags: [CategoriesTag, BankLinesTag],
+    tags: tagsOf(categoryLineReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -301,10 +436,18 @@ export class ReadFixedCostsQuery extends Query.Service<ReadFixedCostsQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ profileId, window }) =>
-        Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) => api.readFixedCosts({ profileId: id, window })),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ReadFixedCosts:${profileId}:${JSON.stringify(window)}`,
+          load: () =>
+            Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) =>
+                api.readFixedCosts({ profileId: id, window })
+              ),
+              Effect.mapError(toUiError)
+            ),
+          schema: FixedCostsReportSchema,
+          tags: categoryLineReads,
+        });
     })
   );
 }
@@ -318,9 +461,9 @@ export class ReadCategoryPaymentsQuery extends Query.Service<ReadCategoryPayment
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: CategoryPaymentsSchema,
-    tags: [CategoriesTag, BankLinesTag],
+    tags: tagsOf(categoryLineReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -328,21 +471,27 @@ export class ReadCategoryPaymentsQuery extends Query.Service<ReadCategoryPayment
       const api = yield* PecuniaApi;
 
       return ({ categoryId, period, profileId }) =>
-        Effect.gen(function* runReadCategoryPayments() {
-          const decodedProfile = yield* Schema.decodeEffect(
-            ReportProfileIdSchema
-          )(profileId);
+        cachedRead({
+          key: `ReadCategoryPayments:${profileId}:${categoryId}:${JSON.stringify(period)}`,
+          load: () =>
+            Effect.gen(function* runReadCategoryPayments() {
+              const decodedProfile = yield* Schema.decodeEffect(
+                ReportProfileIdSchema
+              )(profileId);
 
-          const decodedCategory = yield* Schema.decodeEffect(
-            Schema.NonEmptyString.pipe(Schema.brand("CategoryId"))
-          )(categoryId);
+              const decodedCategory = yield* Schema.decodeEffect(
+                Schema.NonEmptyString.pipe(Schema.brand("CategoryId"))
+              )(categoryId);
 
-          return yield* api.readCategoryPayments({
-            categoryId: decodedCategory,
-            period,
-            profileId: decodedProfile,
-          });
-        }).pipe(Effect.mapError(toUiError));
+              return yield* api.readCategoryPayments({
+                categoryId: decodedCategory,
+                period,
+                profileId: decodedProfile,
+              });
+            }).pipe(Effect.mapError(toUiError)),
+          schema: CategoryPaymentsSchema,
+          tags: categoryLineReads,
+        });
     })
   );
 }
@@ -356,9 +505,9 @@ export class ReadIncomeQuery extends Query.Service<ReadIncomeQuery>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: IncomeReportSchema,
-    tags: [IncomeTag, DashboardTag],
+    tags: tagsOf(incomeReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -366,24 +515,30 @@ export class ReadIncomeQuery extends Query.Service<ReadIncomeQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ clientId, period, profileId }) =>
-        Effect.gen(function* runReadIncome() {
-          const decodedProfile = yield* Schema.decodeEffect(
-            ReportProfileIdSchema
-          )(profileId);
+        cachedRead({
+          key: `ReadIncome:${profileId}:${clientId}:${JSON.stringify(period)}`,
+          load: () =>
+            Effect.gen(function* runReadIncome() {
+              const decodedProfile = yield* Schema.decodeEffect(
+                ReportProfileIdSchema
+              )(profileId);
 
-          const decodedClient =
-            clientId.length === 0
-              ? Option.none()
-              : Option.some(
-                  yield* Schema.decodeEffect(PayeeIdSchema)(clientId)
-                );
+              const decodedClient =
+                clientId.length === 0
+                  ? Option.none()
+                  : Option.some(
+                      yield* Schema.decodeEffect(PayeeIdSchema)(clientId)
+                    );
 
-          return yield* api.readIncome({
-            clientId: decodedClient,
-            period,
-            profileId: decodedProfile,
-          });
-        }).pipe(Effect.mapError(toUiError));
+              return yield* api.readIncome({
+                clientId: decodedClient,
+                period,
+                profileId: decodedProfile,
+              });
+            }).pipe(Effect.mapError(toUiError)),
+          schema: IncomeReportSchema,
+          tags: incomeReads,
+        });
     })
   );
 }
@@ -395,9 +550,9 @@ export class ListMonthsQuery extends Query.Service<ListMonthsQuery>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "30 seconds",
+    staleTime: "10 minutes",
     success: MonthListSchema,
-    tags: [MonthsTag],
+    tags: tagsOf(monthReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -405,10 +560,16 @@ export class ListMonthsQuery extends Query.Service<ListMonthsQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) => api.listMonths({ profileId: id })),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ListMonths:${profileId}`,
+          load: () =>
+            Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) => api.listMonths({ profileId: id })),
+              Effect.mapError(toUiError)
+            ),
+          schema: MonthListSchema,
+          tags: monthReads,
+        });
     })
   );
 }
@@ -421,9 +582,9 @@ export class ReadMonthQuery extends Query.Service<ReadMonthQuery>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: MonthStatementSchema,
-    tags: [MonthsTag],
+    tags: tagsOf(monthReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -431,19 +592,25 @@ export class ReadMonthQuery extends Query.Service<ReadMonthQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ month, profileId }) =>
-        Effect.gen(function* runReadMonth() {
-          const decodedProfile = yield* Schema.decodeEffect(
-            ReportProfileIdSchema
-          )(profileId);
+        cachedRead({
+          key: `ReadMonth:${profileId}:${month}`,
+          load: () =>
+            Effect.gen(function* runReadMonth() {
+              const decodedProfile = yield* Schema.decodeEffect(
+                ReportProfileIdSchema
+              )(profileId);
 
-          const decodedMonth =
-            yield* Schema.decodeEffect(YearMonthSchema)(month);
+              const decodedMonth =
+                yield* Schema.decodeEffect(YearMonthSchema)(month);
 
-          return yield* api.readMonth({
-            month: decodedMonth,
-            profileId: decodedProfile,
-          });
-        }).pipe(Effect.mapError(toUiError));
+              return yield* api.readMonth({
+                month: decodedMonth,
+                profileId: decodedProfile,
+              });
+            }).pipe(Effect.mapError(toUiError)),
+          schema: MonthStatementSchema,
+          tags: monthReads,
+        });
     })
   );
 }
@@ -455,9 +622,9 @@ export class ReadPortfolioQuery extends Query.Service<ReadPortfolioQuery>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: PortfolioSchema,
-    tags: [InvestmentsTag],
+    tags: tagsOf(investmentReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -465,15 +632,23 @@ export class ReadPortfolioQuery extends Query.Service<ReadPortfolioQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        Schema.decodeEffect(InvestmentProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) =>
-            api.readInvestmentPortfolio({ profileId: id })
-          ),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ReadPortfolio:${profileId}`,
+          load: () =>
+            Schema.decodeEffect(InvestmentProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) =>
+                api.readInvestmentPortfolio({ profileId: id })
+              ),
+              Effect.mapError(toUiError)
+            ),
+          schema: PortfolioSchema,
+          tags: investmentReads,
+        });
     })
   );
 }
+
+const ImportTargetsSchema = Schema.Array(ImportTargetSchema);
 
 export class ListImportTargetsQuery extends Query.Service<ListImportTargetsQuery>()(
   "pecunia/ListImportTargets",
@@ -482,9 +657,9 @@ export class ListImportTargetsQuery extends Query.Service<ListImportTargetsQuery
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "30 seconds",
-    success: Schema.Array(ImportTargetSchema),
-    tags: [ImportTargetsTag],
+    staleTime: "10 minutes",
+    success: ImportTargetsSchema,
+    tags: tagsOf(importTargetReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -492,10 +667,16 @@ export class ListImportTargetsQuery extends Query.Service<ListImportTargetsQuery
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        Schema.decodeEffect(SettingsProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) => api.listImportTargets({ profileId: id })),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ListImportTargets:${profileId}`,
+          load: () =>
+            Schema.decodeEffect(SettingsProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) => api.listImportTargets({ profileId: id })),
+              Effect.mapError(toUiError)
+            ),
+          schema: ImportTargetsSchema,
+          tags: importTargetReads,
+        });
     })
   );
 }
@@ -553,7 +734,7 @@ const occurredRangeOf = (window: typeof FixedCostsWindowSchema.Type) =>
   Effect.gen(function* resolveOccurredRange() {
     const bound = resolveFixedCostsWindow(window, yield* readToday);
 
-    if (bound._tag === "All") {
+    if (Predicate.isTagged(bound, "All")) {
       return Option.none();
     }
 
@@ -576,9 +757,9 @@ export class ListBankLinesQuery extends Query.Service<ListBankLinesQuery>()(
       window: FixedCostsWindowSchema,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: BankLinePageSchema,
-    tags: [BankLinesTag],
+    tags: tagsOf(bankLineReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -586,32 +767,40 @@ export class ListBankLinesQuery extends Query.Service<ListBankLinesQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ direction, profileId, review, search, window }) =>
-        Effect.gen(function* runListBankLines() {
-          const decodedProfile = yield* Schema.decodeEffect(
-            BankLineProfileIdSchema
-          )(profileId);
+        cachedRead({
+          key: `ListBankLines:${profileId}:${JSON.stringify([direction, review, search, window])}`,
+          load: () =>
+            Effect.gen(function* runListBankLines() {
+              const decodedProfile = yield* Schema.decodeEffect(
+                BankLineProfileIdSchema
+              )(profileId);
 
-          const decodedSearch =
-            yield* Schema.decodeEffect(SearchTextSchema)(search);
+              const decodedSearch =
+                yield* Schema.decodeEffect(SearchTextSchema)(search);
 
-          const occurred = yield* occurredRangeOf(window);
+              const occurred = yield* occurredRangeOf(window);
 
-          return yield* api.listBankLines({
-            cursor: Option.none(),
-            filter: {
-              account: Option.none(),
-              amount: Option.none(),
-              category: CategoryFilterSchema.cases.Any.make({}),
-              direction:
-                direction === "Any" ? Option.none() : Option.some(direction),
-              occurred,
-              review: reviewFilterOf(review),
-            },
-            limit: 50,
-            profileId: decodedProfile,
-            search: decodedSearch,
-          });
-        }).pipe(Effect.mapError(toUiError));
+              return yield* api.listBankLines({
+                cursor: Option.none(),
+                filter: {
+                  account: Option.none(),
+                  amount: Option.none(),
+                  category: CategoryFilterSchema.cases.Any.make({}),
+                  direction:
+                    direction === "Any"
+                      ? Option.none()
+                      : Option.some(direction),
+                  occurred,
+                  review: reviewFilterOf(review),
+                },
+                limit: 50,
+                profileId: decodedProfile,
+                search: decodedSearch,
+              });
+            }).pipe(Effect.mapError(toUiError)),
+          schema: BankLinePageSchema,
+          tags: bankLineReads,
+        });
     })
   );
 }
@@ -628,9 +817,9 @@ export class ListSubscriptionsQuery extends Query.Service<ListSubscriptionsQuery
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: SubscriptionPageSchema,
-    tags: [SubscriptionsTag],
+    tags: tagsOf(subscriptionReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -638,18 +827,24 @@ export class ListSubscriptionsQuery extends Query.Service<ListSubscriptionsQuery
       const api = yield* PecuniaApi;
 
       return ({ filter, profileId }) =>
-        Schema.decodeEffect(SubProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) =>
-            api.listSubscriptions({
-              filter:
-                filter === "Active"
-                  ? SubscriptionFilterSchema.cases.Active.make({})
-                  : SubscriptionFilterSchema.cases.All.make({}),
-              profileId: id,
-            })
-          ),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ListSubscriptions:${profileId}:${filter}`,
+          load: () =>
+            Schema.decodeEffect(SubProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) =>
+                api.listSubscriptions({
+                  filter:
+                    filter === "Active"
+                      ? SubscriptionFilterSchema.cases.Active.make({})
+                      : SubscriptionFilterSchema.cases.All.make({}),
+                  profileId: id,
+                })
+              ),
+              Effect.mapError(toUiError)
+            ),
+          schema: SubscriptionPageSchema,
+          tags: subscriptionReads,
+        });
     })
   );
 }
@@ -661,9 +856,9 @@ export class ReadStudioQuery extends Query.Service<ReadStudioQuery>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: CategorizationStudioSchema,
-    tags: [StudioTag],
+    tags: tagsOf(studioReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -671,23 +866,21 @@ export class ReadStudioQuery extends Query.Service<ReadStudioQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        Schema.decodeEffect(BankLineProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) =>
-            api.readCategorizationStudio({ profileId: id })
-          ),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ReadStudio:${profileId}`,
+          load: () =>
+            Schema.decodeEffect(BankLineProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) =>
+                api.readCategorizationStudio({ profileId: id })
+              ),
+              Effect.mapError(toUiError)
+            ),
+          schema: CategorizationStudioSchema,
+          tags: studioReads,
+        });
     })
   );
 }
-
-const studioInvalidations = () => [
-  StudioTag,
-  ControlRoomTag,
-  DashboardTag,
-  BankLinesTag,
-  CategoriesTag,
-];
 
 export class ReviewBankLineCommand extends Command.Service<ReviewBankLineCommand>()(
   "pecunia/ReviewBankLine",
@@ -697,7 +890,7 @@ export class ReviewBankLineCommand extends Command.Service<ReviewBankLineCommand
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [BankLinesTag, DashboardTag, CategoriesTag],
+    invalidates: () => tagsOf(lineWrites),
     mode: "queue",
     success: BankLineSchema,
   }
@@ -719,7 +912,7 @@ export class ReviewBankLineCommand extends Command.Service<ReviewBankLineCommand
             lineId: decodedLine,
             profileId: decodedProfile,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(lineWrites));
     })
   );
 }
@@ -733,7 +926,7 @@ export class EditBankLineNoteCommand extends Command.Service<EditBankLineNoteCom
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [BankLinesTag, DashboardTag, CategoriesTag],
+    invalidates: () => tagsOf(lineWrites),
     mode: "queue",
     success: BankLineSchema,
   }
@@ -757,7 +950,7 @@ export class EditBankLineNoteCommand extends Command.Service<EditBankLineNoteCom
             note: NoteChangeSchema.cases.Set.make({ text: note }),
             profileId: decodedProfile,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(lineWrites));
     })
   );
 }
@@ -771,7 +964,7 @@ export class EditBankLineCategoryCommand extends Command.Service<EditBankLineCat
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [BankLinesTag, DashboardTag, CategoriesTag, MonthsTag],
+    invalidates: () => tagsOf(lineCategoryWrites),
     mode: "queue",
     success: BankLineSchema,
   }
@@ -804,7 +997,7 @@ export class EditBankLineCategoryCommand extends Command.Service<EditBankLineCat
             note: NoteChangeSchema.cases.Unchanged.make({}),
             profileId: decodedProfile,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(lineCategoryWrites));
     })
   );
 }
@@ -818,7 +1011,7 @@ export class ChangeSubscriptionStatusCommand extends Command.Service<ChangeSubsc
       subscriptionId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [SubscriptionsTag],
+    invalidates: () => tagsOf(subscriptionWrites),
     mode: "queue",
     success: SubscriptionViewSchema,
   }
@@ -845,7 +1038,7 @@ export class ChangeSubscriptionStatusCommand extends Command.Service<ChangeSubsc
             profileId: decodedProfile,
             subscriptionId: decodedSub,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(subscriptionWrites));
     })
   );
 }
@@ -860,7 +1053,7 @@ export class CategorizeAndRememberCommand extends Command.Service<CategorizeAndR
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: studioInvalidations,
+    invalidates: () => tagsOf(studioWrites),
     mode: "queue",
     success: CategorizeAndRememberResultSchema,
   }
@@ -889,7 +1082,7 @@ export class CategorizeAndRememberCommand extends Command.Service<CategorizeAndR
             matchPattern: null,
             profileId: decodedProfile,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(studioWrites));
     })
   );
 }
@@ -903,7 +1096,7 @@ export class ReassignVendorCategoryCommand extends Command.Service<ReassignVendo
       vendor: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: studioInvalidations,
+    invalidates: () => tagsOf(studioWrites),
     mode: "queue",
     success: ReassignVendorResultSchema,
   }
@@ -930,7 +1123,7 @@ export class ReassignVendorCategoryCommand extends Command.Service<ReassignVendo
             profileId: decodedProfile,
             vendor: decodedVendor,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(studioWrites));
     })
   );
 }
@@ -942,7 +1135,7 @@ export class AcceptAllSuggestionsCommand extends Command.Service<AcceptAllSugges
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: studioInvalidations,
+    invalidates: () => tagsOf(studioWrites),
     mode: "queue",
     success: AcceptAllSuggestionsResultSchema,
   }
@@ -954,7 +1147,8 @@ export class AcceptAllSuggestionsCommand extends Command.Service<AcceptAllSugges
       return ({ profileId }) =>
         Schema.decodeEffect(BankLineProfileIdSchema)(profileId).pipe(
           Effect.flatMap((id) => api.acceptAllSuggestions({ profileId: id })),
-          Effect.mapError(toUiError)
+          Effect.mapError(toUiError),
+          afterWrite(studioWrites)
         );
     })
   );
@@ -967,7 +1161,7 @@ export class ReapplyRulesCommand extends Command.Service<ReapplyRulesCommand>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: studioInvalidations,
+    invalidates: () => tagsOf(studioWrites),
     mode: "queue",
     success: ReapplyRulesResultSchema,
   }
@@ -979,7 +1173,8 @@ export class ReapplyRulesCommand extends Command.Service<ReapplyRulesCommand>()(
       return ({ profileId }) =>
         Schema.decodeEffect(BankLineProfileIdSchema)(profileId).pipe(
           Effect.flatMap((id) => api.reapplyRules({ profileId: id })),
-          Effect.mapError(toUiError)
+          Effect.mapError(toUiError),
+          afterWrite(studioWrites)
         );
     })
   );
@@ -1001,7 +1196,7 @@ export class SaveRuleCommand extends Command.Service<SaveRuleCommand>()(
       ruleId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: studioInvalidations,
+    invalidates: () => tagsOf(studioWrites),
     mode: "queue",
     success: RuleItemSchema,
   }
@@ -1054,7 +1249,7 @@ export class SaveRuleCommand extends Command.Service<SaveRuleCommand>()(
             profileId: decodedProfile,
             ruleId: decodedRule,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(studioWrites));
     })
   );
 }
@@ -1067,7 +1262,7 @@ export class DeleteRuleCommand extends Command.Service<DeleteRuleCommand>()(
       ruleId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: studioInvalidations,
+    invalidates: () => tagsOf(studioWrites),
     mode: "queue",
     success: DeletedResultSchema,
   }
@@ -1088,7 +1283,7 @@ export class DeleteRuleCommand extends Command.Service<DeleteRuleCommand>()(
             profileId: decodedProfile,
             ruleId: decodedRule,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(studioWrites));
     })
   );
 }
@@ -1106,7 +1301,7 @@ export class SaveCategoryCommand extends Command.Service<SaveCategoryCommand>()(
       spendingType: SpendingTypeSchema,
     },
     error: PecuniaUiError,
-    invalidates: studioInvalidations,
+    invalidates: () => tagsOf(studioWrites),
     mode: "queue",
     success: CategoryItemSchema,
   }
@@ -1158,7 +1353,7 @@ export class SaveCategoryCommand extends Command.Service<SaveCategoryCommand>()(
             profileId: decodedProfile,
             spendingType,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(studioWrites));
     })
   );
 }
@@ -1173,7 +1368,7 @@ export class SaveAliasCommand extends Command.Service<SaveAliasCommand>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: studioInvalidations,
+    invalidates: () => tagsOf(studioWrites),
     mode: "queue",
     success: AliasItemSchema,
   }
@@ -1201,7 +1396,7 @@ export class SaveAliasCommand extends Command.Service<SaveAliasCommand>()(
             payeeName: decodedPayee,
             profileId: decodedProfile,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(studioWrites));
     })
   );
 }
@@ -1214,7 +1409,7 @@ export class DeleteAliasCommand extends Command.Service<DeleteAliasCommand>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: studioInvalidations,
+    invalidates: () => tagsOf(studioWrites),
     mode: "queue",
     success: DeletedResultSchema,
   }
@@ -1236,7 +1431,7 @@ export class DeleteAliasCommand extends Command.Service<DeleteAliasCommand>()(
             aliasId: decodedAlias,
             profileId: decodedProfile,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(studioWrites));
     })
   );
 }
@@ -1256,7 +1451,7 @@ export class AddHoldingCommand extends Command.Service<AddHoldingCommand>()(
       symbol: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [InvestmentsTag],
+    invalidates: () => tagsOf(holdingWrites),
     mode: "queue",
     success: HoldingSchema,
   }
@@ -1350,7 +1545,7 @@ export class AddHoldingCommand extends Command.Service<AddHoldingCommand>()(
             state: "active",
             symbol: decodedSymbol,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(holdingWrites));
     })
   );
 }
@@ -1363,7 +1558,7 @@ export class DeleteHoldingCommand extends Command.Service<DeleteHoldingCommand>(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [InvestmentsTag],
+    invalidates: () => tagsOf(holdingWrites),
     mode: "queue",
     success: HoldingSchema,
   }
@@ -1385,7 +1580,7 @@ export class DeleteHoldingCommand extends Command.Service<DeleteHoldingCommand>(
             holdingId: decodedHolding,
             profileId: decodedProfile,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(holdingWrites));
     })
   );
 }
@@ -1400,13 +1595,7 @@ export class ImportBankFileCommand extends Command.Service<ImportBankFileCommand
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [
-      BankLinesTag,
-      DashboardTag,
-      CategoriesTag,
-      IncomeTag,
-      MonthsTag,
-    ],
+    invalidates: () => tagsOf(importWrites),
     mode: "queue",
     success: ImportSummarySchema,
   }
@@ -1432,7 +1621,7 @@ export class ImportBankFileCommand extends Command.Service<ImportBankFileCommand
               fileName.trim().length > 0 ? fileName.trim() : "import.csv",
             profileId: decodedProfile,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(importWrites));
     })
   );
 }
@@ -1447,7 +1636,7 @@ export class SaveSettingsCommand extends Command.Service<SaveSettingsCommand>()(
       timezone: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [SetupTag, DashboardTag],
+    invalidates: () => tagsOf(settingsWrites),
     mode: "queue",
     success: SetupSchema,
   }
@@ -1477,7 +1666,7 @@ export class SaveSettingsCommand extends Command.Service<SaveSettingsCommand>()(
             primaryProfileId: decodedProfile,
             timezone: decodedTz,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(settingsWrites));
     })
   );
 }
@@ -1491,7 +1680,7 @@ export class CreateProfileCommand extends Command.Service<CreateProfileCommand>(
       name: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [SetupTag],
+    invalidates: () => tagsOf(profileWrites),
     mode: "queue",
     success: ProfileSchema,
   }
@@ -1513,7 +1702,7 @@ export class CreateProfileCommand extends Command.Service<CreateProfileCommand>(
             kind,
             name: decodedName,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(profileWrites));
     })
   );
 }
@@ -1651,9 +1840,9 @@ export class ListInvoiceStatusQuery extends Query.Service<ListInvoiceStatusQuery
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: InvoiceStatusSchema,
-    tags: [InvoicesTag],
+    tags: tagsOf(invoiceReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -1661,23 +1850,29 @@ export class ListInvoiceStatusQuery extends Query.Service<ListInvoiceStatusQuery
       const api = yield* PecuniaApi;
 
       return ({ month, profileId }) =>
-        Effect.gen(function* runListInvoiceStatus() {
-          const decodedProfile = yield* Schema.decodeEffect(
-            InvoiceProfileIdSchema
-          )(profileId);
+        cachedRead({
+          key: `ListInvoiceStatus:${profileId}:${month ?? ""}`,
+          load: () =>
+            Effect.gen(function* runListInvoiceStatus() {
+              const decodedProfile = yield* Schema.decodeEffect(
+                InvoiceProfileIdSchema
+              )(profileId);
 
-          const decodedMonth =
-            month === null || month.length === 0
-              ? Option.none()
-              : Option.some(
-                  yield* Schema.decodeEffect(InvoiceMonthSchema)(month)
-                );
+              const decodedMonth =
+                month === null || month.length === 0
+                  ? Option.none()
+                  : Option.some(
+                      yield* Schema.decodeEffect(InvoiceMonthSchema)(month)
+                    );
 
-          return yield* api.listInvoiceStatus({
-            month: decodedMonth,
-            profileId: decodedProfile,
-          });
-        }).pipe(Effect.mapError(toUiError));
+              return yield* api.listInvoiceStatus({
+                month: decodedMonth,
+                profileId: decodedProfile,
+              });
+            }).pipe(Effect.mapError(toUiError)),
+          schema: InvoiceStatusSchema,
+          tags: invoiceReads,
+        });
     })
   );
 }
@@ -1689,9 +1884,9 @@ export class CountInvoiceCoverageQuery extends Query.Service<CountInvoiceCoverag
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: InvoiceCoverageSchema,
-    tags: [InvoicesTag],
+    tags: tagsOf(invoiceReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -1699,10 +1894,18 @@ export class CountInvoiceCoverageQuery extends Query.Service<CountInvoiceCoverag
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) => api.countInvoiceCoverage({ profileId: id })),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `CountInvoiceCoverage:${profileId}`,
+          load: () =>
+            Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) =>
+                api.countInvoiceCoverage({ profileId: id })
+              ),
+              Effect.mapError(toUiError)
+            ),
+          schema: InvoiceCoverageSchema,
+          tags: invoiceReads,
+        });
     })
   );
 }
@@ -1714,9 +1917,9 @@ export class ListInvoiceDocumentsQuery extends Query.Service<ListInvoiceDocument
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: InvoiceDocumentsSchema,
-    tags: [InvoicesTag],
+    tags: tagsOf(invoiceReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -1724,10 +1927,18 @@ export class ListInvoiceDocumentsQuery extends Query.Service<ListInvoiceDocument
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) => api.listInvoiceDocuments({ profileId: id })),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ListInvoiceDocuments:${profileId}`,
+          load: () =>
+            Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) =>
+                api.listInvoiceDocuments({ profileId: id })
+              ),
+              Effect.mapError(toUiError)
+            ),
+          schema: InvoiceDocumentsSchema,
+          tags: invoiceReads,
+        });
     })
   );
 }
@@ -1739,9 +1950,9 @@ export class MatchInvoicesQuery extends Query.Service<MatchInvoicesQuery>()(
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "15 seconds",
+    staleTime: "5 minutes",
     success: MatchProposalsSchema,
-    tags: [InvoicesTag],
+    tags: tagsOf(invoiceReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -1749,10 +1960,16 @@ export class MatchInvoicesQuery extends Query.Service<MatchInvoicesQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) => api.matchInvoices({ profileId: id })),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `MatchInvoices:${profileId}`,
+          load: () =>
+            Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) => api.matchInvoices({ profileId: id })),
+              Effect.mapError(toUiError)
+            ),
+          schema: MatchProposalsSchema,
+          tags: invoiceReads,
+        });
     })
   );
 }
@@ -1764,9 +1981,9 @@ export class ReadArchivePlacesQuery extends Query.Service<ReadArchivePlacesQuery
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    staleTime: "30 seconds",
+    staleTime: "10 minutes",
     success: ArchivePlacesSchema,
-    tags: [InvoicesTag],
+    tags: tagsOf(invoiceReads),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -1774,10 +1991,16 @@ export class ReadArchivePlacesQuery extends Query.Service<ReadArchivePlacesQuery
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
-          Effect.flatMap((id) => api.readArchivePlaces({ profileId: id })),
-          Effect.mapError(toUiError)
-        );
+        cachedRead({
+          key: `ReadArchivePlaces:${profileId}`,
+          load: () =>
+            Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
+              Effect.flatMap((id) => api.readArchivePlaces({ profileId: id })),
+              Effect.mapError(toUiError)
+            ),
+          schema: ArchivePlacesSchema,
+          tags: invoiceReads,
+        });
     })
   );
 }
@@ -1791,7 +2014,7 @@ export class AttachInvoiceCommand extends Command.Service<AttachInvoiceCommand>(
       transactionId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [InvoicesTag],
+    invalidates: () => tagsOf(invoiceWrites),
     mode: "queue",
     success: InvoiceDocumentSchema,
   }
@@ -1819,7 +2042,7 @@ export class AttachInvoiceCommand extends Command.Service<AttachInvoiceCommand>(
             profileId: decodedProfile,
             transactionId: decodedTransaction,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(invoiceWrites));
     })
   );
 }
@@ -1833,7 +2056,7 @@ export class RecordInvoiceExceptionCommand extends Command.Service<RecordInvoice
       transactionId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [InvoicesTag],
+    invalidates: () => tagsOf(invoiceWrites),
     mode: "queue",
     success: InvoiceExceptionSchema,
   }
@@ -1861,7 +2084,7 @@ export class RecordInvoiceExceptionCommand extends Command.Service<RecordInvoice
             reason: decodedReason,
             transactionId: decodedTransaction,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(invoiceWrites));
     })
   );
 }
@@ -1874,7 +2097,7 @@ export class RemoveInvoiceDocumentCommand extends Command.Service<RemoveInvoiceD
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [InvoicesTag],
+    invalidates: () => tagsOf(invoiceWrites),
     mode: "queue",
     success: RemovedInvoiceDocumentSchema,
   }
@@ -1897,7 +2120,7 @@ export class RemoveInvoiceDocumentCommand extends Command.Service<RemoveInvoiceD
             documentId: decodedDocument,
             profileId: decodedProfile,
           });
-        }).pipe(Effect.mapError(toUiError));
+        }).pipe(Effect.mapError(toUiError), afterWrite(invoiceWrites));
     })
   );
 }
@@ -1919,7 +2142,7 @@ export class UploadInvoiceFileCommand extends Command.Service<UploadInvoiceFileC
       transactionId: Schema.NullOr(Schema.String),
     },
     error: PecuniaUiError,
-    invalidates: () => [InvoicesTag],
+    invalidates: () => tagsOf(invoiceWrites),
     mode: "queue",
     success: UploadInvoiceResponseSchema,
   }
@@ -1982,7 +2205,7 @@ export class UploadInvoiceFileCommand extends Command.Service<UploadInvoiceFileC
         return yield* Schema.decodeEffect(
           Schema.fromJsonString(UploadInvoiceResponseSchema)
         )(text).pipe(Effect.mapError(toUiError));
-      })
+      }).pipe(afterWrite(invoiceWrites))
   );
 }
 
@@ -1996,7 +2219,7 @@ export class SetArchivePlaceCommand extends Command.Service<SetArchivePlaceComma
       rootRef: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [InvoicesTag],
+    invalidates: () => tagsOf(invoiceWrites),
     mode: "queue",
     success: ArchivePlaceSchema,
   }
@@ -2013,7 +2236,8 @@ export class SetArchivePlaceCommand extends Command.Service<SetArchivePlaceComma
           rootRef,
         }).pipe(
           Effect.flatMap((request) => api.saveArchivePlace(request)),
-          Effect.mapError(toUiError)
+          Effect.mapError(toUiError),
+          afterWrite(invoiceWrites)
         );
     })
   );
@@ -2043,7 +2267,7 @@ export class SyncDriveArchiveCommand extends Command.Service<SyncDriveArchiveCom
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [InvoicesTag],
+    invalidates: () => tagsOf(invoiceWrites),
     mode: "queue",
     success: SyncDriveArchiveResponseSchema,
   }
@@ -2096,7 +2320,7 @@ export class SyncDriveArchiveCommand extends Command.Service<SyncDriveArchiveCom
       return yield* Schema.decodeEffect(
         Schema.fromJsonString(SyncDriveArchiveResponseSchema)
       )(text).pipe(Effect.mapError(toUiError));
-    })
+    }).pipe(afterWrite(invoiceWrites))
   );
 }
 
@@ -2113,7 +2337,7 @@ export class AutoMatchInvoicesCommand extends Command.Service<AutoMatchInvoicesC
       profileId: Schema.String,
     },
     error: PecuniaUiError,
-    invalidates: () => [InvoicesTag],
+    invalidates: () => tagsOf(invoiceWrites),
     mode: "queue",
     success: AutoMatchInvoicesResponseSchema,
   }
@@ -2153,7 +2377,7 @@ export class AutoMatchInvoicesCommand extends Command.Service<AutoMatchInvoicesC
       return yield* Schema.decodeEffect(
         Schema.fromJsonString(AutoMatchInvoicesResponseSchema)
       )(text).pipe(Effect.mapError(toUiError));
-    })
+    }).pipe(afterWrite(invoiceWrites))
   );
 }
 

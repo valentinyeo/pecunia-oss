@@ -1396,6 +1396,7 @@ export const fixedCostsStyles = stylex.create({
     padding: "0.9rem",
   },
   column: {
+    borderRadius: "10px",
     display: "flex",
     flexDirection: "column",
     gap: "0.45rem",
@@ -1404,6 +1405,12 @@ export const fixedCostsStyles = stylex.create({
       "@media (max-width: 840px)": "auto",
     },
     minWidth: 0,
+    transitionDuration: {
+      default: "180ms",
+      "@media (prefers-reduced-motion: reduce)": "0s",
+    },
+    transitionProperty: "background-color, box-shadow, transform",
+    transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
   },
   columnAmount: {
     fontFamily: fonts.sans,
@@ -1414,11 +1421,14 @@ export const fixedCostsStyles = stylex.create({
     whiteSpace: "nowrap",
   },
   columnDropTarget: {
+    backgroundColor: "rgba(99, 91, 255, 0.08)",
     borderRadius: "10px",
+    boxShadow: workstation.panelShadow,
     outlineColor: pecunia.accent,
     outlineOffset: "3px",
     outlineStyle: "dashed",
     outlineWidth: "2px",
+    transform: "translateY(-2px)",
   },
   columnFoot: {
     borderTopColor: pecunia.rule,
@@ -1555,10 +1565,22 @@ export const fixedCostsStyles = stylex.create({
     fontSize: "0.75rem",
     paddingBlock: "0.3rem",
     paddingInline: "0.7rem",
+    transform: {
+      default: null,
+      ":hover": "scale(1.04)",
+    },
+    transitionDuration: {
+      default: "140ms",
+      "@media (prefers-reduced-motion: reduce)": "0s",
+    },
+    transitionProperty: "background-color, border-color, color, transform",
+    transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
   },
   dropPillOn: {
+    backgroundColor: "rgba(99, 91, 255, 0.14)",
     borderColor: pecunia.accent,
     borderStyle: "solid",
+    transform: "scale(1.04)",
   },
   dropPills: {
     display: "flex",
@@ -1677,6 +1699,12 @@ export const fixedCostsStyles = stylex.create({
     flexDirection: "column-reverse",
     gap: "3px",
     minHeight: 0,
+    transitionDuration: {
+      default: "220ms",
+      "@media (prefers-reduced-motion: reduce)": "0s",
+    },
+    transitionProperty: "height",
+    transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
     width: "100%",
   },
   summary: {
@@ -1758,6 +1786,12 @@ export const fixedCostsStyles = stylex.create({
     paddingInline: "0.55rem",
     textAlign: "start",
     touchAction: "manipulation",
+    transitionDuration: {
+      default: "160ms",
+      "@media (prefers-reduced-motion: reduce)": "0s",
+    },
+    transitionProperty: "transform, opacity, filter, box-shadow",
+    transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
     userSelect: "none",
     width: "100%",
   },
@@ -1775,6 +1809,21 @@ export const fixedCostsStyles = stylex.create({
       default: 0,
       "@media (max-width: 840px)": "0.35rem",
     },
+  },
+  vendorDragging: {
+    cursor: "grabbing",
+    opacity: 0.42,
+    transform: "scale(0.97)",
+  },
+  vendorGrab: {
+    cursor: {
+      default: "grab",
+      ":active": "grabbing",
+    },
+  },
+  vendorJustMoved: {
+    boxShadow: "inset 0 0 0 2px rgba(255, 255, 255, 0.92)",
+    transform: "scale(1.01)",
   },
   vendorName: {
     fontWeight: 600,
