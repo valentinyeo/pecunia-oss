@@ -543,6 +543,8 @@ export const pecuniaUiStyles = stylex.create({
     display: "flex",
     flexWrap: "wrap",
     gap: "0.5rem",
+    maxWidth: "100%",
+    minWidth: 0,
   },
   badge: {
     borderColor: pecunia.rule,
