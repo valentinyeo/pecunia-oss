@@ -14,7 +14,7 @@ import {
   uncategorisedOf,
 } from "./categories.js";
 import { controlRoomOf, entityOf } from "./control-room.js";
-import type { EntityBook, EntitySummary } from "./control-room.js";
+import type { EntitySummary } from "./control-room.js";
 import {
   endOfMonth,
   monthBound,
@@ -73,10 +73,17 @@ import { CategoryReferenceSchema } from "./model.js";
 import { minorOrOverflow } from "./money.js";
 import type { ReadScope } from "./scope.js";
 import { ReportSource } from "./source.js";
+import type { EntityComplianceSnapshot } from "./source.js";
+import type { MerchantAliasRule } from "./vendor-canonical.js";
 
 export const RECENT_PAYMENT_LIMIT = 5;
 
 const REPEAT_PAYMENT_LIMIT = 5;
+
+type ComplianceRead = Effect.Effect<
+  Option.Option<EntityComplianceSnapshot>,
+  ReportSourceError
+>;
 
 const periodOf = (choice: PeriodChoice, today: DateOnly): Period => ({
   bound: resolvePeriod(choice, today),
@@ -112,6 +119,9 @@ const summaryMonthsOf = (bound: Bound): readonly YearMonth[] =>
 
 const byMonth = (flows: readonly Flow[], month: YearMonth): readonly Flow[] =>
   flows.filter((flow) => monthOfDate(flow.transaction.valueDate) === month);
+
+const payeeNamesOf = (payees: readonly Payee[]) =>
+  new Map<string, string>(payees.map((payee: Payee) => [payee.id, payee.name]));
 
 export class ReportService extends Context.Service<
   ReportService,
@@ -170,33 +180,93 @@ export class ReportService extends Context.Service<
   make: Effect.gen(function* makeReportService() {
     const source = yield* ReportSource;
 
-    const load = Effect.fn("ReportService.load")(function* load(
+    const ledgerOf = Effect.fn("ReportService.ledger")(function* ledgerOf(
       scope: ReadScope
     ) {
-      const currency = yield* source.baseCurrency(scope.profileId);
-      const categories = yield* source.categories(scope.profileId);
-      const transactions = yield* source.transactions(scope.profileId);
-      const payees = yield* source.payees(scope.profileId);
-      const accounts = yield* source.accounts(scope.profileId);
-      const obligations = yield* source.obligations(scope.profileId);
-      const today = yield* source.today(scope.profileId);
-      const flows = yield* flowsOf(transactions, currency);
-      const tree = yield* categoryTreeOf(categories);
-      const names = namesOf(categories);
-
-      const payeeNames = new Map<string, string>(
-        payees.map((payee: Payee) => [payee.id, payee.name])
+      const tables = yield* Effect.all(
+        {
+          currency: source.baseCurrency(scope.profileId),
+          transactions: source.transactions(scope.profileId),
+        },
+        { concurrency: "unbounded" }
       );
 
+      const flows = yield* flowsOf(tables.transactions, tables.currency);
+
+      return { currency: tables.currency, flows };
+    });
+
+    const categorisedOf = Effect.fn("ReportService.categorised")(
+      function* categorisedOf(scope: ReadScope) {
+        const tables = yield* Effect.all(
+          {
+            categories: source.categories(scope.profileId),
+            currency: source.baseCurrency(scope.profileId),
+            today: source.today(scope.profileId),
+            transactions: source.transactions(scope.profileId),
+          },
+          { concurrency: "unbounded" }
+        );
+
+        const flows = yield* flowsOf(tables.transactions, tables.currency);
+        const tree = yield* categoryTreeOf(tables.categories);
+
+        return {
+          categories: tables.categories,
+          currency: tables.currency,
+          flows,
+          today: tables.today,
+          tree,
+        };
+      }
+    );
+
+    const clientsOf = Effect.fn("ReportService.clients")(function* clientsOf(
+      scope: ReadScope
+    ) {
+      const tables = yield* Effect.all(
+        {
+          currency: source.baseCurrency(scope.profileId),
+          payees: source.payees(scope.profileId),
+          today: source.today(scope.profileId),
+          transactions: source.transactions(scope.profileId),
+        },
+        { concurrency: "unbounded" }
+      );
+
+      const flows = yield* flowsOf(tables.transactions, tables.currency);
+
       return {
-        accounts,
-        categories,
-        currency,
+        currency: tables.currency,
         flows,
-        names,
-        obligations,
-        payees: payeeNames,
-        today,
+        payees: payeeNamesOf(tables.payees),
+        today: tables.today,
+      };
+    });
+
+    const bookOf = Effect.fn("ReportService.book")(function* bookOf(
+      scope: ReadScope
+    ) {
+      const tables = yield* Effect.all(
+        {
+          categories: source.categories(scope.profileId),
+          currency: source.baseCurrency(scope.profileId),
+          payees: source.payees(scope.profileId),
+          today: source.today(scope.profileId),
+          transactions: source.transactions(scope.profileId),
+        },
+        { concurrency: "unbounded" }
+      );
+
+      const flows = yield* flowsOf(tables.transactions, tables.currency);
+      const tree = yield* categoryTreeOf(tables.categories);
+
+      return {
+        currency: tables.currency,
+        flows,
+        names: namesOf(tables.categories),
+        payees: payeeNamesOf(tables.payees),
+        today: tables.today,
         tree,
       };
     });
@@ -204,11 +274,24 @@ export class ReportService extends Context.Service<
     const ratesOf = (scope: ReadScope): RateLookup =>
       source.rates(scope.profileId);
 
+    const complianceOf = (scope: ReadScope): ComplianceRead =>
+      source.compliance === undefined
+        ? Effect.succeed(Option.none())
+        : source.compliance(scope.profileId).pipe(Effect.map(Option.some));
+
     const dashboard = Effect.fn("ReportService.dashboard")(function* dashboard(
       scope: ReadScope,
       choice: PeriodChoice
     ) {
-      const book = yield* load(scope);
+      const [book, accountBalances, obligations] = yield* Effect.all(
+        [
+          bookOf(scope),
+          source.accounts(scope.profileId),
+          source.obligations(scope.profileId),
+        ],
+        { concurrency: "unbounded" }
+      );
+
       const period = periodOf(choice, book.today);
       const flows = flowsIn(book.flows, period.bound);
       const totals = yield* totalsOf(flows, book.currency);
@@ -226,7 +309,7 @@ export class ReportService extends Context.Service<
 
       return {
         balance: yield* totalBalanceOf(
-          book.accounts,
+          accountBalances,
           book.currency,
           ratesOf(scope)
         ),
@@ -238,37 +321,39 @@ export class ReportService extends Context.Service<
           RECENT_PAYMENT_LIMIT
         ),
         spendByCurrency: yield* spendByCurrency(flows),
-        taxOwed: yield* taxOwedOf(
-          book.obligations,
-          book.currency,
-          ratesOf(scope)
-        ),
+        taxOwed: yield* taxOwedOf(obligations, book.currency, ratesOf(scope)),
         totals,
       };
     });
 
     const entityBookOf = Effect.fn("ReportService.entityBook")(
       function* entityBookOf(scope: ReadScope) {
-        const book = yield* load(scope);
-
-        const compliance =
-          source.compliance === undefined
-            ? undefined
-            : yield* source.compliance(scope.profileId);
+        const tables = yield* Effect.all(
+          {
+            accounts: source.accounts(scope.profileId),
+            book: bookOf(scope),
+            charges: source.recurring(scope.profileId),
+            compliance: complianceOf(scope),
+            holdings: source.holdings(scope.profileId),
+            obligations: source.obligations(scope.profileId),
+            profile: source.profile(scope.profileId),
+          },
+          { concurrency: "unbounded" }
+        );
 
         return {
-          accounts: book.accounts,
-          charges: yield* source.recurring(scope.profileId),
-          compliance,
-          currency: book.currency,
-          flows: book.flows,
-          holdings: yield* source.holdings(scope.profileId),
-          obligations: book.obligations,
-          profile: yield* source.profile(scope.profileId),
+          accounts: tables.accounts,
+          charges: tables.charges,
+          compliance: Option.getOrUndefined(tables.compliance),
+          currency: tables.book.currency,
+          flows: tables.book.flows,
+          holdings: tables.holdings,
+          obligations: tables.obligations,
+          profile: tables.profile,
           profileId: scope.profileId,
           rates: ratesOf(scope),
-          today: book.today,
-          tree: book.tree,
+          today: tables.book.today,
+          tree: tables.book.tree,
         };
       }
     );
@@ -278,11 +363,9 @@ export class ReportService extends Context.Service<
         scopes: readonly ReadScope[],
         choice: PeriodChoice
       ) {
-        const books: EntityBook[] = [];
-
-        for (const scope of scopes) {
-          books.push(yield* entityBookOf(scope));
-        }
+        const books = yield* Effect.forEach(scopes, entityBookOf, {
+          concurrency: "unbounded",
+        });
 
         const [first] = books;
 
@@ -315,7 +398,7 @@ export class ReportService extends Context.Service<
 
     const categoryReport = Effect.fn("ReportService.categoryReport")(
       function* categoryReport(scope: ReadScope, choice: PeriodChoice) {
-        const book = yield* load(scope);
+        const book = yield* categorisedOf(scope);
         const period = periodOf(choice, book.today);
         const flows = flowsIn(book.flows, period.bound);
 
@@ -336,7 +419,7 @@ export class ReportService extends Context.Service<
       scope: ReadScope,
       choice: PeriodChoice
     ) {
-      const book = yield* load(scope);
+      const book = yield* categorisedOf(scope);
       const period = periodOf(choice, book.today);
       const flows = flowsIn(book.flows, period.bound);
       const months = monthsOfPeriod(period.bound, flows);
@@ -355,7 +438,7 @@ export class ReportService extends Context.Service<
       choice: PeriodChoice,
       client: Option.Option<PayeeId>
     ) {
-      const book = yield* load(scope);
+      const book = yield* clientsOf(scope);
       const period = periodOf(choice, book.today);
       const flows = flowsIn(book.flows, period.bound);
       const months = monthsOfPeriod(period.bound, flows);
@@ -375,7 +458,7 @@ export class ReportService extends Context.Service<
         choice: PeriodChoice,
         categoryId: CategoryId
       ) {
-        const book = yield* load(scope);
+        const book = yield* bookOf(scope);
         const category = book.tree.byId.get(categoryId);
 
         if (category === undefined) {
@@ -414,7 +497,7 @@ export class ReportService extends Context.Service<
 
     const monthReport = Effect.fn("ReportService.monthReport")(
       function* monthReport(scope: ReadScope, month: YearMonth) {
-        const book = yield* load(scope);
+        const book = yield* bookOf(scope);
         const flows = flowsIn(book.flows, monthBound(month));
 
         return {
@@ -436,14 +519,14 @@ export class ReportService extends Context.Service<
     const months = Effect.fn("ReportService.months")(function* months(
       scope: ReadScope
     ) {
-      const book = yield* load(scope);
+      const book = yield* ledgerOf(scope);
 
       return { months: monthsHeld(book.flows) };
     });
 
     const spendingSummary = Effect.fn("ReportService.spendingSummary")(
       function* spendingSummary(scope: ReadScope, bound: Bound) {
-        const book = yield* load(scope);
+        const book = yield* categorisedOf(scope);
         const flows = flowsIn(book.flows, bound);
         const totals = yield* totalsOf(flows, book.currency);
 
@@ -458,7 +541,7 @@ export class ReportService extends Context.Service<
 
     const incomeSummary = Effect.fn("ReportService.incomeSummary")(
       function* incomeSummary(scope: ReadScope, bound: Bound) {
-        const book = yield* load(scope);
+        const book = yield* clientsOf(scope);
         const flows = flowsIn(book.flows, bound);
         const totals = yield* totalsOf(flows, book.currency);
 
@@ -479,13 +562,16 @@ export class ReportService extends Context.Service<
 
     const fixedCosts = Effect.fn("ReportService.fixedCosts")(
       function* fixedCosts(scope: ReadScope, window: FixedCostsWindow) {
-        const book = yield* load(scope);
-        const charges = yield* source.recurring(scope.profileId);
-
-        const merchantAliases =
-          source.merchantAliases === undefined
-            ? []
-            : yield* source.merchantAliases(scope.profileId);
+        const [book, charges, merchantAliases] = yield* Effect.all(
+          [
+            bookOf(scope),
+            source.recurring(scope.profileId),
+            source.merchantAliases === undefined
+              ? Effect.succeed<readonly MerchantAliasRule[]>([])
+              : source.merchantAliases(scope.profileId),
+          ],
+          { concurrency: "unbounded" }
+        );
 
         return yield* fixedCostsOf({
           allFlows: book.flows,
@@ -502,7 +588,7 @@ export class ReportService extends Context.Service<
 
     const monthlyTotals = Effect.fn("ReportService.monthlyTotals")(
       function* monthlyTotals(scope: ReadScope, bound: Bound) {
-        const book = yield* load(scope);
+        const book = yield* ledgerOf(scope);
         const flows = flowsIn(book.flows, bound);
         const periodMonths = monthsOfPeriod(bound, flows);
 

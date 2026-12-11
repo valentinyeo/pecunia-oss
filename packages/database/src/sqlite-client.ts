@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, pipe, Schema } from "effect";
+import { Context, Effect, Layer, Result, Schema } from "effect";
 
 import { SqliteClientError } from "./sqlite-client-error.js";
 
@@ -89,22 +89,29 @@ const decodeRows = <Row>(
   rows: readonly object[],
   rowSchema: Schema.Decoder<Row>
 ): Effect.Effect<readonly Row[], SqliteClientError> =>
-  pipe(
-    rows,
-    Effect.forEach((row) =>
-      // @effect-diagnostics-next-line preferTypedSchemaDecoder:off -- Raw driver rows are plain objects validated against rowSchema at the SQLite boundary.
-      Schema.decodeUnknownEffect(rowSchema)(row).pipe(
-        Effect.mapError(
-          (cause) =>
-            new SqliteClientError({
-              cause,
-              operation: "query",
-              sql,
-            })
-        )
-      )
-    )
-  );
+  Effect.suspend(() => {
+    const decodeRow = Schema.decodeUnknownResult(rowSchema);
+
+    const decoded: Row[] = [];
+
+    for (const row of rows) {
+      const result = decodeRow(row);
+
+      if (Result.isFailure(result)) {
+        return Effect.fail(
+          new SqliteClientError({
+            cause: result.failure,
+            operation: "query",
+            sql,
+          })
+        );
+      }
+
+      decoded.push(result.success);
+    }
+
+    return Effect.succeed(decoded);
+  });
 
 export const d1SqliteClientLayer = (database: D1DatabaseLike) =>
   Layer.succeed(

@@ -37,6 +37,7 @@ export const rpcProjection = toRpc(pecuniaRpcCapabilities);
 export interface PecuniaHandlerOptions extends D1ReportSourceOptions {
   readonly access?: AccessSettings;
   readonly httpClientLayer?: typeof FetchHttpClient.layer;
+  readonly jwksCacheLayer?: Layer.Layer<JwksCache>;
 }
 
 const MemberRowSchema = Schema.Struct({
@@ -207,9 +208,11 @@ const buildSharedServicesLayer = (
   flagsLayer: Layer.Layer<Flags>,
   options?: PecuniaHandlerOptions
 ) => {
-  const jwksLayer = JwksCache.layer.pipe(
-    Layer.provide(options?.httpClientLayer ?? FetchHttpClient.layer)
-  );
+  const jwksLayer =
+    options?.jwksCacheLayer ??
+    JwksCache.layer.pipe(
+      Layer.provide(options?.httpClientLayer ?? FetchHttpClient.layer)
+    );
 
   return pecuniaServicesLayer(options).pipe(
     Layer.provideMerge(Layer.mergeAll(sqliteLayer, flagsLayer, jwksLayer))

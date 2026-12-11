@@ -81,14 +81,18 @@ const storeFailed =
         "Check that the D1 migrations are applied and the database binding is reachable, then retry.",
     });
 
+const decodeAmount = Schema.decodeResult(AmountSchema);
+
 const toBankLine = (
   row: TransactionRow
 ): Effect.Effect<BankLine, BankLineStoreError> =>
   Effect.gen(function* decodeLine() {
-    const amount = yield* Schema.decodeEffect(AmountSchema)({
-      currency: row.source_currency,
-      minor: row.source_minor,
-    }).pipe(
+    const amount = yield* Effect.fromResult(
+      decodeAmount({
+        currency: row.source_currency,
+        minor: row.source_minor,
+      })
+    ).pipe(
       Effect.mapError(
         (cause) =>
           new BankLineStoreError({
@@ -99,10 +103,12 @@ const toBankLine = (
       )
     );
 
-    const baseAmount = yield* Schema.decodeEffect(AmountSchema)({
-      currency: row.base_currency,
-      minor: row.base_minor,
-    }).pipe(
+    const baseAmount = yield* Effect.fromResult(
+      decodeAmount({
+        currency: row.base_currency,
+        minor: row.base_minor,
+      })
+    ).pipe(
       Effect.mapError(
         (cause) =>
           new BankLineStoreError({
@@ -441,7 +447,7 @@ export const d1BankLineStoreLayer = Layer.effect(
     const studio = Effect.fn("D1BankLineStore.studio")(function* studio(
       profileId: ProfileId
     ) {
-      const storedCategories = yield* client
+      const categoryQuery = client
         .query(
           "SELECT id, profile_id, name, parent_id, color, spending_type, created_at, archived_at FROM categories WHERE profile_id = ?",
           [profileId],
@@ -449,11 +455,11 @@ export const d1BankLineStoreLayer = Layer.effect(
         )
         .pipe(Effect.mapError(storeFailed("read categories")));
 
-      const storedRules = yield* client
+      const ruleQuery = client
         .query(studioRuleQuery, [profileId], StoredRuleSchema)
         .pipe(Effect.mapError(storeFailed("read rules")));
 
-      const storedPayees = yield* client
+      const payeeQuery = client
         .query(
           "SELECT id, profile_id, name, normalized_name, created_at FROM payees WHERE profile_id = ?",
           [profileId],
@@ -461,7 +467,7 @@ export const d1BankLineStoreLayer = Layer.effect(
         )
         .pipe(Effect.mapError(storeFailed("read payees")));
 
-      const storedAliases = yield* client
+      const aliasQuery = client
         .query(
           "SELECT id, profile_id, payee_id, match_type, pattern, created_at FROM merchant_aliases WHERE profile_id = ?",
           [profileId],
@@ -469,14 +475,25 @@ export const d1BankLineStoreLayer = Layer.effect(
         )
         .pipe(Effect.mapError(storeFailed("read merchant aliases")));
 
-      const storedLines = yield* client
+      const lineQuery = client
         .query(studioLineQuery, [profileId], StoredStudioLineSchema)
         .pipe(Effect.mapError(storeFailed("read bank lines")));
+
+      const stored = yield* Effect.all(
+        {
+          aliases: aliasQuery,
+          categories: categoryQuery,
+          lines: lineQuery,
+          payees: payeeQuery,
+          rules: ruleQuery,
+        },
+        { concurrency: "unbounded" }
+      );
 
       const aliases = yield* decodeStudioRows(
         Schema.Array(AliasRowSchema),
         "merchant_aliases",
-        storedAliases.map((row) => ({
+        stored.aliases.map((row) => ({
           createdAt: row.created_at,
           id: row.id,
           matchType: row.match_type,
@@ -489,7 +506,7 @@ export const d1BankLineStoreLayer = Layer.effect(
       const studioCategories = yield* decodeStudioRows(
         Schema.Array(CategoryRowSchema),
         "categories",
-        storedCategories.map((row) => ({
+        stored.categories.map((row) => ({
           archived: row.archived_at !== null,
           color: row.color,
           createdAt: row.created_at,
@@ -504,7 +521,7 @@ export const d1BankLineStoreLayer = Layer.effect(
       const studioLines = yield* decodeStudioRows(
         Schema.Array(StudioLineSchema),
         "transactions",
-        storedLines.map((row) => ({
+        stored.lines.map((row) => ({
           amount: { currency: row.source_currency, minor: row.source_minor },
           appliedRuleId: row.applied_rule_id,
           baseAmount: { currency: row.base_currency, minor: row.base_minor },
@@ -528,7 +545,7 @@ export const d1BankLineStoreLayer = Layer.effect(
       const payees = yield* decodeStudioRows(
         Schema.Array(PayeeRowSchema),
         "payees",
-        storedPayees.map((row) => ({
+        stored.payees.map((row) => ({
           createdAt: row.created_at,
           id: row.id,
           name: row.name,
@@ -540,7 +557,7 @@ export const d1BankLineStoreLayer = Layer.effect(
       const rules = yield* decodeStudioRows(
         Schema.Array(RuleRowSchema),
         "rules",
-        storedRules.map((row) => ({
+        stored.rules.map((row) => ({
           categoryId: row.category_id,
           clientPayeeId: row.client_payee_id,
           counterpartProfileId: row.counterpart_profile_id,

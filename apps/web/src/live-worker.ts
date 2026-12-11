@@ -1,4 +1,10 @@
-import { JwksCache, verifyAccess } from "@pecunia/access";
+import {
+  JsonWebKeySetSchema,
+  JwksCache,
+  Unauthenticated,
+  verifyAccess,
+} from "@pecunia/access";
+import type { AccessClaims, JsonWebKey } from "@pecunia/access";
 import { JEV_MODEL } from "@pecunia/ai-sorting";
 import type { OpenRouterConfig } from "@pecunia/ai-sorting";
 import { pecuniaRpcWebHandler } from "@pecunia/api/rpc-handler";
@@ -41,7 +47,12 @@ import {
   Schema,
 } from "effect";
 import { Base64, Hex } from "effect/encoding";
-import { FetchHttpClient } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
 import { categorizePendingInD1 } from "./live-categorize.js";
 import type { CategorizeD1Summary } from "./live-categorize.js";
@@ -191,6 +202,227 @@ const rewriteBrowserRpc = (request: Request): Request => {
 
   return new Request(new Request(url, request), { headers });
 };
+
+const JWKS_LIFETIME_MILLIS = 60 * 60 * 1000;
+
+const JWKS_REFRESH_INTERVAL_MILLIS = 60 * 1000;
+
+interface CachedJwksEntry {
+  readonly fetchedAt: number;
+  readonly keys: readonly JsonWebKey[];
+}
+
+const jwksStore = new Map<string, CachedJwksEntry>();
+
+const jwksReusable = (
+  entry: CachedJwksEntry,
+  now: number,
+  forceRefresh: boolean
+): boolean => {
+  const age = now - entry.fetchedAt;
+
+  return (
+    age < JWKS_LIFETIME_MILLIS &&
+    (!forceRefresh || age < JWKS_REFRESH_INTERVAL_MILLIS)
+  );
+};
+
+const keyFetchFailed = (message: string) =>
+  new Unauthenticated({ message, reason: "key" });
+
+const sharedJwksCacheLayer = Layer.effect(
+  JwksCache,
+  Effect.gen(function* makeSharedJwksCache() {
+    const client = yield* HttpClient.HttpClient;
+
+    const fetchKeys = Effect.fn("JwksCache.fetchKeys")(function* fetchKeys(
+      url: string
+    ) {
+      const keySet = yield* client.execute(HttpClientRequest.get(url)).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(JsonWebKeySetSchema)),
+        Effect.mapError(() =>
+          keyFetchFailed("The Access signing keys could not be read")
+        )
+      );
+
+      if (keySet.keys.length === 0) {
+        return yield* keyFetchFailed("The Access signing key set is empty");
+      }
+
+      return keySet.keys;
+    });
+
+    const keysFor = Effect.fn("JwksCache.keysFor")(function* keysFor(
+      url: string,
+      forceRefresh: boolean
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      const current = jwksStore.get(url);
+
+      if (current !== undefined && jwksReusable(current, now, forceRefresh)) {
+        return current.keys;
+      }
+
+      const keys = yield* fetchKeys(url);
+
+      jwksStore.set(url, { fetchedAt: now, keys });
+
+      return keys;
+    });
+
+    return { keysFor } as const;
+  })
+).pipe(Layer.provide(FetchHttpClient.layer));
+
+const READ_RPC_TAGS = new Set([
+  "readSetup",
+  "readDashboard",
+  "readControlRoom",
+  "readCategories",
+  "readSpending",
+  "readFixedCosts",
+  "readCategoryPayments",
+  "readIncome",
+  "listMonths",
+  "readMonth",
+  "readInvestmentPortfolio",
+  "listImportTargets",
+  "listBankLines",
+  "listSubscriptions",
+  "readCategorizationStudio",
+  "listInvoiceStatus",
+  "countInvoiceCoverage",
+  "listInvoiceDocuments",
+  "matchInvoices",
+  "readArchivePlaces",
+]);
+
+const READ_RPC_CACHE_TTL_MILLIS = 60_000;
+
+const READ_RPC_CACHE_LIMIT = 128;
+
+interface CachedRpcResponse {
+  readonly contentType: string;
+  readonly storedAt: number;
+  readonly tail: string;
+}
+
+const readRpcCache = new Map<string, CachedRpcResponse>();
+
+const readRpcWrites = { count: 0 };
+
+const invalidateReadRpcCache = (): void => {
+  readRpcWrites.count += 1;
+  readRpcCache.clear();
+};
+
+const clearReadRpcCache = Effect.sync(invalidateReadRpcCache);
+
+const RpcEnvelopeSchema = Schema.Struct({
+  _tag: Schema.Literal("Request"),
+  id: Schema.String,
+  payload: Schema.Unknown,
+  tag: Schema.String,
+});
+
+type RpcEnvelope = typeof RpcEnvelopeSchema.Type;
+
+const decodeRpcBatch = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Array(RpcEnvelopeSchema))
+);
+
+const decodeRpcSingle = Schema.decodeOption(
+  Schema.fromJsonString(RpcEnvelopeSchema)
+);
+
+interface ParsedReadRequest {
+  readonly cachePayload: string;
+  readonly requestId: string;
+  readonly tag: string;
+}
+
+const readRequestFrom = (
+  envelope: RpcEnvelope
+): Option.Option<ParsedReadRequest> => {
+  if (!READ_RPC_TAGS.has(envelope.tag)) {
+    return Option.none();
+  }
+
+  return Option.some({
+    cachePayload: JSON.stringify(envelope.payload) ?? "null",
+    requestId: envelope.id,
+    tag: envelope.tag,
+  });
+};
+
+const parseReadRequest = (bodyText: string): Option.Option<ParsedReadRequest> =>
+  Option.match(decodeRpcBatch(bodyText), {
+    onNone: () => Option.flatMap(decodeRpcSingle(bodyText), readRequestFrom),
+    onSome: (messages) => {
+      if (messages.length !== 1) {
+        return Option.none();
+      }
+
+      const [first] = messages;
+
+      return first === undefined ? Option.none() : readRequestFrom(first);
+    },
+  });
+
+const rpcResponsePrefix = (requestId: string): string =>
+  `[{"_tag":"Exit","requestId":${JSON.stringify(requestId)},`;
+
+const extractSuccessTail = (
+  responseText: string,
+  requestId: string
+): Option.Option<string> => {
+  const prefix = rpcResponsePrefix(requestId);
+
+  if (
+    !responseText.startsWith(prefix) ||
+    !responseText.includes(',"exit":{"_tag":"Success",') ||
+    responseText.includes('"_tag":"Failure"')
+  ) {
+    return Option.none();
+  }
+
+  return Option.some(responseText.slice(prefix.length));
+};
+
+const isFresh = (entry: CachedRpcResponse, now: number): boolean =>
+  now - entry.storedAt < READ_RPC_CACHE_TTL_MILLIS;
+
+const storeRpcResponse = (cacheKey: string, entry: CachedRpcResponse): void => {
+  readRpcCache.delete(cacheKey);
+
+  if (readRpcCache.size >= READ_RPC_CACHE_LIMIT) {
+    const oldest = readRpcCache.keys().next();
+
+    if (oldest.done !== true) {
+      readRpcCache.delete(oldest.value);
+    }
+  }
+
+  readRpcCache.set(cacheKey, entry);
+};
+
+const rpcCacheResponse = (
+  entry: CachedRpcResponse,
+  requestId: string,
+  outcome: "HIT" | "MISS"
+): Response =>
+  new Response(`${rpcResponsePrefix(requestId)}${entry.tail}`, {
+    headers: { "Content-Type": entry.contentType, "X-Pecunia-Cache": outcome },
+    status: 200,
+  });
+
+const identityKeyOf = (claims: AccessClaims): string =>
+  Match.value(claims).pipe(
+    Match.tag("Person", (person) => `person:${person.email}`),
+    Match.tag("ServiceToken", (service) => `service:${service.clientId}`),
+    Match.exhaustive
+  );
 
 const wiseTokenOf = (bindings: LiveBindings): string | undefined => {
   const token = bindings.WISE_API_TOKEN?.trim() ?? "";
@@ -565,12 +797,8 @@ const accessRefusal = (
 
     const settings = accessSettingsOf(bindings);
 
-    const jwksLayer = JwksCache.layer.pipe(
-      Layer.provide(FetchHttpClient.layer)
-    );
-
     const verified = yield* verifyAccess(accessToken, settings).pipe(
-      Effect.provide(jwksLayer),
+      Effect.provide(sharedJwksCacheLayer),
       Effect.result
     );
 
@@ -584,6 +812,112 @@ const accessRefusal = (
     }
 
     return Option.none();
+  });
+
+const callerIdentityOf = (
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Option.Option<string>> =>
+  Effect.gen(function* identifyCaller() {
+    const accessToken = extractAccessToken(request);
+
+    if (accessToken === undefined) {
+      return Option.none();
+    }
+
+    const settings = accessSettingsOf(bindings);
+
+    const verified = yield* verifyAccess(accessToken, settings).pipe(
+      Effect.provide(sharedJwksCacheLayer),
+      Effect.result
+    );
+
+    if (Result.isFailure(verified)) {
+      return Option.none();
+    }
+
+    return Option.some(identityKeyOf(verified.success));
+  });
+
+const runRpcRequest = (
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> =>
+  Effect.acquireUseRelease(
+    Effect.sync(() =>
+      pecuniaRpcWebHandler(
+        d1SqliteClientLayer(bindings.DB),
+        Flags.defaults(eventFlags),
+        {
+          access: accessSettingsOf(bindings),
+          jwksCacheLayer: sharedJwksCacheLayer,
+        }
+      )
+    ),
+    (rpc) => Effect.promise(() => rpc.handler(rewriteBrowserRpc(request))),
+    (rpc) => Effect.promise(() => rpc.dispose())
+  );
+
+const answerRpc = (
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> =>
+  Effect.gen(function* answerBrowserRpc() {
+    const bodyText = yield* Effect.promise(() => request.clone().text());
+    const parsedRead = parseReadRequest(bodyText);
+
+    if (Option.isNone(parsedRead)) {
+      yield* clearReadRpcCache;
+
+      return yield* runRpcRequest(request, bindings).pipe(
+        Effect.ensuring(clearReadRpcCache)
+      );
+    }
+
+    const identity = yield* callerIdentityOf(request, bindings);
+
+    if (Option.isNone(identity)) {
+      return yield* runRpcRequest(request, bindings);
+    }
+
+    const readRequest = parsedRead.value;
+
+    const cacheKey = `${identity.value}\0${readRequest.tag}\0${readRequest.cachePayload}`;
+
+    const now = yield* Clock.currentTimeMillis;
+    const cached = readRpcCache.get(cacheKey);
+
+    if (cached !== undefined && isFresh(cached, now)) {
+      return rpcCacheResponse(cached, readRequest.requestId, "HIT");
+    }
+
+    const writesBefore = readRpcWrites.count;
+    const response = yield* runRpcRequest(request, bindings);
+    const responseText = yield* Effect.promise(() => response.clone().text());
+
+    if (response.status !== 200) {
+      return response;
+    }
+
+    const tail = extractSuccessTail(responseText, readRequest.requestId);
+
+    if (Option.isNone(tail)) {
+      return response;
+    }
+
+    const entry = {
+      contentType: response.headers.get("content-type") ?? "application/json",
+      storedAt: now,
+      tail: tail.value,
+    };
+
+    if (readRpcWrites.count === writesBefore) {
+      yield* Effect.sync(() => {
+        storeRpcResponse(cacheKey, entry);
+      });
+    }
+
+    return rpcCacheResponse(entry, readRequest.requestId, "MISS");
   });
 
 const syncWiseResponse = (
@@ -1311,7 +1645,8 @@ const scheduledWiseSync = (bindings: LiveBindings, wiseToken: string) =>
         Effect.logInfo("Scheduled Wise sync finished", summary.totalInserted),
     }),
     Effect.exit,
-    Effect.asVoid
+    Effect.asVoid,
+    Effect.ensuring(clearReadRpcCache)
   );
 
 const scheduledPriceSync = (bindings: LiveBindings) =>
@@ -1323,7 +1658,8 @@ const scheduledPriceSync = (bindings: LiveBindings) =>
         Effect.logInfo("Scheduled price refresh finished", summary.updated),
     }),
     Effect.exit,
-    Effect.asVoid
+    Effect.asVoid,
+    Effect.ensuring(clearReadRpcCache)
   );
 
 const scheduledDriveMirror = (
@@ -1339,7 +1675,8 @@ const scheduledDriveMirror = (
         Effect.logInfo("Scheduled Drive mirror finished", summary.archived),
     }),
     Effect.exit,
-    Effect.asVoid
+    Effect.asVoid,
+    Effect.ensuring(clearReadRpcCache)
   );
 
 const scheduledCategorize = (
@@ -1354,7 +1691,8 @@ const scheduledCategorize = (
         Effect.logInfo("Scheduled Jev sort finished", summary.totalCategorized),
     }),
     Effect.exit,
-    Effect.asVoid
+    Effect.asVoid,
+    Effect.ensuring(clearReadRpcCache)
   );
 
 const scheduledBankWork = (bindings: LiveBindings): Effect.Effect<void> =>
@@ -1425,29 +1763,23 @@ export default {
     }
 
     if (url.pathname === "/app/rpc" || url.pathname.startsWith("/app/rpc/")) {
-      const rpc = pecuniaRpcWebHandler(
-        d1SqliteClientLayer(bindings.DB),
-        Flags.defaults(eventFlags),
-        { access: accessSettingsOf(bindings) }
-      );
-
-      try {
-        return await rpc.handler(rewriteBrowserRpc(request));
-      } finally {
-        await rpc.dispose();
-      }
+      return await Effect.runPromise(answerRpc(request, bindings));
     }
 
     if (request.method === "POST") {
       const syncEffect = routePostSync(url.pathname, request, bindings);
 
       if (syncEffect !== null) {
-        return await Effect.runPromise(syncEffect);
+        return await Effect.runPromise(
+          syncEffect.pipe(Effect.ensuring(clearReadRpcCache))
+        );
       }
 
       if (url.pathname === "/app/invoices/upload") {
         return await Effect.runPromise(
-          invoiceUploadResponse(request, bindings)
+          invoiceUploadResponse(request, bindings).pipe(
+            Effect.ensuring(clearReadRpcCache)
+          )
         );
       }
     }
@@ -1460,7 +1792,21 @@ export default {
       );
     }
 
-    return await bindings.ASSETS.fetch(request);
+    const assetResponse = await bindings.ASSETS.fetch(request);
+
+    if (url.pathname.startsWith("/assets/") && assetResponse.status === 200) {
+      const headers = new Headers(assetResponse.headers);
+
+      headers.set("Cache-Control", "public, max-age=31536000, immutable");
+
+      return new Response(assetResponse.body, {
+        headers,
+        status: assetResponse.status,
+        statusText: assetResponse.statusText,
+      });
+    }
+
+    return assetResponse;
   },
 
   scheduled(

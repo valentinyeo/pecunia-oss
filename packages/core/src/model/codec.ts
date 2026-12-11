@@ -1128,18 +1128,20 @@ export function codec<S extends Codec>(
     typeof nameOrSchema === "string" ? maybeSchema : nameOrSchema
   )!;
 
+  const decodeSchema = Schema.decodeUnknownResult(schema, strictOptions);
+
+  const encodeSchema = Schema.encodeUnknownResult(schema, strictOptions);
+
   const handle: ModelCodec<S["Type"], S["Encoded"]> = {
     decode: (input) =>
       strictResult(assertNoForeignKeys(input, handle), () =>
-        Result.map(
-          Schema.decodeUnknownResult(schema, strictOptions)(input),
-          (decoded) =>
-            sealDecoded(
-              schema.ast,
-              decoded,
-              new WeakSet<object>(),
-              kindNames.get(schema.ast)
-            )
+        Result.map(decodeSchema(input), (decoded) =>
+          sealDecoded(
+            schema.ast,
+            decoded,
+            new WeakSet<object>(),
+            kindNames.get(schema.ast)
+          )
         )
       ),
     encode: (value) =>
@@ -1148,7 +1150,7 @@ export function codec<S extends Codec>(
           domain: name,
           where: `encode of ${name}`,
         }),
-        () => Schema.encodeUnknownResult(schema, strictOptions)(value)
+        () => encodeSchema(value)
       ),
     kinds,
     name,

@@ -16,6 +16,7 @@ import {
   demoProfileId,
   demoReportSeed,
 } from "../src/demo.js";
+import { ReportSourceError } from "../src/errors.js";
 import { memoryReportSourceLayer } from "../src/memory.js";
 import type {
   FixedCostsReport,
@@ -28,6 +29,7 @@ import {
   RecurringChargeSchema,
 } from "../src/model.js";
 import { ReportService } from "../src/service.js";
+import { ReportSource } from "../src/source.js";
 import { CASES, dateOf, seeded } from "./fixtures.js";
 import { demoCapabilityLayer } from "./service-layer.js";
 
@@ -292,5 +294,44 @@ it.effect(
 
       expect(saasRecurring(confirmed)).toBe(true);
       expect(saasRecurring(dismissed)).toBe(false);
+    })
+);
+
+const unreachable = (table: string) => () =>
+  Effect.fail(
+    new ReportSourceError({
+      message: `The ${table} table cannot be read in this test.`,
+      repair: "Read fixed costs without touching this table.",
+    })
+  );
+
+const withoutBalancesOrDues = Layer.mergeAll(
+  ReportService.layer.pipe(
+    Layer.provide(
+      Layer.effect(
+        ReportSource,
+        Effect.gen(function* brokenBalancesAndDues() {
+          const source = yield* ReportSource;
+
+          return {
+            ...source,
+            accounts: unreachable("account balances"),
+            obligations: unreachable("tax dues"),
+          };
+        })
+      ).pipe(Layer.provide(memoryReportSourceLayer(demoReportSeed)))
+    )
+  ),
+  Layer.succeed(CurrentPerson, demoPerson)
+);
+
+it.effect(
+  "fixed costs never wait on account balances or tax dues, so a broken balance feed cannot block the page",
+  () =>
+    Effect.gen(function* fixedCostsSkipBalances() {
+      const window = windows.ThisMonth.make({});
+      const isolated = yield* readWindow(window, withoutBalancesOrDues);
+
+      expect(isolated).toStrictEqual(yield* readWindow(window));
     })
 );

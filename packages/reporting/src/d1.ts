@@ -9,16 +9,7 @@ import type {
 import { codecs } from "@pecunia/core/model";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
 import type { SqliteClientError } from "@pecunia/database/sqlite-client";
-import {
-  Clock,
-  DateTime,
-  Effect,
-  Layer,
-  Option,
-  pipe,
-  Result,
-  Schema,
-} from "effect";
+import { Clock, DateTime, Effect, Layer, Option, Result, Schema } from "effect";
 
 import { addDays, monthOfDate, ordinalOf, startOfMonth } from "./date.js";
 import { ReportSourceError } from "./errors.js";
@@ -203,13 +194,15 @@ const moneyWireOf = (currency: string | null, minor: number | null) =>
 
 const decodeProfile = Schema.decodeUnknownEffect(EntityProfileSchema);
 
-const decodeHolding = Schema.decodeUnknownEffect(HoldingPositionSchema);
+const decodeAccountBalance = Schema.decodeUnknownResult(AccountBalanceSchema);
 
-const decodeCharge = Schema.decodeUnknownEffect(RecurringChargeSchema);
+const decodeHolding = Schema.decodeUnknownResult(HoldingPositionSchema);
 
-const decodeCancelledRebill = Schema.decodeUnknownEffect(CancelledRebillSchema);
+const decodeCharge = Schema.decodeUnknownResult(RecurringChargeSchema);
 
-const decodeStaleFeedAccount = Schema.decodeUnknownEffect(
+const decodeCancelledRebill = Schema.decodeUnknownResult(CancelledRebillSchema);
+
+const decodeStaleFeedAccount = Schema.decodeUnknownResult(
   StaleFeedAccountSchema
 );
 
@@ -245,6 +238,27 @@ const decodeFailed =
       repair:
         "Inspect the stored row in D1 and repair any malformed amount, date, or status fields.",
     });
+
+const decodeAll = <Row, A>(
+  rows: readonly Row[],
+  decode: (row: Row) => Result.Result<A, Schema.SchemaError>,
+  labelOf: (row: Row) => string
+): Effect.Effect<readonly A[], ReportSourceError> =>
+  Effect.suspend(() => {
+    const decoded: A[] = [];
+
+    for (const row of rows) {
+      const result = decode(row);
+
+      if (Result.isFailure(result)) {
+        return Effect.fail(decodeFailed(labelOf(row))(result.failure));
+      }
+
+      decoded.push(result.success);
+    }
+
+    return Effect.succeed(decoded);
+  });
 
 const isoOf = (millis: number): string =>
   DateTime.formatIso(DateTime.makeUnsafe(millis));
@@ -441,8 +455,6 @@ export const d1ReportSourceLayer = (
           Effect.mapError(sourceFailed("read exchange rates"))
         );
 
-      yield* refreshRates.pipe(Effect.ignore);
-
       const baseCurrency = (
         profileId: ProfileId
       ): Effect.Effect<CurrencyCode, ReportSourceError> =>
@@ -475,9 +487,7 @@ export const d1ReportSourceLayer = (
         profileId: ProfileId
       ): Effect.Effect<readonly AccountBalance[], ReportSourceError> =>
         Effect.gen(function* loadAccounts() {
-          yield* refreshRates;
-
-          const rows = yield* sqlite
+          const accountQuery = sqlite
             .query(
               `SELECT
                  pa.id,
@@ -514,10 +524,14 @@ export const d1ReportSourceLayer = (
             )
             .pipe(Effect.mapError(sourceFailed("read account balances")));
 
-          return yield* pipe(
+          const [, rows] = yield* Effect.all([refreshRates, accountQuery], {
+            concurrency: "unbounded",
+          });
+
+          return yield* decodeAll(
             rows,
-            Effect.forEach((row) =>
-              Schema.decodeEffect(AccountBalanceSchema)({
+            (row) =>
+              decodeAccountBalance({
                 accountId: row.id,
                 balance: {
                   currency: row.balance_currency,
@@ -525,8 +539,8 @@ export const d1ReportSourceLayer = (
                 },
                 kind: row.kind === "investment" ? "brokerage" : "current",
                 name: row.label,
-              }).pipe(Effect.mapError(decodeFailed(`account ${row.id}`)))
-            )
+              }),
+            (row) => `account ${row.id}`
           );
         });
 
@@ -542,24 +556,20 @@ export const d1ReportSourceLayer = (
           .pipe(
             Effect.mapError(sourceFailed("read categories")),
             Effect.flatMap((rows) =>
-              pipe(
+              decodeAll(
                 rows,
-                Effect.forEach((row) =>
-                  Effect.fromResult(
-                    codecs.category.decode({
-                      archivedAt:
-                        row.archived_at === null
-                          ? null
-                          : isoOf(row.archived_at),
-                      color: row.color,
-                      id: row.id,
-                      name: row.name,
-                      parentId: row.parent_id,
-                      profileId: row.profile_id,
-                      spendingType: row.spending_type,
-                    })
-                  ).pipe(Effect.mapError(decodeFailed(`category ${row.id}`)))
-                )
+                (row) =>
+                  codecs.category.decode({
+                    archivedAt:
+                      row.archived_at === null ? null : isoOf(row.archived_at),
+                    color: row.color,
+                    id: row.id,
+                    name: row.name,
+                    parentId: row.parent_id,
+                    profileId: row.profile_id,
+                    spendingType: row.spending_type,
+                  }),
+                (row) => `category ${row.id}`
               )
             )
           );
@@ -576,23 +586,19 @@ export const d1ReportSourceLayer = (
           .pipe(
             Effect.mapError(sourceFailed("read payees")),
             Effect.flatMap((rows) =>
-              pipe(
+              decodeAll(
                 rows,
-                Effect.forEach((row) =>
-                  Effect.fromResult(
-                    codecs.payee.decode({
-                      archivedAt:
-                        row.archived_at === null
-                          ? null
-                          : isoOf(row.archived_at),
-                      defaultCategoryId: row.default_category_id,
-                      id: row.id,
-                      kind: row.kind,
-                      name: row.name,
-                      profileId: row.profile_id,
-                    })
-                  ).pipe(Effect.mapError(decodeFailed(`payee ${row.id}`)))
-                )
+                (row) =>
+                  codecs.payee.decode({
+                    archivedAt:
+                      row.archived_at === null ? null : isoOf(row.archived_at),
+                    defaultCategoryId: row.default_category_id,
+                    id: row.id,
+                    kind: row.kind,
+                    name: row.name,
+                    profileId: row.profile_id,
+                  }),
+                (row) => `payee ${row.id}`
               )
             )
           );
@@ -649,29 +655,25 @@ export const d1ReportSourceLayer = (
           .pipe(
             Effect.mapError(sourceFailed("read tax obligations")),
             Effect.flatMap((rows) =>
-              pipe(
+              decodeAll(
                 rows,
-                Effect.forEach((row) =>
-                  Effect.fromResult(
-                    codecs.taxObligation.decode({
-                      amount: {
-                        currency: row.amount_currency,
-                        minor: row.amount_minor,
-                      },
-                      dueOn: row.due_on,
-                      id: row.id,
-                      kind: row.kind,
-                      label: row.label,
-                      periodEndsOn: row.period_ends_on,
-                      profileId: row.profile_id,
-                      status: obligationStatusWireOf(row),
-                      syncedAt: isoOf(row.synced_at),
-                      taxProfileId: row.tax_profile_id,
-                    })
-                  ).pipe(
-                    Effect.mapError(decodeFailed(`tax obligation ${row.id}`))
-                  )
-                )
+                (row) =>
+                  codecs.taxObligation.decode({
+                    amount: {
+                      currency: row.amount_currency,
+                      minor: row.amount_minor,
+                    },
+                    dueOn: row.due_on,
+                    id: row.id,
+                    kind: row.kind,
+                    label: row.label,
+                    periodEndsOn: row.period_ends_on,
+                    profileId: row.profile_id,
+                    status: obligationStatusWireOf(row),
+                    syncedAt: isoOf(row.synced_at),
+                    taxProfileId: row.tax_profile_id,
+                  }),
+                (row) => `tax obligation ${row.id}`
               )
             )
           );
@@ -726,61 +728,59 @@ export const d1ReportSourceLayer = (
           .pipe(
             Effect.mapError(sourceFailed("read transactions")),
             Effect.flatMap((rows) =>
-              pipe(
+              decodeAll(
                 rows,
-                Effect.forEach((row) =>
-                  Effect.fromResult(
-                    codecs.transaction.decode({
-                      amounts:
-                        row.source_currency === row.base_currency
-                          ? {
-                              _tag: "SameCurrency",
-                              amount: {
-                                currency: row.source_currency,
-                                minor: row.source_minor,
-                              },
-                            }
-                          : {
-                              _tag: "Converted",
-                              asOf: row.rate_as_of,
-                              base: {
-                                currency: row.base_currency,
-                                minor: row.base_minor,
-                              },
-                              rate: String(row.rate),
-                              source: {
-                                currency: row.source_currency,
-                                minor: row.source_minor,
-                              },
+                (row) =>
+                  codecs.transaction.decode({
+                    amounts:
+                      row.source_currency === row.base_currency
+                        ? {
+                            _tag: "SameCurrency",
+                            amount: {
+                              currency: row.source_currency,
+                              minor: row.source_minor,
                             },
-                      categorization: categorizationWireOf(row),
-                      classification: classificationWireOf(row),
-                      createdAt: isoOf(row.created_at),
-                      direction: row.direction,
-                      externalId: row.external_id,
-                      fee:
-                        row.fee_minor === null || row.fee_currency === null
-                          ? null
-                          : {
-                              currency: row.fee_currency,
-                              minor: row.fee_minor,
+                          }
+                        : {
+                            _tag: "Converted",
+                            asOf: row.rate_as_of,
+                            base: {
+                              currency: row.base_currency,
+                              minor: row.base_minor,
                             },
-                      id: row.id,
-                      note: row.note,
-                      occurredAt: isoOf(row.occurred_at),
-                      payeeId: row.payee_id,
-                      profileId: row.profile_id,
-                      providerAccountId: row.provider_account_id,
-                      raw: {
-                        description: row.raw_description,
-                        merchant: row.raw_merchant,
-                        reference: row.raw_reference,
-                      },
-                      status: row.status,
-                      valueDate: row.value_date,
-                    })
-                  ).pipe(Effect.mapError(decodeFailed(`transaction ${row.id}`)))
-                )
+                            rate: String(row.rate),
+                            source: {
+                              currency: row.source_currency,
+                              minor: row.source_minor,
+                            },
+                          },
+                    categorization: categorizationWireOf(row),
+                    classification: classificationWireOf(row),
+                    createdAt: isoOf(row.created_at),
+                    direction: row.direction,
+                    externalId: row.external_id,
+                    fee:
+                      row.fee_minor === null || row.fee_currency === null
+                        ? null
+                        : {
+                            currency: row.fee_currency,
+                            minor: row.fee_minor,
+                          },
+                    id: row.id,
+                    note: row.note,
+                    occurredAt: isoOf(row.occurred_at),
+                    payeeId: row.payee_id,
+                    profileId: row.profile_id,
+                    providerAccountId: row.provider_account_id,
+                    raw: {
+                      description: row.raw_description,
+                      merchant: row.raw_merchant,
+                      reference: row.raw_reference,
+                    },
+                    status: row.status,
+                    valueDate: row.value_date,
+                  }),
+                (row) => `transaction ${row.id}`
               )
             )
           );
@@ -827,13 +827,10 @@ export const d1ReportSourceLayer = (
           .pipe(
             Effect.mapError(sourceFailed("read holdings")),
             Effect.flatMap((rows) =>
-              pipe(
+              decodeAll(
                 rows,
-                Effect.forEach((row) =>
-                  decodeHolding(holdingWireOf(row)).pipe(
-                    Effect.mapError(decodeFailed(`holding ${row.id}`))
-                  )
-                )
+                (row) => decodeHolding(holdingWireOf(row)),
+                (row) => `holding ${row.id}`
               )
             )
           );
@@ -850,9 +847,9 @@ export const d1ReportSourceLayer = (
           .pipe(
             Effect.mapError(sourceFailed("read subscriptions")),
             Effect.flatMap((rows) =>
-              pipe(
+              decodeAll(
                 rows,
-                Effect.forEach((row) =>
+                (row) =>
                   decodeCharge({
                     frequency: row.frequency,
                     payeeName: row.payee_name,
@@ -861,10 +858,8 @@ export const d1ReportSourceLayer = (
                       currency: row.base_currency,
                       minor: row.typical_base_minor,
                     },
-                  }).pipe(
-                    Effect.mapError(decodeFailed(`subscription ${row.id}`))
-                  )
-                )
+                  }),
+                (row) => `subscription ${row.id}`
               )
             )
           );
@@ -880,7 +875,7 @@ export const d1ReportSourceLayer = (
           const todayEndMs = (ordinalOf(today) + 1) * MS_PER_DAY;
           const sevenDaysAgoMs = todayStartMs - STALE_FEED_DAYS * MS_PER_DAY;
 
-          const missingRows = yield* sqlite
+          const missingQuery = sqlite
             .query(
               `SELECT
                  COALESCE(SUM(CASE WHEN t.value_date >= ? THEN 1 ELSE 0 END), 0) AS month_count,
@@ -908,9 +903,7 @@ export const d1ReportSourceLayer = (
             )
             .pipe(Effect.mapError(sourceFailed("count missing invoices")));
 
-          const missing = missingRows.at(0);
-
-          const rebillRows = yield* sqlite
+          const rebillQuery = sqlite
             .query(
               `SELECT
                  t.source_minor AS amount_minor,
@@ -942,25 +935,7 @@ export const d1ReportSourceLayer = (
               )
             );
 
-          const cancelledRebills = yield* pipe(
-            rebillRows,
-            Effect.forEach((row) =>
-              decodeCancelledRebill({
-                amountMinor: row.amount_minor,
-                currency: row.currency,
-                merchant: row.merchant,
-                occurredOn: row.occurred_on,
-                profileId: row.profile_id,
-                subscriptionId: row.subscription_id,
-              }).pipe(
-                Effect.mapError(
-                  decodeFailed(`cancelled re-bill ${row.subscription_id}`)
-                )
-              )
-            )
-          );
-
-          const staleRows = yield* sqlite
+          const staleQuery = sqlite
             .query(
               `SELECT id, label, last_synced_at
                FROM provider_accounts
@@ -974,16 +949,37 @@ export const d1ReportSourceLayer = (
             )
             .pipe(Effect.mapError(sourceFailed("read stale bank feeds")));
 
-          const staleAccounts = yield* pipe(
+          const [missingRows, rebillRows, staleRows] = yield* Effect.all(
+            [missingQuery, rebillQuery, staleQuery],
+            { concurrency: "unbounded" }
+          );
+
+          const missing = missingRows.at(0);
+
+          const cancelledRebills = yield* decodeAll(
+            rebillRows,
+            (row) =>
+              decodeCancelledRebill({
+                amountMinor: row.amount_minor,
+                currency: row.currency,
+                merchant: row.merchant,
+                occurredOn: row.occurred_on,
+                profileId: row.profile_id,
+                subscriptionId: row.subscription_id,
+              }),
+            (row) => `cancelled re-bill ${row.subscription_id}`
+          );
+
+          const staleAccounts = yield* decodeAll(
             staleRows,
-            Effect.forEach((row) =>
+            (row) =>
               decodeStaleFeedAccount({
                 accountId: row.id,
                 daysSinceSync: daysSinceSyncOf(todayEndMs, row.last_synced_at),
                 label: row.label,
                 profileId,
-              }).pipe(Effect.mapError(decodeFailed(`stale feed ${row.id}`)))
-            )
+              }),
+            (row) => `stale feed ${row.id}`
           );
 
           return {
