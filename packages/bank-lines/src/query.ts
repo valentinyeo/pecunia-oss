@@ -12,6 +12,7 @@ import type {
   OccurredRange,
   Position,
 } from "./model.js";
+import { canonicalVendorName } from "./vendor-name.js";
 
 const compareText = (left: string, right: string): number => {
   if (left === right) {
@@ -99,11 +100,16 @@ export const matchesFilter = (filter: BankLineFilter, line: BankLine) =>
   matchesOccurred(filter.occurred, line) &&
   matchesReview(filter.review, line);
 
+const statementTextOf = (line: BankLine): string =>
+  line.raw.merchant.trim() === "" ? line.raw.description : line.raw.merchant;
+
 export const searchableText = (line: BankLine): readonly string[] => [
   line.raw.description,
   line.raw.merchant,
   line.raw.reference,
   line.note,
+  line.payeeName ?? "",
+  canonicalVendorName(statementTextOf(line)),
 ];
 
 export const matchesSearch = (search: string, line: BankLine) => {

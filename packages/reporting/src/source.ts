@@ -20,6 +20,7 @@ import type {
   RecurringCharge,
   StaleFeedAccount,
 } from "./model.js";
+import type { MerchantAliasRule } from "./vendor-canonical.js";
 
 export interface EntityComplianceSnapshot {
   readonly cancelledRebills: readonly CancelledRebill[];
@@ -46,6 +47,9 @@ export class ReportSource extends Context.Service<
     readonly holdings: (
       profileId: ProfileId
     ) => Effect.Effect<readonly HoldingPosition[], ReportSourceError>;
+    readonly merchantAliases?: (
+      profileId: ProfileId
+    ) => Effect.Effect<readonly MerchantAliasRule[], ReportSourceError>;
     readonly obligations: (
       profileId: ProfileId
     ) => Effect.Effect<readonly TaxObligation[], ReportSourceError>;

@@ -18,6 +18,7 @@ import type {
 } from "./model.js";
 import { ReportSource } from "./source.js";
 import type { EntityComplianceSnapshot } from "./source.js";
+import type { MerchantAliasRule } from "./vendor-canonical.js";
 
 const emptyCompliance: EntityComplianceSnapshot = {
   cancelledRebills: [],
@@ -38,6 +39,7 @@ export interface MemoryReportBook {
   readonly categories: readonly Category[];
   readonly compliance?: EntityComplianceSnapshot;
   readonly holdings?: readonly HoldingPosition[];
+  readonly merchantAliases?: readonly MerchantAliasRule[];
   readonly obligations: readonly TaxObligation[];
   readonly payees: readonly Payee[];
   readonly profileId: ProfileId;
@@ -85,6 +87,8 @@ export const memoryReportSourceLayer = (seed: MemoryReportSeed) => {
     compliance: (profileId) =>
       Effect.succeed(bookOf(profileId).compliance ?? emptyCompliance),
     holdings: (profileId) => Effect.succeed(bookOf(profileId).holdings ?? []),
+    merchantAliases: (profileId) =>
+      Effect.succeed(bookOf(profileId).merchantAliases ?? []),
     obligations: (profileId) => Effect.succeed(bookOf(profileId).obligations),
     payees: (profileId) => Effect.succeed(bookOf(profileId).payees),
     profile: (profileId) =>

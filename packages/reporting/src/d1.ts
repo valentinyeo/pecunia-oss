@@ -43,6 +43,7 @@ import {
 } from "./model.js";
 import { ReportSource } from "./source.js";
 import type { EntityComplianceSnapshot } from "./source.js";
+import type { MerchantAliasRule } from "./vendor-canonical.js";
 
 const ProfileCurrencyRowSchema = Schema.Struct({
   base_currency: CurrencyCodeSchema,
@@ -65,6 +66,12 @@ const PayeeRowSchema = Schema.Struct({
   kind: Schema.String,
   name: Schema.String,
   profile_id: Schema.String,
+});
+
+const MerchantAliasRowSchema = Schema.Struct({
+  match_type: Schema.Literals(["contains", "exact", "prefix"]),
+  pattern: Schema.String,
+  payee_id: Schema.String,
 });
 
 const AccountBalanceRowSchema = Schema.Struct({
@@ -590,6 +597,26 @@ export const d1ReportSourceLayer = (
             )
           );
 
+      const merchantAliases = (
+        profileId: ProfileId
+      ): Effect.Effect<readonly MerchantAliasRule[], ReportSourceError> =>
+        sqlite
+          .query(
+            "SELECT payee_id, match_type, pattern FROM merchant_aliases WHERE profile_id = ?",
+            [profileId],
+            MerchantAliasRowSchema
+          )
+          .pipe(
+            Effect.mapError(sourceFailed("read merchant aliases")),
+            Effect.map((rows) =>
+              rows.map((row) => ({
+                matchType: row.match_type,
+                pattern: row.pattern,
+                payeeId: row.payee_id,
+              }))
+            )
+          );
+
       const obligations = (
         profileId: ProfileId
       ): Effect.Effect<readonly TaxObligation[], ReportSourceError> =>
@@ -973,6 +1000,7 @@ export const d1ReportSourceLayer = (
         categories,
         compliance,
         holdings,
+        merchantAliases,
         obligations,
         payees,
         profile,

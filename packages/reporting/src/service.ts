@@ -482,10 +482,16 @@ export class ReportService extends Context.Service<
         const book = yield* load(scope);
         const charges = yield* source.recurring(scope.profileId);
 
+        const merchantAliases =
+          source.merchantAliases === undefined
+            ? []
+            : yield* source.merchantAliases(scope.profileId);
+
         return yield* fixedCostsOf({
           allFlows: book.flows,
           bound: resolveFixedCostsWindow(window, book.today),
           currency: book.currency,
+          merchantAliases,
           payees: book.payees,
           recurringCharges: charges,
           today: book.today,

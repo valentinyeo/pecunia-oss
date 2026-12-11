@@ -115,6 +115,7 @@ const studioLineOf = (book: MemoryBook, line: BankLine): StudioLine => {
     id: line.id,
     merchant: line.raw.merchant,
     occurredAt: line.occurredAt,
+    payeeId: null,
     profileId: line.profileId,
     reference: line.raw.reference,
     status: line.status,

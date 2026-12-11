@@ -15,6 +15,14 @@ import {
   VendorHistoryRowSchema,
   wiseFxPatternsOf,
 } from "./ingest-rules.js";
+import type { MerchantAliasRow } from "./merchant-alias.js";
+import {
+  aliasLinkStatementsOf,
+  aliasPayeeIdOf,
+  MerchantAliasRowSchema,
+  orderAliases,
+  UnlinkedLineRowSchema,
+} from "./merchant-alias.js";
 import { ProviderUnavailable } from "./provider-unavailable.js";
 import { StoreUnavailable } from "./store-unavailable.js";
 import {
@@ -605,7 +613,8 @@ const syncActivity = (
   accountId: string,
   activity: WiseNormalizedActivity,
   now: number,
-  rateFor: RateLookup
+  rateFor: RateLookup,
+  aliases: readonly MerchantAliasRow[]
 ): Effect.Effect<
   ActivityOutcome,
   StoreUnavailable,
@@ -637,9 +646,9 @@ const syncActivity = (
         id, profile_id, provider_account_id, external_id, status, direction,
         occurred_at, value_date, source_minor, source_currency,
         base_minor, base_currency, rate, rate_as_of, raw_merchant,
-        raw_reference, raw_description, note, categorization, classification,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'none', 'none', ?, ?)
+        raw_reference, raw_description, payee_id, note, categorization,
+        classification, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'none', 'none', ?, ?)
       ON CONFLICT DO NOTHING`,
       [
         transactionId,
@@ -659,6 +668,7 @@ const syncActivity = (
         merchant,
         "",
         activity.description,
+        aliasPayeeIdOf(aliases, merchant, activity.description),
         now,
         now,
       ]
@@ -917,6 +927,50 @@ const ensureWiseFxRules = (
     yield* Effect.mapError(client.batch(statements), storeFailed);
   });
 
+const loadAliases = (
+  profileId: string
+): Effect.Effect<readonly MerchantAliasRow[], StoreUnavailable, SqliteClient> =>
+  Effect.gen(function* loadProfileAliases() {
+    const aliases = yield* query(
+      "SELECT payee_id, match_type, pattern FROM merchant_aliases WHERE profile_id = ?",
+      [profileId],
+      MerchantAliasRowSchema
+    );
+
+    return orderAliases(aliases);
+  });
+
+const linkAliasedPayees = (
+  profileId: string,
+  aliases: readonly MerchantAliasRow[]
+): Effect.Effect<number, StoreUnavailable, SqliteClient> =>
+  Effect.gen(function* linkProfileAliases() {
+    if (aliases.length === 0) {
+      return 0;
+    }
+
+    const lines = yield* query(
+      "SELECT id, raw_merchant, raw_description FROM transactions WHERE profile_id = ? AND payee_id IS NULL ORDER BY occurred_at DESC, id DESC LIMIT ?",
+      [profileId, PENDING_LINE_LIMIT],
+      UnlinkedLineRowSchema
+    );
+
+    const statements = aliasLinkStatementsOf(aliases, lines, profileId);
+
+    if (statements.length === 0) {
+      return 0;
+    }
+
+    const client = yield* SqliteClient;
+
+    const results = yield* Effect.mapError(
+      client.batch(statements),
+      storeFailed
+    );
+
+    return results.filter((result) => result.changes > 0).length;
+  });
+
 const applyRulesToPendingLines = (
   profileId: string,
   insertedAt: number
@@ -985,6 +1039,8 @@ const syncProfile = (
     );
 
     yield* ensureOwners(stored.profileId, ownerEmailsOf(options), now);
+
+    const aliases = yield* loadAliases(stored.profileId);
 
     yield* execute(
       "INSERT INTO app_setting (id, locale, timezone, primary_profile_id, updated_at) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
@@ -1062,7 +1118,8 @@ const syncProfile = (
             accountId,
             activity,
             now,
-            rateFor
+            rateFor,
+            aliases
           )
         );
       }
@@ -1075,6 +1132,8 @@ const syncProfile = (
 
       cursor = page.nextCursor;
     }
+
+    yield* linkAliasedPayees(stored.profileId, aliases);
 
     yield* applyRulesToPendingLines(stored.profileId, now);
 

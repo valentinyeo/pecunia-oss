@@ -79,6 +79,7 @@ export const BankLineSchema = Schema.Struct({
   id: BankLineIdSchema,
   note: NoteTextSchema,
   occurredAt: TimestampMillisSchema,
+  payeeName: Schema.optionalKey(Schema.String),
   profileId: ProfileIdSchema,
   raw: Schema.Struct({
     description: Schema.String.check(Schema.isMaxLength(NOTE_MAX_LENGTH)),

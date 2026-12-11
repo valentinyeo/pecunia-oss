@@ -319,6 +319,15 @@ const grocerRuleId = "0192f0c1-0a00-7000-8000-000000000002";
 
 const casinoRuleId = "0192f0c1-0a00-7000-8000-000000000003";
 
+const hostingPayeeId = "0192f0c1-0a00-7000-8000-000000000004";
+
+const hostingAliasId = "0192f0c1-0a00-7000-8000-000000000005";
+
+const PayeeLinkRowSchema = Schema.Struct({
+  external_id: Schema.String,
+  payee_id: Schema.NullOr(Schema.String),
+});
+
 const softwareId = "0192f0c1-0a00-7000-8000-000000000004";
 
 const SuggestedRowSchema = Schema.Struct({
@@ -956,6 +965,80 @@ describe("@pecunia/bank-sync/d1", () => {
 
           expect(sinceOf(firstSeen)).toEqual([null]);
           expect(sinceOf(secondSeen)).toEqual(["2026-12-05T00:00:00.000Z"]);
+        })
+      )
+  );
+
+  it.effect(
+    "links synced Wise lines to the payee a merchant alias names, both new lines and ones an earlier sync left unlinked",
+    () =>
+      withD1(
+        Effect.gen(function* aliasSync() {
+          const earlier = activity({
+            id: "p-host-1",
+            primaryAmount: "9.00 EUR",
+            title: "Demo Hosting Online",
+          });
+
+          yield* syncAgainst(
+            personalWise([balance(11, "EUR", null)], [earlier])
+          );
+
+          const client = yield* SqliteClient;
+
+          const [profile] = yield* client.query(
+            "SELECT id FROM profiles",
+            [],
+            ProfileIdRowSchema
+          );
+
+          expect(profile).toBeDefined();
+
+          const profileId = profile?.id ?? "";
+
+          yield* client.batch([
+            {
+              params: [hostingPayeeId, profileId],
+              sql: "INSERT INTO payees (id, profile_id, name, normalized_name, kind, default_category_id, created_at, archived_at) VALUES (?, ?, 'Demo Hosting', 'demo-hosting', 'merchant', NULL, 0, NULL)",
+            },
+            {
+              params: [hostingAliasId, profileId, hostingPayeeId],
+              sql: "INSERT INTO merchant_aliases (id, profile_id, payee_id, match_type, pattern, created_at) VALUES (?, ?, ?, 'prefix', 'demo hosting', 0)",
+            },
+          ]);
+
+          yield* TestClock.adjust("1 minute");
+
+          yield* syncAgainst(
+            personalWise(
+              [balance(11, "EUR", null)],
+              [
+                earlier,
+                activity({
+                  id: "p-host-2",
+                  primaryAmount: "9.00 EUR",
+                  title: "DEMO  HOSTING EU",
+                }),
+                activity({
+                  id: "p-kiosk",
+                  primaryAmount: "3.00 EUR",
+                  title: "Demo Kiosk",
+                }),
+              ]
+            )
+          );
+
+          const rows = yield* client.query(
+            "SELECT external_id, payee_id FROM transactions ORDER BY external_id",
+            [],
+            PayeeLinkRowSchema
+          );
+
+          expect(rows).toEqual([
+            { external_id: "wise-activity-p-host-1", payee_id: hostingPayeeId },
+            { external_id: "wise-activity-p-host-2", payee_id: hostingPayeeId },
+            { external_id: "wise-activity-p-kiosk", payee_id: null },
+          ]);
         })
       )
   );
