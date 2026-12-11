@@ -69,6 +69,10 @@ const ScopeSchema = Schema.Literals([
 
 type Scope = typeof ScopeSchema.Type;
 
+const OrderSchema = Schema.Literals(["Grouped", "Largest"]);
+
+type Order = typeof OrderSchema.Type;
+
 const ScaleSchema = Schema.Literals(["Proportional", "Full"]);
 
 const HistoryRangeSchema = Schema.Literals(["Timeframe", "AllDates"]);
@@ -189,6 +193,7 @@ const FixedCostsModelSchema = Schema.Struct({
   dragVendor: Schema.NullOr(Schema.String),
   feedback: Schema.NullOr(Schema.String),
   historyRange: HistoryRangeSchema,
+  order: OrderSchema,
   preset: Schema.NullOr(PresetSchema),
   scale: ScaleSchema,
   scope: ScopeSchema,
@@ -208,6 +213,7 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   ClickedBack: {},
   ClickedHistoryRange: {},
   ClickedLine: { lineId: Schema.String },
+  ClickedOrder: {},
   ClickedPreset: { preset: PresetSchema },
   ClickedReview: { lineId: Schema.String },
   ClickedScale: {},
@@ -234,6 +240,7 @@ type FixedCostsHtml = Html.H<typeof FixedCostsMessage.Type>;
 interface VisibleCategory {
   readonly categoryId: string | null;
   readonly label: string;
+  readonly spendBucket: FixedCostCategory["spendBucket"];
   readonly spendMinor: number;
   readonly transactionCount: number;
   readonly vendors: readonly FixedCostVendor[];
@@ -293,6 +300,66 @@ const searchedVendorsOf = (
     ? vendors
     : vendors.filter((vendor) => vendor.vendor.toLowerCase().includes(needle));
 
+const categoryClusterRank = new Map<string, number>([
+  ["software & saas", 10],
+  ["software", 10],
+  ["ai", 11],
+  ["marketing", 12],
+  ["ads", 13],
+  ["phone & internet", 14],
+  ["hardware & gadgets", 15],
+  ["staff", 20],
+  ["education", 21],
+  ["bank fees", 22],
+  ["postage", 23],
+  ["tax", 24],
+  ["rent", 25],
+  ["general", 26],
+  ["groceries", 40],
+  ["eating out", 41],
+  ["takeaways", 42],
+  ["travel", 50],
+  ["transport", 51],
+  ["home", 60],
+  ["utilities", 61],
+  ["shopping", 62],
+  ["health & beauty", 63],
+  ["bjj", 64],
+  ["entertainment", 65],
+  ["xxx", 66],
+  ["savings & investments", 80],
+  ["transfers", 81],
+  ["internal transfer", 82],
+  ["uncategorised", 90],
+]);
+
+const clusterRankOf = (category: VisibleCategory): number => {
+  if (category.categoryId === null) {
+    return 90;
+  }
+
+  const normalized = category.label
+    .trim()
+    .toLowerCase()
+    .replaceAll(/\s+/gu, " ");
+
+  const known = categoryClusterRank.get(normalized);
+
+  if (known !== undefined) {
+    return known;
+  }
+
+  if (category.spendBucket === "business") {
+    return 29;
+  }
+
+  if (category.spendBucket === "mixed") {
+    return 35;
+  }
+
+  return 69;
+};
+
 const byVisibleSpend = (
   left: VisibleCategory,
   right: VisibleCategory
@@ -304,10 +371,24 @@ const byVisibleSpend = (
   return left.label.localeCompare(right.label);
 };
 
+const byClusteredOrder = (
+  left: VisibleCategory,
+  right: VisibleCategory
+): number => {
+  const rankDiff = clusterRankOf(left) - clusterRankOf(right);
+
+  if (rankDiff !== 0) {
+    return rankDiff;
+  }
+
+  return byVisibleSpend(left, right);
+};
+
 const visibleCategoriesOf = (
   report: FixedCostsReport,
   scope: Scope,
-  search: string
+  search: string,
+  order: Order
 ): readonly VisibleCategory[] => {
   const needle = search.trim().toLowerCase();
 
@@ -335,13 +416,14 @@ const visibleCategoriesOf = (
             {
               categoryId: categoryIdOf(category.category),
               label,
+              spendBucket: category.spendBucket,
               spendMinor,
               transactionCount,
               vendors,
             },
           ];
     })
-    .toSorted(byVisibleSpend);
+    .toSorted(order === "Largest" ? byVisibleSpend : byClusteredOrder);
 };
 
 const totalOf = (categories: readonly VisibleCategory[]): number => {
@@ -439,7 +521,7 @@ const renderTopbar = (
   const categories =
     report === null
       ? []
-      : visibleCategoriesOf(report, model.scope, model.search);
+      : visibleCategoriesOf(report, model.scope, model.search, model.order);
 
   return h.div.class(sx(fixedCostsStyles.topbar)).children(
     h.div
@@ -471,6 +553,14 @@ const renderTopbar = (
         messageOf: (scope) => FixedCostsMessage.ClickedScope({ scope }),
         options: scopes,
       }),
+      h.button
+        .attr("type", "button")
+        .attr("aria-pressed", String(model.order === "Largest"))
+        .class(sx(pecuniaUiStyles.button, styles.focus))
+        .on("click", FixedCostsMessage.ClickedOrder())
+        .children(
+          model.order === "Largest" ? "Order: Largest" : "Order: Grouped"
+        ),
       h.button
         .attr("type", "button")
         .attr("aria-pressed", String(model.scale === "Full"))
@@ -647,7 +737,12 @@ const renderColumns = (
   model: FixedCostsModel,
   report: FixedCostsReport
 ) => {
-  const categories = visibleCategoriesOf(report, model.scope, model.search);
+  const categories = visibleCategoriesOf(
+    report,
+    model.scope,
+    model.search,
+    model.order
+  );
 
   if (categories.length === 0) {
     return h.p
@@ -656,7 +751,12 @@ const renderColumns = (
   }
 
   const total = totalOf(categories);
-  const largest = categories[0]?.spendMinor ?? 0;
+
+  const largest = categories.reduce(
+    (best, category) => Math.max(best, category.spendMinor),
+    0
+  );
+
   const months = monthCountOf(report.bound);
 
   return h.div
@@ -1088,6 +1188,7 @@ export const FixedCostsPage = Html.component({
     dragVendor: null,
     feedback: null,
     historyRange: "Timeframe",
+    order: "Grouped",
     preset: "LastMonth",
     scale: "Proportional",
     scope: "All",
@@ -1147,6 +1248,10 @@ export const FixedCostsPage = Html.component({
             $.model.historyRange === "AllDates" ? "Timeframe" : "AllDates",
         }),
       ClickedLine: ({ lineId }) => $.evolve({ selectedLineId: lineId }),
+      ClickedOrder: () =>
+        $.evolve({
+          order: $.model.order === "Largest" ? "Grouped" : "Largest",
+        }),
       ClickedPreset: ({ preset }) =>
         $.evolve({
           customFrom: "",
