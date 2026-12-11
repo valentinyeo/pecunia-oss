@@ -241,6 +241,75 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
   );
 
   it.effect(
+    "moves a vendor on All expenses by dropping it on a category column or choosing one in its history, and the D1 report puts it in the new column",
+    () =>
+      Effect.gen(function* testMoveVendor() {
+        const layer = yield* acquireLivePecuniaLayer("/app/fixed-costs");
+
+        yield* Effect.gen(function* driveMoveVendor() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          const column = (name: string) =>
+            HtmlLocator.role("group", { name: `${name} category` });
+
+          const vendor = (name: string) => HtmlLocator.role("button", { name });
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: All" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(Locator.inside(column("Software"), vendor("Demo Coffee")))
+            .toBeAbsent();
+
+          yield* play.drop(column("Software"), {
+            data: {
+              "application/x-pecunia-category":
+                "0192f0c1-0011-79f9-8c9a-c9af5a7eff0d",
+              "application/x-pecunia-vendor": "Demo Coffee",
+            },
+          });
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("status"))
+            .toHaveText(
+              "Moved Demo Coffee (2 transactions) to Software and saved rule for future payments."
+            );
+          yield* play
+            .expect(Locator.inside(column("Software"), vendor("Demo Coffee")))
+            .toExist();
+
+          yield* play.click(vendor("Demo Cloud Hosting"));
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.change(
+            HtmlLocator.label("Move vendor to category"),
+            "0192f0c1-0011-79f9-8c9a-c9af5a7eff0d"
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("status"))
+            .toHaveText(
+              "Moved Demo Cloud Hosting (2 transactions) to Meals and saved rule for future payments."
+            );
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Back to All expenses" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(
+              Locator.inside(column("Meals"), vendor("Demo Cloud Hosting"))
+            )
+            .toExist();
+        }).pipe(Effect.provide(Layer.mergeAll(layer, TestHost.layer())));
+      })
+  );
+
+  it.effect(
     "renders Income by client separately from refunds and renders Monthly statement",
     () =>
       Effect.gen(function* testIncomeAndMonthsSsr() {

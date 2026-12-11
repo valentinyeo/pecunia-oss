@@ -12,6 +12,7 @@ import {
   deleteRule,
   readCategorizationStudio,
   reapplyRules,
+  reassignVendorCategory,
   saveAlias,
   saveCategory,
   saveRule,
@@ -51,6 +52,10 @@ const viewer = Schema.decodeSync(PersonSchema)({
 
 const meals = Schema.decodeSync(CategoryIdSchema)(
   "0192f0c1-0011-79f9-8c9a-c9af5a7eff0d"
+);
+
+const software = Schema.decodeSync(CategoryIdSchema)(
+  "0192f0c1-000d-75e9-8fd7-fd7e43c901ee"
 );
 
 const demoAccount = "0192f0c1-0006-7b7b-8ffd-ffde623dd8df";
@@ -245,6 +250,20 @@ const observations = await Effect.runPromise(
         value: `deleted=${removedAlias.deleted}`,
       }),
       yield* readBack("studio-delete-alias-reads-back")
+    );
+
+    const moved = yield* reassignVendorCategory.handler({
+      categoryId: software,
+      profileId: demoProfileId,
+      vendor: "Demo Cloud Hosting",
+    });
+
+    emitted.push(
+      observe({
+        id: "studio-moves-a-vendor",
+        value: `moved=${moved.movedCount}`,
+      }),
+      yield* readBack("studio-move-vendor-reads-back")
     );
 
     return emitted;

@@ -25,6 +25,7 @@ import {
   NoteChangeSchema,
   ProfileIdSchema as BankLineProfileIdSchema,
   ReapplyRulesResultSchema,
+  ReassignVendorResultSchema,
   ReviewFilterSchema,
   RuleDirectionSchema,
   RuleIdSchema,
@@ -837,6 +838,47 @@ export class CategorizeAndRememberCommand extends Command.Service<CategorizeAndR
             createRule,
             matchPattern: null,
             profileId: decodedProfile,
+          });
+        }).pipe(Effect.mapError(toUiError));
+    })
+  );
+}
+
+export class ReassignVendorCategoryCommand extends Command.Service<ReassignVendorCategoryCommand>()(
+  "pecunia/ReassignVendorCategory",
+  {
+    args: {
+      categoryId: Schema.String,
+      profileId: Schema.String,
+      vendor: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: studioInvalidations,
+    mode: "queue",
+    success: ReassignVendorResultSchema,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeReassignVendorCategory() {
+      const api = yield* PecuniaApi;
+
+      return ({ categoryId, profileId, vendor }) =>
+        Effect.gen(function* runReassignVendorCategory() {
+          const decodedProfile = yield* Schema.decodeEffect(
+            BankLineProfileIdSchema
+          )(profileId);
+
+          const decodedCategory = yield* Schema.decodeEffect(
+            BankLineCategoryIdSchema
+          )(categoryId);
+
+          const decodedVendor =
+            yield* Schema.decodeEffect(StudioTextSchema)(vendor);
+
+          return yield* api.reassignVendorCategory({
+            categoryId: decodedCategory,
+            profileId: decodedProfile,
+            vendor: decodedVendor,
           });
         }).pipe(Effect.mapError(toUiError));
     })
@@ -2093,6 +2135,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   EditBankLineCategoryCommand.layer,
   ChangeSubscriptionStatusCommand.layer,
   CategorizeAndRememberCommand.layer,
+  ReassignVendorCategoryCommand.layer,
   AcceptAllSuggestionsCommand.layer,
   ReapplyRulesCommand.layer,
   SaveRuleCommand.layer,
@@ -2144,6 +2187,7 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   EditBankLineCategoryCommand.toLayer(() => Effect.never),
   ChangeSubscriptionStatusCommand.toLayer(() => Effect.never),
   CategorizeAndRememberCommand.toLayer(() => Effect.never),
+  ReassignVendorCategoryCommand.toLayer(() => Effect.never),
   AcceptAllSuggestionsCommand.toLayer(() => Effect.never),
   ReapplyRulesCommand.toLayer(() => Effect.never),
   SaveRuleCommand.toLayer(() => Effect.never),

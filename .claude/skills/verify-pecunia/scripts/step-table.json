@@ -606,6 +606,7 @@
       "capabilities": [
         "readCategorizationStudio",
         "categorizeAndRemember",
+        "reassignVendorCategory",
         "acceptAllSuggestions",
         "saveRule",
         "deleteRule",
@@ -712,10 +713,22 @@
           "readback": true,
           "readOperation": "readCategorizationStudio",
           "equals": "categories=8 rules=8 aliases=4 suggested=0 uncategorized=1 total=1"
+        },
+        {
+          "id": "studio-moves-a-vendor",
+          "equals": "moved=2",
+          "capability": "reassignVendorCategory"
+        },
+        {
+          "id": "studio-move-vendor-reads-back",
+          "readback": true,
+          "readOperation": "readCategorizationStudio",
+          "equals": "categories=8 rules=9 aliases=4 suggested=0 uncategorized=1 total=1"
         }
       ],
       "writeOperations": [
         "categorizeAndRemember",
+        "reassignVendorCategory",
         "acceptAllSuggestions",
         "saveRule",
         "deleteRule",

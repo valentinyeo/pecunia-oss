@@ -24,7 +24,7 @@ import type {
   TimestampMillis,
 } from "./model.js";
 import { selectBankLines } from "./query.js";
-import { normalizeName, normalizeText } from "./rule-match.js";
+import { normalizeName, normalizeText, ruleMatches } from "./rule-match.js";
 import type { ReadScope, WriteScope } from "./scope.js";
 import { BankLineStore } from "./store.js";
 import { StudioInputRejected } from "./studio-input-rejected.js";
@@ -45,13 +45,17 @@ import type {
   CategorizeAndRememberResult,
   CategoryItem,
   CategoryRow,
+  MatchField,
   PayeeRow,
+  ReassignVendorRequest,
+  ReassignVendorResult,
   RuleId,
   RuleItem,
   RuleRow,
   SaveAliasRequest,
   SaveCategoryRequest,
   SaveRuleRequest,
+  StudioLine,
   StudioWrite,
 } from "./studio-model.js";
 import {
@@ -118,6 +122,8 @@ const reviewMark = (at: TimestampMillis) =>
 
 type CategorizeInput = Omit<CategorizeAndRememberRequest, "profileId">;
 
+type ReassignVendorInput = Omit<ReassignVendorRequest, "profileId">;
+
 type SaveRuleInput = Omit<SaveRuleRequest, "profileId">;
 
 type SaveCategoryInput = Omit<SaveCategoryRequest, "profileId">;
@@ -175,17 +181,63 @@ const unknownAliasOf = (scope: WriteScope, aliasId: AliasId) =>
 
 const rememberedRuleFor = (
   rules: readonly RuleRow[],
-  pattern: string
+  pattern: string,
+  matchField: MatchField
 ): RuleRow | undefined =>
   rules.find(
     (rule) =>
       rule.kind === "categorize" &&
-      rule.matchField === "merchant" &&
+      rule.matchField === matchField &&
       rule.matchType === "contains" &&
       rule.direction === "out" &&
       rule.minAmountMinor === null &&
       rule.maxAmountMinor === null &&
       normalizeText(rule.pattern) === normalizeText(pattern)
+  );
+
+const vendorFieldOf = (
+  lines: readonly StudioLine[],
+  vendor: string
+): MatchField | undefined => {
+  const needle = normalizeText(vendor);
+
+  if (lines.some((line) => normalizeText(line.merchant).includes(needle))) {
+    return "merchant";
+  }
+
+  const describedOnly = lines.filter((line) => line.merchant.trim() === "");
+
+  if (
+    describedOnly.some((line) =>
+      normalizeText(line.description).includes(needle)
+    )
+  ) {
+    return "description";
+  }
+
+  return undefined;
+};
+
+const belongsToVendor = (rule: RuleRow, line: StudioLine): boolean =>
+  ruleMatches(rule, line) &&
+  (rule.matchField === "merchant" || line.merchant.trim() === "");
+
+const outrankingPriorityOf = (
+  rules: readonly RuleRow[],
+  rule: RuleRow,
+  lines: readonly StudioLine[]
+): number =>
+  Math.max(
+    rule.priority,
+    ...rules
+      .filter(
+        (other) =>
+          other.id !== rule.id &&
+          other.kind === "categorize" &&
+          other.categoryId !== rule.categoryId &&
+          lines.some((line) => ruleMatches(other, line))
+      )
+      .map((other) => other.priority + 1)
   );
 
 const targetsOf = (
@@ -288,6 +340,13 @@ export class BankLineService extends Context.Service<
       | StudioInputRejected
       | UnknownBankLine
       | UnknownCategory
+    >;
+    readonly reassignVendorCategory: (
+      scope: WriteScope,
+      request: ReassignVendorInput
+    ) => Effect.Effect<
+      ReassignVendorResult,
+      BankLineStoreError | StudioInputRejected | UnknownCategory
     >;
     readonly acceptAllSuggestions: (
       scope: WriteScope
@@ -452,7 +511,7 @@ export class BankLineService extends Context.Service<
         );
       }
 
-      const existing = rememberedRuleFor(book.rules, pattern);
+      const existing = rememberedRuleFor(book.rules, pattern, "merchant");
 
       const rule: RuleRow = {
         categoryId: request.categoryId,
@@ -498,6 +557,82 @@ export class BankLineService extends Context.Service<
         createdRuleId: existing === undefined ? rule.id : null,
         updatedLineId: line.id,
       };
+    });
+
+    const reassignVendorCategory = Effect.fn(
+      "BankLineService.reassignVendorCategory"
+    )(function* reassignVendorCategory(
+      scope: WriteScope,
+      request: ReassignVendorInput
+    ) {
+      const book = yield* store.studio(scope.profileId);
+      const live = yield* store.categories(scope.profileId);
+      const { categoryId, vendor } = request;
+
+      yield* requireLiveCategory(scope, live, categoryId);
+
+      const outgoing = book.lines.filter((line) => line.direction === "out");
+      const matchField = vendorFieldOf(outgoing, vendor);
+
+      if (matchField === undefined) {
+        return yield* rejected(
+          scope,
+          `No outgoing line in profile ${scope.profileId} has a merchant or description containing "${vendor}".`,
+          "Pass statement text from a merchant or description `listBankLines` returns, or map the text to a payee with `saveAlias` first."
+        );
+      }
+
+      const at = yield* nowStamp;
+      const existing = rememberedRuleFor(book.rules, vendor, matchField);
+
+      const draft: RuleRow = {
+        categoryId,
+        clientPayeeId: null,
+        counterpartProfileId: null,
+        createdAt: existing?.createdAt ?? at,
+        direction: "out",
+        enabled: true,
+        id: existing?.id ?? (yield* freshRuleId),
+        kind: "categorize",
+        matchField,
+        matchType: "contains",
+        maxAmountMinor: null,
+        minAmountMinor: null,
+        obligationKind: null,
+        pattern: existing?.pattern ?? vendor,
+        priority: existing?.priority ?? REMEMBERED_RULE_PRIORITY,
+        profileId: scope.profileId,
+        updatedAt: at,
+      };
+
+      const vendorLines = outgoing.filter((line) =>
+        belongsToVendor(draft, line)
+      );
+
+      const rule: RuleRow = {
+        ...draft,
+        priority: outrankingPriorityOf(book.rules, draft, vendorLines),
+      };
+
+      const moved = vendorLines.flatMap((line) =>
+        line.categorization === "confirmed" && line.categoryId === categoryId
+          ? []
+          : [
+              StudioWriteSchema.cases.Confirmed.make({
+                at,
+                categoryId,
+                lineId: line.id,
+              }),
+            ]
+      );
+
+      yield* store.commit(
+        scope.profileId,
+        [StudioWriteSchema.cases.PutRule.make({ rule }), ...moved],
+        at
+      );
+
+      return { movedCount: moved.length, ruleId: rule.id };
     });
 
     const acceptAllSuggestions = Effect.fn(
@@ -786,6 +921,7 @@ export class BankLineService extends Context.Service<
       list,
       readStudio,
       reapplyRules,
+      reassignVendorCategory,
       review,
       saveAlias,
       saveCategory,

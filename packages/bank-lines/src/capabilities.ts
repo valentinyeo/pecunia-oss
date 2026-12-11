@@ -11,6 +11,7 @@ import {
   listBankLinesContract,
   readCategorizationStudioContract,
   reapplyRulesContract,
+  reassignVendorCategoryContract,
   reviewBankLineContract,
   saveAliasContract,
   saveCategoryContract,
@@ -90,6 +91,23 @@ export const categorizeAndRemember = implement(
         categoryId,
         createRule,
         matchPattern,
+      });
+    })
+);
+
+export const reassignVendorCategory = implement(
+  reassignVendorCategoryContract,
+  ({ categoryId, profileId, vendor }) =>
+    Effect.gen(function* reassignProfileVendor() {
+      const person = yield* CurrentPerson;
+
+      const scope = yield* writeScopeOf(person, profileId);
+
+      const service = yield* BankLineService;
+
+      return yield* service.reassignVendorCategory(scope, {
+        categoryId,
+        vendor,
       });
     })
 );
@@ -187,6 +205,7 @@ export const deleteAlias = implement(
 export const studioCapabilities = [
   readCategorizationStudio,
   categorizeAndRemember,
+  reassignVendorCategory,
   acceptAllSuggestions,
   saveRule,
   deleteRule,

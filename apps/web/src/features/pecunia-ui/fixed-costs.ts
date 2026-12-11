@@ -1,8 +1,13 @@
 import { Command, Head, UiSchema } from "@effect/ui";
 import { Html, HtmlSubscription } from "@effect/ui/html";
-import type { BankLine } from "@pecunia/bank-lines/model";
+import type {
+  BankLine,
+  CategorizationStudio,
+  CategoryItem,
+} from "@pecunia/bank-lines/model";
 import type {
   Bound,
+  CategoryReference,
   FixedCostCategory,
   FixedCostsReport,
   FixedCostsWindow,
@@ -12,6 +17,7 @@ import {
   BoundSchema,
   DateOnlySchema,
   FixedCostsWindowSchema,
+  UNKNOWN_VENDOR,
   monthsOfBound,
 } from "@pecunia/reporting";
 import { Match, Predicate, Schema } from "effect";
@@ -20,6 +26,8 @@ import { AsyncResult } from "effect/reactivity";
 import {
   ListBankLinesQuery,
   ReadFixedCostsQuery,
+  ReadStudioQuery,
+  ReassignVendorCategoryCommand,
   ReviewBankLineCommand,
 } from "../../client/pecunia-ui/queries.js";
 import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
@@ -35,6 +43,10 @@ const isDateOnly = Schema.is(DateOnlySchema);
 const SEARCH_LIMIT = 200;
 
 const COMPACT_SHARE_BASIS_POINTS = 600;
+
+const VENDOR_DRAG_TYPE = "application/x-pecunia-vendor";
+
+const SOURCE_DRAG_TYPE = "application/x-pecunia-category";
 
 const PresetSchema = Schema.Literals([
   "ThisMonth",
@@ -163,6 +175,8 @@ const shareOfTotal = (part: number, total: number): number =>
 const FixedCostsModelSchema = Schema.Struct({
   customFrom: Schema.String,
   customTo: Schema.String,
+  dragOver: Schema.NullOr(Schema.String),
+  dragVendor: Schema.NullOr(Schema.String),
   feedback: Schema.NullOr(Schema.String),
   historyRange: HistoryRangeSchema,
   preset: Schema.NullOr(PresetSchema),
@@ -189,19 +203,58 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   ClickedScale: {},
   ClickedScope: { scope: ScopeSchema },
   ClickedVendor: { category: Schema.String, vendor: Schema.String },
+  EndedDrag: {},
+  EnteredDropTarget: { categoryId: Schema.String },
+  FailedMove: { message: Schema.String },
   FailedReview: { message: Schema.String },
+  LeftDropTarget: { categoryId: Schema.String },
   PressedEscape: {},
+  RequestedMove: { categoryId: Schema.String, vendor: Schema.String },
+  StartedDrag: { vendor: Schema.String },
+  SucceededMove: {
+    categoryName: Schema.String,
+    movedCount: Schema.Number,
+    vendor: Schema.String,
+  },
   SucceededReview: {},
 });
 
 type FixedCostsHtml = Html.H<typeof FixedCostsMessage.Type>;
 
 interface VisibleCategory {
+  readonly categoryId: string | null;
   readonly label: string;
   readonly spendMinor: number;
   readonly transactionCount: number;
   readonly vendors: readonly FixedCostVendor[];
 }
+
+const categoryIdOf = (reference: CategoryReference): string | null =>
+  Match.value(reference).pipe(
+    Match.tag("Categorised", ({ categoryId }) => categoryId),
+    Match.tag("Uncategorised", () => null),
+    Match.exhaustive
+  );
+
+const moveTargetsOf = (
+  studio: CategorizationStudio | null
+): readonly CategoryItem[] =>
+  studio === null
+    ? []
+    : studio.categories
+        .filter((category) => !category.archived)
+        .toSorted((left, right) => left.name.localeCompare(right.name));
+
+const requestedMoveOf = (
+  data: Readonly<Record<string, string>>,
+  categoryId: string
+): typeof FixedCostsMessage.Type | undefined => {
+  const vendor = data[VENDOR_DRAG_TYPE];
+
+  return vendor === undefined || vendor.length === 0
+    ? undefined
+    : FixedCostsMessage.RequestedMove({ categoryId, vendor });
+};
 
 const scopedVendorsOf = (
   category: FixedCostCategory,
@@ -265,7 +318,15 @@ const visibleCategoriesOf = (
 
       return vendors.length === 0
         ? []
-        : [{ label, spendMinor, transactionCount, vendors }];
+        : [
+            {
+              categoryId: categoryIdOf(category.category),
+              label,
+              spendMinor,
+              transactionCount,
+              vendors,
+            },
+          ];
     })
     .toSorted(byVisibleSpend);
 };
@@ -418,6 +479,7 @@ const renderTopbar = (
 
 interface ColumnInput {
   readonly category: VisibleCategory;
+  readonly dragOver: string | null;
   readonly heightPercent: number;
   readonly index: number;
   readonly months: number;
@@ -437,7 +499,7 @@ const renderVendor = (
   const recurring = vendor.recurring ? " · Recurring" : "";
   const compact = share < COMPACT_SHARE_BASIS_POINTS;
 
-  return h.button
+  const button = h.button
     .key(vendor.vendor)
     .attr("type", "button")
     .attr("aria-label", vendor.vendor)
@@ -462,60 +524,103 @@ const renderVendor = (
         category: category.label,
         vendor: vendor.vendor,
       })
-    )
-    .children(
-      h.span.class(sx(fixedCostsStyles.vendorName)).children(vendor.vendor),
-      compact
-        ? null
-        : h.span.class(sx(fixedCostsStyles.vendorAmount)).children(amount)
     );
+
+  const source =
+    vendor.vendor === UNKNOWN_VENDOR
+      ? button
+      : button
+          .draggable(
+            {
+              [SOURCE_DRAG_TYPE]: category.categoryId ?? "",
+              [VENDOR_DRAG_TYPE]: vendor.vendor,
+            },
+            { effectAllowed: "move" }
+          )
+          .on(
+            "dragstart",
+            FixedCostsMessage.StartedDrag({ vendor: vendor.vendor })
+          )
+          .on("dragend", FixedCostsMessage.EndedDrag());
+
+  return source.children(
+    h.span.class(sx(fixedCostsStyles.vendorName)).children(vendor.vendor),
+    compact
+      ? null
+      : h.span.class(sx(fixedCostsStyles.vendorAmount)).children(amount)
+  );
 };
 
 const renderColumn = (h: FixedCostsHtml, input: ColumnInput) => {
-  const { category, heightPercent, index, months, report, total } = input;
+  const { category, dragOver, heightPercent, index } = input;
+  const { months, report, total } = input;
+  const { categoryId } = category;
   const vendors = category.vendors.length;
 
-  return h.div
+  const column = h.div
     .key(category.label)
-    .class(sx(fixedCostsStyles.column))
-    .children(
-      h.div
-        .class(sx(fixedCostsStyles.columnTop))
-        .children(
-          h.span
-            .class(sx(fixedCostsStyles.columnAmount))
-            .children(formatMinor(category.spendMinor, report.currency)),
-          h.span
-            .class(sx(fixedCostsStyles.columnSub))
-            .children(
-              `${perMonthOf(category.spendMinor, months, report.currency)} · ${sharePercentOf(shareOfTotal(category.spendMinor, total))}`
-            )
-        ),
-      h.div.class(sx(fixedCostsStyles.well)).children(
-        h.div
-          .attr("style", `height: ${heightPercent}%`)
-          .class(sx(fixedCostsStyles.stack))
-          .children(
-            category.vendors.map((vendor, vendorIndex) =>
-              renderVendor(h, input, { vendor, vendorIndex })
-            )
-          )
-      ),
-      h.div.class(sx(fixedCostsStyles.columnFoot)).children(
-        h.div.class(sx(fixedCostsStyles.columnName)).children(
-          h.span
-            .attr("aria-hidden", "true")
-            .attr("style", `background-color: ${shadeOf(index, 0)}`)
-            .class(sx(fixedCostsStyles.swatch)),
-          category.label
-        ),
-        h.div
-          .class(sx(fixedCostsStyles.columnMeta))
-          .children(
-            `${vendors} ${vendors === 1 ? "vendor" : "vendors"} · ${category.transactionCount} tx`
-          )
+    .attr("aria-label", `${category.label} category`)
+    .attr("role", "group")
+    .class(
+      sx(
+        fixedCostsStyles.column,
+        categoryId !== null &&
+          dragOver === categoryId &&
+          fixedCostsStyles.columnDropTarget
       )
     );
+
+  const target =
+    categoryId === null
+      ? column
+      : column
+          .dropTarget({ accepts: [VENDOR_DRAG_TYPE], dropEffect: "move" })
+          .on("drop", ({ data }) =>
+            data[SOURCE_DRAG_TYPE] === categoryId
+              ? undefined
+              : requestedMoveOf(data, categoryId)
+          )
+          .on("dragenter", FixedCostsMessage.EnteredDropTarget({ categoryId }))
+          .on("dragleave", FixedCostsMessage.LeftDropTarget({ categoryId }));
+
+  return target.children(
+    h.div
+      .class(sx(fixedCostsStyles.columnTop))
+      .children(
+        h.span
+          .class(sx(fixedCostsStyles.columnAmount))
+          .children(formatMinor(category.spendMinor, report.currency)),
+        h.span
+          .class(sx(fixedCostsStyles.columnSub))
+          .children(
+            `${perMonthOf(category.spendMinor, months, report.currency)} · ${sharePercentOf(shareOfTotal(category.spendMinor, total))}`
+          )
+      ),
+    h.div.class(sx(fixedCostsStyles.well)).children(
+      h.div
+        .attr("style", `height: ${heightPercent}%`)
+        .class(sx(fixedCostsStyles.stack))
+        .children(
+          category.vendors.map((vendor, vendorIndex) =>
+            renderVendor(h, input, { vendor, vendorIndex })
+          )
+        )
+    ),
+    h.div.class(sx(fixedCostsStyles.columnFoot)).children(
+      h.div.class(sx(fixedCostsStyles.columnName)).children(
+        h.span
+          .attr("aria-hidden", "true")
+          .attr("style", `background-color: ${shadeOf(index, 0)}`)
+          .class(sx(fixedCostsStyles.swatch)),
+        category.label
+      ),
+      h.div
+        .class(sx(fixedCostsStyles.columnMeta))
+        .children(
+          `${vendors} ${vendors === 1 ? "vendor" : "vendors"} · ${category.transactionCount} tx`
+        )
+    )
+  );
 };
 
 const renderColumns = (
@@ -542,6 +647,7 @@ const renderColumns = (
       categories.map((category, index) =>
         renderColumn(h, {
           category,
+          dragOver: model.dragOver,
           heightPercent:
             model.scale === "Full" || largest === 0
               ? 100
@@ -785,7 +891,77 @@ const renderHistory = (
   );
 };
 
-const renderCrumbs = (h: FixedCostsHtml, model: FixedCostsModel) =>
+const renderMoveSelect = (
+  h: FixedCostsHtml,
+  vendor: string,
+  targets: readonly CategoryItem[]
+) =>
+  h.label.class(sx(fixedCostsStyles.moveField)).children(
+    "Move vendor to",
+    h.select
+      .attr("aria-label", "Move vendor to category")
+      .class(sx(pecuniaUiStyles.input, styles.focus))
+      .value("")
+      .on("change", ({ value }) =>
+        value === ""
+          ? undefined
+          : FixedCostsMessage.RequestedMove({ categoryId: value, vendor })
+      )
+      .children([
+        h.option.key("none").attr("value", "").children("Choose a category…"),
+        ...targets.map((target) =>
+          h.option.key(target.id).attr("value", target.id).children(target.name)
+        ),
+      ])
+  );
+
+const renderDropBar = (
+  h: FixedCostsHtml,
+  vendor: string,
+  input: {
+    readonly dragOver: string | null;
+    readonly targets: readonly CategoryItem[];
+  }
+) =>
+  h.div
+    .attr("aria-label", "Drop onto any category")
+    .attr("role", "group")
+    .class(sx(fixedCostsStyles.dropBar))
+    .children(
+      h.span
+        .class(sx(fixedCostsStyles.dropBarLabel))
+        .children(`Drop ${vendor} onto any category`),
+      h.div.class(sx(fixedCostsStyles.dropPills)).children(
+        input.targets.map((target) =>
+          h.div
+            .key(target.id)
+            .attr("title", `Move ${vendor} to ${target.name}`)
+            .class(
+              sx(
+                fixedCostsStyles.dropPill,
+                input.dragOver === target.id && fixedCostsStyles.dropPillOn
+              )
+            )
+            .dropTarget({ accepts: [VENDOR_DRAG_TYPE], dropEffect: "move" })
+            .on("drop", ({ data }) => requestedMoveOf(data, target.id))
+            .on(
+              "dragenter",
+              FixedCostsMessage.EnteredDropTarget({ categoryId: target.id })
+            )
+            .on(
+              "dragleave",
+              FixedCostsMessage.LeftDropTarget({ categoryId: target.id })
+            )
+            .children(target.name)
+        )
+      )
+    );
+
+const renderCrumbs = (
+  h: FixedCostsHtml,
+  model: FixedCostsModel,
+  targets: readonly CategoryItem[]
+) =>
   h.div
     .class(sx(fixedCostsStyles.crumbs))
     .children(
@@ -801,6 +977,9 @@ const renderCrumbs = (h: FixedCostsHtml, model: FixedCostsModel) =>
         .children(
           `${model.selectedCategory ?? "Category"} › ${model.selectedVendor ?? ""}`
         ),
+      model.selectedVendor === null || model.selectedVendor === UNKNOWN_VENDOR
+        ? null
+        : renderMoveSelect(h, model.selectedVendor, targets),
       h.a
         .attr("href", PecuniaRoute.print(PecuniaRoute.Transactions()))
         .class(sx(pecuniaUiStyles.linkButton, styles.focus))
@@ -846,12 +1025,21 @@ export const FixedCostsPage = Html.component({
           : { profileId: props.profileId, window: model.window },
       query: ReadFixedCostsQuery,
     },
+    studio: {
+      args: ({ props }) =>
+        props.profileId.length === 0
+          ? undefined
+          : { profileId: props.profileId },
+      query: ReadStudioQuery,
+    },
   },
 }).make({
   head: () => [Head.title("All expenses")],
   init: () => ({
     customFrom: "",
     customTo: "",
+    dragOver: null,
+    dragVendor: null,
     feedback: null,
     historyRange: "Timeframe",
     preset: "Months12",
@@ -946,7 +1134,15 @@ export const FixedCostsPage = Html.component({
           selectedLineId: null,
           selectedVendor: vendor,
         }),
+      EndedDrag: () => $.evolve({ dragOver: null, dragVendor: null }),
+      EnteredDropTarget: ({ categoryId }) => $.evolve({ dragOver: categoryId }),
+      FailedMove: ({ message: text }) =>
+        $.evolve({ feedback: `Could not move the vendor: ${text}` }),
       FailedReview: ({ message: text }) => $.evolve({ feedback: text }),
+      LeftDropTarget: ({ categoryId }) =>
+        $.model.dragOver === categoryId
+          ? $.evolve({ dragOver: null })
+          : $.model,
       PressedEscape: () =>
         $.model.selectedVendor === null
           ? $.model
@@ -956,6 +1152,49 @@ export const FixedCostsPage = Html.component({
               selectedLineId: null,
               selectedVendor: null,
             }),
+      RequestedMove: ({ categoryId, vendor }) => {
+        const studio = AsyncResult.isSuccess($.queries.studio)
+          ? $.queries.studio.value
+          : null;
+
+        const target = moveTargetsOf(studio).find(
+          (candidate) => candidate.id === categoryId
+        );
+
+        const categoryName = target?.name ?? "the chosen category";
+
+        return $.evolve({
+          dragOver: null,
+          dragVendor: null,
+          feedback: `Moving ${vendor} to ${categoryName}…`,
+        }).run(
+          ReassignVendorCategoryCommand.make({
+            categoryId,
+            profileId: $.props.profileId,
+            vendor,
+          }).pipe(
+            Command.match({
+              onFailure: (error) =>
+                FixedCostsMessage.FailedMove({ message: error.message }),
+              onSuccess: ({ movedCount }) =>
+                FixedCostsMessage.SucceededMove({
+                  categoryName,
+                  movedCount,
+                  vendor,
+                }),
+            })
+          )
+        );
+      },
+      StartedDrag: ({ vendor }) => $.evolve({ dragVendor: vendor }),
+      SucceededMove: ({ categoryName, movedCount, vendor }) =>
+        $.evolve({
+          feedback: `Moved ${vendor} (${movedCount} transactions) to ${categoryName} and saved rule for future payments.`,
+          selectedCategory:
+            $.model.selectedVendor === vendor
+              ? categoryName
+              : $.model.selectedCategory,
+        }),
       SucceededReview: () =>
         $.evolve({ feedback: "Payment marked reviewed and saved to D1." }),
     }),
@@ -964,11 +1203,21 @@ export const FixedCostsPage = Html.component({
       ? h.queries.report.value
       : null;
 
+    const targets = moveTargetsOf(
+      AsyncResult.isSuccess(h.queries.studio) ? h.queries.studio.value : null
+    );
+
     return h.section
       .attr("aria-label", "All expenses")
       .class(sx(fixedCostsStyles.page))
       .children(
         renderTopbar(h, model, report),
+        model.dragVendor === null
+          ? null
+          : renderDropBar(h, model.dragVendor, {
+              dragOver: model.dragOver,
+              targets,
+            }),
         model.feedback === null
           ? null
           : h.p
@@ -989,7 +1238,7 @@ export const FixedCostsPage = Html.component({
               onSuccess: ({ value }) => renderColumns(h, model, value),
             })
           : h.div.class(sx(fixedCostsStyles.page)).children(
-              renderCrumbs(h, model),
+              renderCrumbs(h, model, targets),
               AsyncResult.match(h.queries.history, {
                 onFailure: ({ cause }) =>
                   h.p

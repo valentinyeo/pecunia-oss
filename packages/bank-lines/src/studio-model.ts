@@ -329,6 +329,21 @@ export const CategorizeAndRememberResultSchema = Schema.Struct({
 export type CategorizeAndRememberResult =
   typeof CategorizeAndRememberResultSchema.Type;
 
+export const ReassignVendorRequestSchema = Schema.Struct({
+  categoryId: CategoryIdSchema,
+  profileId: ProfileIdSchema,
+  vendor: StudioTextSchema,
+});
+
+export type ReassignVendorRequest = typeof ReassignVendorRequestSchema.Type;
+
+export const ReassignVendorResultSchema = Schema.Struct({
+  movedCount: CountSchema,
+  ruleId: RuleIdSchema,
+});
+
+export type ReassignVendorResult = typeof ReassignVendorResultSchema.Type;
+
 export const AcceptAllSuggestionsRequestSchema = Schema.Struct({
   profileId: ProfileIdSchema,
 });

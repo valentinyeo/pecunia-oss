@@ -12,6 +12,7 @@ import {
   listBankLines,
   readCategorizationStudio,
   reapplyRules,
+  reassignVendorCategory,
   saveAlias,
   saveCategory,
   saveRule,
@@ -60,6 +61,8 @@ const suggestedCoffee = lineId("0192f0c1-0031-7ab6-8c3b-c3bb339364f8");
 
 const hostedLine = lineId("0192f0c1-0028-7018-8357-3578945c907b");
 
+const pendingHostedLine = lineId("0192f0c1-0032-754e-8db8-db8922229d3c");
+
 const refundedLine = lineId("0192f0c1-0030-7085-8d2f-d2f021323f32");
 
 const demoAccount = "0192f0c1-0006-7b7b-8ffd-ffde623dd8df";
@@ -68,6 +71,12 @@ const viewerPerson = Schema.decodeSync(PersonSchema)({
   email: "finance@example.com",
   memberships: [{ profileId: demoProfileId, role: "viewer" }],
   personId: "person-viewer",
+});
+
+const strangerPerson = Schema.decodeSync(PersonSchema)({
+  email: "stranger@example.com",
+  memberships: [],
+  personId: "person-stranger",
 });
 
 const demoStudioLayer = () =>
@@ -265,6 +274,13 @@ describe("categorization studio over the migrated demo D1 book", () => {
               profileId: demoProfileId,
             })
             .pipe(Effect.flip),
+          yield* reassignVendorCategory
+            .handler({
+              categoryId: software,
+              profileId: demoProfileId,
+              vendor: "Demo Coffee",
+            })
+            .pipe(Effect.flip),
           yield* acceptAllSuggestions
             .handler({ profileId: demoProfileId })
             .pipe(Effect.flip),
@@ -287,6 +303,149 @@ describe("categorization studio over the migrated demo D1 book", () => {
         Effect.provideService(CurrentPerson, viewerPerson),
         Effect.provide(demoStudioLayer())
       )
+  );
+
+  it.effect(
+    "moving a vendor confirms every past outgoing line in the new category, even one confirmed elsewhere, and outranks the rule that sorted it wrongly so later lines follow",
+    () =>
+      Effect.gen(function* moveVendor() {
+        const base: RuleBase = {
+          direction: "out",
+          enabled: true,
+          matchField: "merchant",
+          matchType: "contains",
+          priority: 500,
+          profileId: demoProfileId,
+          ruleId: null,
+        };
+
+        const wrongRule = yield* saveRule.handler({
+          ...base,
+          categoryId: meals,
+          kind: "categorize",
+          pattern: "Cloud Hosting",
+        });
+
+        const uncategorised = yield* insertSpend(
+          "0192f0c1-0900-7000-8000-000000000021",
+          "DEMO CLOUD HOSTING EU",
+          "",
+          1_767_200_000_000
+        );
+
+        expect((yield* lineStateOf(hostedLine))?.categorization).toBe(
+          "applied"
+        );
+
+        expect((yield* lineStateOf(pendingHostedLine))?.category_id).toBe(
+          cloud
+        );
+
+        const rulesBefore = (yield* readStudio).rules.length;
+
+        const result = yield* reassignVendorCategory.handler({
+          categoryId: software,
+          profileId: demoProfileId,
+          vendor: "Demo Cloud Hosting",
+        });
+
+        expect(result.movedCount).toBe(3);
+
+        for (const id of [hostedLine, pendingHostedLine, uncategorised]) {
+          const state = yield* lineStateOf(id);
+
+          expect(state?.categorization).toBe("confirmed");
+          expect(state?.category_id).toBe(software);
+          expect(state?.applied_rule_id).toBeNull();
+        }
+
+        expect((yield* lineStateOf(suggestedCoffee))?.categorization).toBe(
+          "suggested"
+        );
+
+        const studio = yield* readStudio;
+        const saved = studio.rules.find((rule) => rule.id === result.ruleId);
+
+        expect(studio.rules).toHaveLength(rulesBefore + 1);
+        expect(saved?.categoryId).toBe(software);
+        expect(saved?.pattern).toBe("Demo Cloud Hosting");
+        expect(saved?.direction).toBe("out");
+        expect(saved?.priority).toBeGreaterThan(wrongRule.priority);
+
+        const later = yield* insertSpend(
+          "0192f0c1-0900-7000-8000-000000000022",
+          "Demo Cloud Hosting Q1",
+          "",
+          1_767_300_000_000
+        );
+
+        yield* reapplyRules.handler({ profileId: demoProfileId });
+
+        const laterState = yield* lineStateOf(later);
+
+        expect(laterState?.category_id).toBe(software);
+        expect(laterState?.applied_rule_id).toBe(result.ruleId);
+
+        const again = yield* reassignVendorCategory.handler({
+          categoryId: software,
+          profileId: demoProfileId,
+          vendor: "demo  cloud hosting",
+        });
+
+        expect(again.ruleId).toBe(result.ruleId);
+        expect(again.movedCount).toBe(1);
+        expect((yield* readStudio).rules).toHaveLength(rulesBefore + 1);
+      }).pipe(Effect.provide(demoStudioLayer()))
+  );
+
+  it.effect(
+    "moving a vendor refuses text no outgoing line carries, a category the profile does not own, and a person outside the profile",
+    () =>
+      Effect.gen(function* refuseVendorMoves() {
+        const unknownVendor = yield* reassignVendorCategory
+          .handler({
+            categoryId: software,
+            profileId: demoProfileId,
+            vendor: "Unknown vendor",
+          })
+          .pipe(Effect.flip);
+
+        expect(Predicate.isTagged(unknownVendor, "StudioInputRejected")).toBe(
+          true
+        );
+
+        const foreignCategory = yield* reassignVendorCategory
+          .handler({
+            categoryId: categoryId("0192f0c1-0999-7000-8000-000000000999"),
+            profileId: demoProfileId,
+            vendor: "Demo Coffee",
+          })
+          .pipe(Effect.flip);
+
+        expect(Predicate.isTagged(foreignCategory, "UnknownCategory")).toBe(
+          true
+        );
+
+        const stranger = yield* reassignVendorCategory
+          .handler({
+            categoryId: software,
+            profileId: demoProfileId,
+            vendor: "Demo Coffee",
+          })
+          .pipe(
+            Effect.provideService(CurrentPerson, strangerPerson),
+            Effect.flip
+          );
+
+        expect(Predicate.isTagged(stranger, "Forbidden")).toBe(true);
+
+        const studio = yield* readStudio;
+
+        expect(studio.rules).toHaveLength(7);
+        expect((yield* lineStateOf(suggestedCoffee))?.categorization).toBe(
+          "suggested"
+        );
+      }).pipe(Effect.provide(demoStudioLayer()))
   );
 
   it.effect("accepting all suggestions confirms each suggested line once", () =>

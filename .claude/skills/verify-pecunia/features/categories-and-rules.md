@@ -1,6 +1,6 @@
 # Categories and rules
 
-Status: partly built. The schema, the demo rules, the matching engine in `packages/categorize`, and the D1 `Categorization` repository in `packages/database` exist on `main`. The nine categorization studio capabilities in `packages/bank-lines` read and write categories, rules, aliases, and the review inbox against D1 and the memory store, and a Wise sync applies the profile's enabled rules to the lines it inserts. The screens at `/app/review`, `/app/rules`, `/app/aliases`, and `/app/categories` call those capabilities through the app's query layer; `/app/merchants` still reads the client-side demo catalogue.
+Status: partly built. The schema, the demo rules, the matching engine in `packages/categorize`, and the D1 `Categorization` repository in `packages/database` exist on `main`. The ten categorization studio capabilities in `packages/bank-lines` read and write categories, rules, aliases, and the review inbox against D1 and the memory store, and a Wise sync applies the profile's enabled rules to the lines it inserts. The screens at `/app/review`, `/app/rules`, `/app/aliases`, and `/app/categories` call those capabilities through the app's query layer, and `/app/fixed-costs` moves a vendor by drag and drop or a Move vendor menu; `/app/merchants` still reads the client-side demo catalogue.
 
 ## What it promises
 
@@ -14,6 +14,7 @@ Status: partly built. The schema, the demo rules, the matching engine in `packag
 
 - `readCategorizationStudio` (`packages/bank-lines/src/capabilities.ts`) reads one profile's categories, rules by priority, aliases, and the review inbox: posted outgoing lines with no classification whose category is unset or only suggested, newest first, at most 100.
 - `categorizeAndRemember` (`packages/bank-lines/src/capabilities.ts`) confirms one line's category and, when asked, remembers a `contains` merchant rule at priority 100 (or retargets the same rule) and backfills every line the rule now matches.
+- `reassignVendorCategory` (`packages/bank-lines/src/capabilities.ts`) moves one vendor into a live category: every outgoing line whose merchant contains the vendor text (or, when no merchant does, a line with no merchant whose description does) is confirmed in it, including a line confirmed elsewhere before. It saves or retargets a `contains` rule for that text at priority 100, or one above any other categorize rule that matches the vendor's lines, so later syncs follow the move. Text no outgoing line carries is refused with `StudioInputRejected`.
 - `acceptAllSuggestions` (`packages/bank-lines/src/capabilities.ts`) confirms every suggested category in one profile.
 - `saveRule` (`packages/bank-lines/src/capabilities.ts`) creates or edits a rule; `income_client` and `tax_payment` rules can only be edited, because their targets are not editable here.
 - `deleteRule` (`packages/bank-lines/src/capabilities.ts`) deletes a rule after detaching its lines: an applied category becomes confirmed and a classification it set returns to `none`.
@@ -57,7 +58,7 @@ The demo rule set is the fixture for ordering: the `Demo Cloud Hosting` contains
 
 ### The categorization studio capabilities
 
-The `categorization-studio` step runs `drive-studio.mjs` against a fresh migrated demo D1 book in memory, counting every `commit` and `patch` on the store. It reads the studio, has a viewer try to remember a category, inserts four outgoing lines (`Demo Bakery` three ways and `Demo Garage`), remembers `Meals` for the first, accepts all suggestions, saves an exclusion rule for `Demo Garage`, reapplies rules, deletes that rule, saves a `Groceries` category, and saves and deletes an alias. Each write is read back through `readCategorizationStudio`.
+The `categorization-studio` step runs `drive-studio.mjs` against a fresh migrated demo D1 book in memory, counting every `commit` and `patch` on the store. It reads the studio, has a viewer try to remember a category, inserts four outgoing lines (`Demo Bakery` three ways and `Demo Garage`), remembers `Meals` for the first, accepts all suggestions, saves an exclusion rule for `Demo Garage`, reapplies rules, deletes that rule, saves a `Groceries` category, saves and deletes an alias, and moves the `Demo Cloud Hosting` vendor into `Software`. Each write is read back through `readCategorizationStudio`.
 
 - `studio-reads-the-demo-book`: the studio reads 7 categories, 7 rules, 4 aliases, and an inbox of 1 suggested line whose top suggestion is `Meals`.
 - `studio-refuses-a-viewer`: a viewer who tries to remember a category gets `Forbidden`.
@@ -77,6 +78,8 @@ The `categorization-studio` step runs `drive-studio.mjs` against a fresh migrate
 - `studio-alias-reads-back`: the studio reads 5 aliases.
 - `studio-deletes-an-alias`: deleting that alias answers `deleted=true`.
 - `studio-delete-alias-reads-back`: the studio reads 4 aliases again.
+- `studio-moves-a-vendor`: moving `Demo Cloud Hosting` into `Software` confirms its 2 outgoing lines, the one the demo rule applied and the pending one confirmed in `Cloud`.
+- `studio-move-vendor-reads-back`: the studio reads 9 rules and the same inbox of 1 uncategorized line.
 
 ### The categories and rules screens
 

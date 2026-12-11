@@ -26,6 +26,8 @@ import {
   ReadCategorizationStudioRequestSchema,
   ReapplyRulesRequestSchema,
   ReapplyRulesResultSchema,
+  ReassignVendorRequestSchema,
+  ReassignVendorResultSchema,
   RuleItemSchema,
   SaveAliasRequestSchema,
   SaveCategoryRequestSchema,
@@ -95,6 +97,23 @@ export const categorizeAndRememberContract = defineContract(
     ]),
     input: CategorizeAndRememberRequestSchema,
     output: CategorizeAndRememberResultSchema,
+  }
+);
+
+export const reassignVendorCategoryContract = defineContract(
+  "reassignVendorCategory",
+  {
+    annotations: { idempotent: true },
+    description:
+      "Move every outgoing line of one vendor into a live category and remember the move. The vendor is statement text: a line belongs to it when its merchant contains the text, ignoring case and spacing, or, when no merchant does, when it has no merchant and its description does. Every such line is confirmed in the category, including a line confirmed in another category before. A categorize contains-rule for that text on outgoing lines is saved, or the same rule is pointed at the category, at priority 100 or one above any other categorize rule that matches those lines, so later syncs sort the vendor the same way. A vendor no outgoing line matches is refused. Everything happens in one write. Only an owner may do this.",
+    failure: Schema.Union([
+      BankLineStoreError,
+      Forbidden,
+      StudioInputRejected,
+      UnknownCategory,
+    ]),
+    input: ReassignVendorRequestSchema,
+    output: ReassignVendorResultSchema,
   }
 );
 
@@ -183,6 +202,7 @@ export const deleteAliasContract = defineContract("deleteAlias", {
 export const studioContracts = [
   readCategorizationStudioContract,
   categorizeAndRememberContract,
+  reassignVendorCategoryContract,
   acceptAllSuggestionsContract,
   saveRuleContract,
   deleteRuleContract,

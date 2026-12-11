@@ -131,6 +131,7 @@ it("projects every bank line and studio contract onto one RPC group", () => {
     "reviewBankLine",
     "readCategorizationStudio",
     "categorizeAndRemember",
+    "reassignVendorCategory",
     "acceptAllSuggestions",
     "saveRule",
     "deleteRule",
@@ -157,6 +158,7 @@ it("marks reads read-only and leaves every bank line write approved as itself", 
   expect(annotations.categorizeAndRemember?.idempotent).toBe(false);
 
   const studioWrites = [
+    "reassignVendorCategory",
     "acceptAllSuggestions",
     "saveRule",
     "deleteRule",
