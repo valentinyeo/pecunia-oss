@@ -272,146 +272,157 @@ export const InvestmentsPage = Html.component({
                       .children(String(portfolio.unknownCount))
                   )
               ),
-              ...portfolio.groups.map((group) =>
-                h.div
-                  .key(group.platform.id)
-                  .class(sx(pecuniaUiStyles.tableCard))
-                  .children(
-                    h.div
-                      .class(sx(pecuniaUiStyles.cardHead))
-                      .children(
-                        h.h2
-                          .class(sx(styles.sectionTitle))
-                          .children(group.platform.label),
-                        h.span
-                          .class(sx(pecuniaUiStyles.monoValue))
-                          .children(formatTotal(group.total))
-                      ),
-                    group.holdings.length === 0
-                      ? h.p
-                          .class(sx(pecuniaUiStyles.muted))
-                          .children("No holdings on this platform.")
-                      : h.table.class(sx(pecuniaUiStyles.table)).children(
-                          h.thead.children(
-                            h.tr.children(
-                              h.th
-                                .class(sx(pecuniaUiStyles.tableHeader))
-                                .children("Holding"),
-                              h.th
-                                .class(sx(pecuniaUiStyles.tableHeader))
-                                .children("Qty"),
-                              h.th
-                                .class(
-                                  sx(
-                                    pecuniaUiStyles.tableHeader,
-                                    pecuniaUiStyles.tableCellRight
+              ...(portfolio.groups.some((group) => group.holdings.length > 0)
+                ? portfolio.groups
+                    .filter((group) => group.holdings.length > 0)
+                    .map((group) =>
+                      h.div
+                        .key(group.platform.id)
+                        .class(sx(pecuniaUiStyles.tableCard))
+                        .children(
+                          h.div
+                            .class(sx(pecuniaUiStyles.cardHead))
+                            .children(
+                              h.h2
+                                .class(sx(styles.sectionTitle))
+                                .children(group.platform.label),
+                              h.span
+                                .class(sx(pecuniaUiStyles.monoValue))
+                                .children(formatTotal(group.total))
+                            ),
+                          h.table.class(sx(pecuniaUiStyles.table)).children(
+                            h.thead.children(
+                              h.tr.children(
+                                h.th
+                                  .class(sx(pecuniaUiStyles.tableHeader))
+                                  .children("Holding"),
+                                h.th
+                                  .class(sx(pecuniaUiStyles.tableHeader))
+                                  .children("Qty"),
+                                h.th
+                                  .class(
+                                    sx(
+                                      pecuniaUiStyles.tableHeader,
+                                      pecuniaUiStyles.tableCellRight
+                                    )
                                   )
-                                )
-                                .children("Unit price"),
-                              h.th
-                                .class(
-                                  sx(
-                                    pecuniaUiStyles.tableHeader,
-                                    pecuniaUiStyles.tableCellRight
+                                  .children("Unit price"),
+                                h.th
+                                  .class(
+                                    sx(
+                                      pecuniaUiStyles.tableHeader,
+                                      pecuniaUiStyles.tableCellRight
+                                    )
                                   )
-                                )
-                                .children("Value"),
-                              h.th
-                                .class(
-                                  sx(
-                                    pecuniaUiStyles.tableHeader,
-                                    pecuniaUiStyles.tableCellRight
+                                  .children("Value"),
+                                h.th
+                                  .class(
+                                    sx(
+                                      pecuniaUiStyles.tableHeader,
+                                      pecuniaUiStyles.tableCellRight
+                                    )
                                   )
-                                )
-                                .children("Gain"),
-                              h.th
-                                .class(sx(pecuniaUiStyles.tableHeader))
-                                .children("Actions")
-                            )
-                          ),
-                          h.tbody.children(
-                            group.holdings.map((holding) =>
-                              h.tr.key(holding.holdingId).children(
-                                h.td
-                                  .class(sx(pecuniaUiStyles.tableCell))
-                                  .children(
-                                    h.span
-                                      .class(sx(styles.accountName))
-                                      .children(holding.symbol),
-                                    h.span
-                                      .class(sx(pecuniaUiStyles.rowMeta))
-                                      .children(
-                                        `${holding.name} · ${holding.assetType} · ${holding.state}`
+                                  .children("Gain"),
+                                h.th
+                                  .class(sx(pecuniaUiStyles.tableHeader))
+                                  .children("Actions")
+                              )
+                            ),
+                            h.tbody.children(
+                              group.holdings.map((holding) =>
+                                h.tr.key(holding.holdingId).children(
+                                  h.td
+                                    .class(sx(pecuniaUiStyles.tableCell))
+                                    .children(
+                                      h.span
+                                        .class(sx(styles.accountName))
+                                        .children(holding.symbol),
+                                      h.span
+                                        .class(sx(pecuniaUiStyles.rowMeta))
+                                        .children(
+                                          `${holding.name} · ${holding.assetType} · ${holding.state}`
+                                        )
+                                    ),
+                                  h.td
+                                    .class(
+                                      sx(
+                                        pecuniaUiStyles.tableCell,
+                                        pecuniaUiStyles.monoValue
                                       )
-                                  ),
-                                h.td
-                                  .class(
-                                    sx(
-                                      pecuniaUiStyles.tableCell,
-                                      pecuniaUiStyles.monoValue
                                     )
-                                  )
-                                  .children(
-                                    formatQuantityMicros(holding.quantity)
-                                  ),
-                                h.td
-                                  .class(
-                                    sx(
-                                      pecuniaUiStyles.tableCell,
-                                      pecuniaUiStyles.tableCellRight
-                                    )
-                                  )
-                                  .children(
-                                    Option.match(holding.price, {
-                                      onNone: () => "Unpriced",
-                                      onSome: (price) =>
-                                        formatMinor(
-                                          price.minor,
-                                          price.currency
-                                        ),
-                                    })
-                                  ),
-                                h.td
-                                  .class(
-                                    sx(
-                                      pecuniaUiStyles.tableCell,
-                                      pecuniaUiStyles.tableCellRight
-                                    )
-                                  )
-                                  .children(formatHoldingValue(holding.value)),
-                                h.td
-                                  .class(
-                                    sx(
-                                      pecuniaUiStyles.tableCell,
-                                      pecuniaUiStyles.tableCellRight
-                                    )
-                                  )
-                                  .children(
-                                    Predicate.isTagged(holding.value, "Known")
-                                      ? formatGain(holding.value.gain)
-                                      : "—"
-                                  ),
-                                h.td
-                                  .class(sx(pecuniaUiStyles.tableCell))
-                                  .children(
-                                    h.button
-                                      .attr("type", "button")
-                                      .class(sx(pecuniaUiStyles.button))
-                                      .on(
-                                        "click",
-                                        InvestmentsMessage.ClickedDelete({
-                                          holdingId: holding.holdingId,
-                                          symbol: holding.symbol,
-                                        })
+                                    .children(
+                                      formatQuantityMicros(holding.quantity)
+                                    ),
+                                  h.td
+                                    .class(
+                                      sx(
+                                        pecuniaUiStyles.tableCell,
+                                        pecuniaUiStyles.tableCellRight
                                       )
-                                      .children("Delete")
-                                  )
+                                    )
+                                    .children(
+                                      Option.match(holding.price, {
+                                        onNone: () => "Unpriced",
+                                        onSome: (price) =>
+                                          formatMinor(
+                                            price.minor,
+                                            price.currency
+                                          ),
+                                      })
+                                    ),
+                                  h.td
+                                    .class(
+                                      sx(
+                                        pecuniaUiStyles.tableCell,
+                                        pecuniaUiStyles.tableCellRight
+                                      )
+                                    )
+                                    .children(
+                                      formatHoldingValue(holding.value)
+                                    ),
+                                  h.td
+                                    .class(
+                                      sx(
+                                        pecuniaUiStyles.tableCell,
+                                        pecuniaUiStyles.tableCellRight
+                                      )
+                                    )
+                                    .children(
+                                      Predicate.isTagged(holding.value, "Known")
+                                        ? formatGain(holding.value.gain)
+                                        : "—"
+                                    ),
+                                  h.td
+                                    .class(sx(pecuniaUiStyles.tableCell))
+                                    .children(
+                                      h.button
+                                        .attr("type", "button")
+                                        .class(sx(pecuniaUiStyles.button))
+                                        .on(
+                                          "click",
+                                          InvestmentsMessage.ClickedDelete({
+                                            holdingId: holding.holdingId,
+                                            symbol: holding.symbol,
+                                          })
+                                        )
+                                        .children("Delete")
+                                    )
+                                )
                               )
                             )
                           )
                         )
-                  )
-              ),
+                    )
+                : [
+                    h.div
+                      .key("empty-portfolio")
+                      .class(sx(styles.card))
+                      .children(
+                        h.p
+                          .class(sx(pecuniaUiStyles.muted))
+                          .children("No investments in this account yet.")
+                      ),
+                  ]),
               h.form
                 .class(sx(styles.card))
                 .on("submit", InvestmentsMessage.SubmittedAdd())
