@@ -61,6 +61,21 @@ const statusFilters: readonly {
   { id: "All", param: "all" },
 ];
 
+const SortOrderSchema = Schema.Literals(["Largest", "Recent", "NextDue", "Name"]);
+
+type SortOrder = typeof SortOrderSchema.Type;
+
+const sortOrders: readonly {
+  readonly id: SortOrder;
+  readonly label: string;
+  readonly param: string;
+}[] = [
+  { id: "Largest", label: "Largest", param: "largest" },
+  { id: "Recent", label: "Recent", param: "recent" },
+  { id: "NextDue", label: "Next due", param: "due" },
+  { id: "Name", label: "Name", param: "name" },
+];
+
 const ALL_SUBSCRIPTIONS: typeof SubscriptionFilterName.Type = "All";
 
 const statusFilterOfParam = (raw: string | null) =>
@@ -69,10 +84,59 @@ const statusFilterOfParam = (raw: string | null) =>
 const statusFilterParamOf = (filter: StatusFilter) =>
   statusFilters.find((choice) => choice.id === filter)?.param ?? null;
 
-const syncSubscriptionsUrl = (filter: StatusFilter, timeframe: Timeframe) =>
+const sortOrderOfParam = (raw: string | null) =>
+  sortOrders.find((choice) => choice.param === raw)?.id;
+
+const sortOrderParamOf = (sort: SortOrder) =>
+  sortOrders.find((choice) => choice.id === sort)?.param ?? null;
+
+const syncSubscriptionsUrl = (
+  filter: StatusFilter,
+  sort: SortOrder,
+  timeframe: Timeframe
+) =>
   replaceUrlParams({
     filter: statusFilterParamOf(filter),
+    sort: sortOrderParamOf(sort),
     window: timeframeParamOf(timeframe),
+  });
+
+const nextDueKeyOf = (sub: SubscriptionView): string =>
+  Option.getOrElse(sub.nextCharge, () => "9999-12-31");
+
+const sortSubscriptions = (
+  subs: readonly SubscriptionView[],
+  sort: SortOrder
+): readonly SubscriptionView[] =>
+  subs.toSorted((left, right) => {
+    if (sort === "Largest") {
+      return (
+        right.cost.annual.minor - left.cost.annual.minor ||
+        right.lastChargedOn.localeCompare(left.lastChargedOn) ||
+        left.payeeName.localeCompare(right.payeeName)
+      );
+    }
+
+    if (sort === "Recent") {
+      return (
+        right.lastChargedOn.localeCompare(left.lastChargedOn) ||
+        right.cost.annual.minor - left.cost.annual.minor ||
+        left.payeeName.localeCompare(right.payeeName)
+      );
+    }
+
+    if (sort === "NextDue") {
+      return (
+        nextDueKeyOf(left).localeCompare(nextDueKeyOf(right)) ||
+        right.cost.annual.minor - left.cost.annual.minor ||
+        left.payeeName.localeCompare(right.payeeName)
+      );
+    }
+
+    return (
+      left.payeeName.localeCompare(right.payeeName) ||
+      right.cost.annual.minor - left.cost.annual.minor
+    );
   });
 
 const isActive = (sub: SubscriptionView): boolean =>
@@ -116,6 +180,7 @@ export const SubscriptionsMessage = UiSchema.TaggedEnum({
   ClickedCancel: { subscriptionId: Schema.String },
   ClickedFilter: { filter: StatusFilterSchema },
   ClickedRestore: { subscriptionId: Schema.String },
+  ClickedSort: { sort: SortOrderSchema },
   ClickedTimeframe: { timeframe: TimeframeSchema },
   FailedStatusChange: { message: Schema.String },
   SucceededStatusChange: { payeeName: Schema.String, statusTag: Schema.String },
@@ -126,6 +191,7 @@ export const SubscriptionsPage = Html.component({
   model: Schema.Struct({
     feedback: Schema.NullOr(Schema.String),
     filter: StatusFilterSchema,
+    sort: SortOrderSchema,
     timeframe: TimeframeSchema,
   }),
   name: "SubscriptionsPage",
@@ -153,6 +219,7 @@ export const SubscriptionsPage = Html.component({
     return {
       feedback: null,
       filter: statusFilterOfParam(params.get("filter")) ?? "Active",
+      sort: sortOrderOfParam(params.get("sort")) ?? "Largest",
       timeframe: timeframeOfParam(params.get("window")) ?? "All",
     };
   },
@@ -180,7 +247,7 @@ export const SubscriptionsPage = Html.component({
         ),
       ClickedFilter: ({ filter }) =>
         $.evolve({ feedback: null, filter }).run(
-          syncSubscriptionsUrl(filter, $.model.timeframe)
+          syncSubscriptionsUrl(filter, $.model.sort, $.model.timeframe)
         ),
       ClickedRestore: ({ subscriptionId }) =>
         $.evolve({ feedback: null }).run(
@@ -202,9 +269,13 @@ export const SubscriptionsPage = Html.component({
             })
           )
         ),
+      ClickedSort: ({ sort }) =>
+        $.evolve({ feedback: null, sort }).run(
+          syncSubscriptionsUrl($.model.filter, sort, $.model.timeframe)
+        ),
       ClickedTimeframe: ({ timeframe }) =>
         $.evolve({ feedback: null, timeframe }).run(
-          syncSubscriptionsUrl($.model.filter, timeframe)
+          syncSubscriptionsUrl($.model.filter, $.model.sort, timeframe)
         ),
       FailedStatusChange: ({ message: text }) => $.evolve({ feedback: text }),
       SucceededStatusChange: ({ payeeName, statusTag }) =>
@@ -251,6 +322,30 @@ export const SubscriptionsPage = Html.component({
                     )
                     .children(choice.id)
                 )
+              ),
+            h.div
+              .attr("aria-label", "Sort subscriptions")
+              .attr("role", "group")
+              .class(sx(pecuniaUiStyles.segmented))
+              .children(
+                sortOrders.map((choice) =>
+                  h.button
+                    .key(`sort:${choice.id}`)
+                    .attr("type", "button")
+                    .attr("aria-label", `Sort subscriptions: ${choice.label}`)
+                    .attr("aria-pressed", String(model.sort === choice.id))
+                    .class(
+                      sx(
+                        pecuniaUiStyles.segment,
+                        model.sort === choice.id && pecuniaUiStyles.segmentOn
+                      )
+                    )
+                    .on(
+                      "click",
+                      SubscriptionsMessage.ClickedSort({ sort: choice.id })
+                    )
+                    .children(choice.label)
+                )
               )
           )
         ),
@@ -275,8 +370,9 @@ export const SubscriptionsPage = Html.component({
               isWithinBounds(bounds, sub.lastChargedOn)
             );
 
-            const shown = charged.filter((sub) =>
-              keepsStatus(model.filter, sub)
+            const shown = sortSubscriptions(
+              charged.filter((sub) => keepsStatus(model.filter, sub)),
+              model.sort
             );
 
             const totals = activeTotalsOf(charged);
