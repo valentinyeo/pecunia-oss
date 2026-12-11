@@ -72,6 +72,7 @@ import { UnknownAlias } from "./unknown-alias.js";
 import { UnknownBankLine } from "./unknown-bank-line.js";
 import { UnknownCategory } from "./unknown-category.js";
 import { UnknownRule } from "./unknown-rule.js";
+import { canonicalVendorName, vendorNamer } from "./vendor-name.js";
 
 const untouched = (): LinePatch => ({
   category: CategoryChangeSchema.cases.Unchanged.make({}),
@@ -216,6 +217,54 @@ const vendorFieldOf = (
   }
 
   return undefined;
+};
+
+interface VendorAnchor {
+  readonly matchField: MatchField;
+  readonly pattern: string;
+}
+
+interface CountedAnchor {
+  readonly anchor: VendorAnchor;
+  readonly count: number;
+  readonly key: string;
+}
+
+const anchorOfLine = (line: StudioLine): VendorAnchor =>
+  line.merchant.trim() === ""
+    ? { matchField: "description", pattern: line.description.trim() }
+    : { matchField: "merchant", pattern: line.merchant.trim() };
+
+const byCountThenKey = (left: CountedAnchor, right: CountedAnchor): number => {
+  if (left.count !== right.count) {
+    return right.count - left.count;
+  }
+
+  if (left.key === right.key) {
+    return 0;
+  }
+
+  return left.key < right.key ? -1 : 1;
+};
+
+const commonAnchorOf = (
+  lines: readonly StudioLine[]
+): VendorAnchor | undefined => {
+  const counted = new Map<string, CountedAnchor>();
+
+  for (const line of lines) {
+    const anchor = anchorOfLine(line);
+    const key = `${anchor.matchField}:${normalizeText(anchor.pattern)}`;
+    const held = counted.get(key);
+
+    counted.set(key, {
+      anchor: held?.anchor ?? anchor,
+      count: (held?.count ?? 0) + 1,
+      key,
+    });
+  }
+
+  return [...counted.values()].toSorted(byCountThenKey).at(0)?.anchor;
 };
 
 const belongsToVendor = (rule: RuleRow, line: StudioLine): boolean =>
@@ -571,18 +620,48 @@ export class BankLineService extends Context.Service<
       yield* requireLiveCategory(scope, live, categoryId);
 
       const outgoing = book.lines.filter((line) => line.direction === "out");
-      const matchField = vendorFieldOf(outgoing, vendor);
+      const nameOf = vendorNamer(book.aliases, book.payees);
 
-      if (matchField === undefined) {
+      const vendorKeys = new Set([
+        normalizeText(vendor),
+        normalizeText(canonicalVendorName(vendor)),
+      ]);
+
+      const namedKeyOf = (line: StudioLine): string =>
+        normalizeText(nameOf(line));
+
+      const isNamedVendor = (line: StudioLine): boolean =>
+        vendorKeys.has(namedKeyOf(line));
+
+      const namesVendor = (line: StudioLine): boolean => {
+        const namedKey = namedKeyOf(line);
+
+        return [...vendorKeys].some((key) => namedKey.includes(key));
+      };
+
+      const containedField = vendorFieldOf(outgoing, vendor);
+
+      const anchor =
+        containedField === undefined
+          ? commonAnchorOf(outgoing.filter((line) => isNamedVendor(line)))
+          : { matchField: containedField, pattern: vendor };
+
+      if (anchor === undefined) {
         return yield* rejected(
           scope,
-          `No outgoing line in profile ${scope.profileId} has a merchant or description containing "${vendor}".`,
-          "Pass statement text from a merchant or description `listBankLines` returns, or map the text to a payee with `saveAlias` first."
+          `No outgoing line in profile ${scope.profileId} has a merchant or description containing "${vendor}", or goes by that vendor name.`,
+          "Pass a vendor name `readFixedCosts` returns or statement text from a merchant or description `listBankLines` returns, or map the text to a payee with `saveAlias` first."
         );
       }
 
+      const { matchField } = anchor;
       const at = yield* nowStamp;
-      const existing = rememberedRuleFor(book.rules, vendor, matchField);
+
+      const existing = rememberedRuleFor(
+        book.rules,
+        anchor.pattern,
+        matchField
+      );
 
       const draft: RuleRow = {
         categoryId,
@@ -598,14 +677,18 @@ export class BankLineService extends Context.Service<
         maxAmountMinor: null,
         minAmountMinor: null,
         obligationKind: null,
-        pattern: existing?.pattern ?? vendor,
+        pattern: existing?.pattern ?? anchor.pattern,
         priority: existing?.priority ?? REMEMBERED_RULE_PRIORITY,
         profileId: scope.profileId,
         updatedAt: at,
       };
 
-      const vendorLines = outgoing.filter((line) =>
-        belongsToVendor(draft, line)
+      const vendorLines = outgoing.filter(
+        (line) =>
+          isNamedVendor(line) ||
+          (containedField !== undefined &&
+            belongsToVendor(draft, line) &&
+            namesVendor(line))
       );
 
       const rule: RuleRow = {

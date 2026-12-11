@@ -79,6 +79,16 @@ export {
 
 export type { FixedCostsInput } from "./fixed-costs.js";
 
+export {
+  canonicalVendorName,
+  resolveAliasPayeeId,
+} from "./vendor-canonical.js";
+
+export type {
+  MerchantAliasMatchType,
+  MerchantAliasRule,
+} from "./vendor-canonical.js";
+
 export { incomeClientIdOf, incomeRowsOf } from "./income.js";
 
 export {

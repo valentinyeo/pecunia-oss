@@ -57,6 +57,7 @@ const TransactionRowSchema = Schema.Struct({
   id: BankLineIdSchema,
   note: NoteTextSchema,
   occurred_at: TimestampMillisSchema,
+  payee_name: Schema.NullOr(Schema.String),
   profile_id: ProfileIdSchema,
   provider_account_id: ProviderAccountIdSchema,
   raw_description: NoteTextSchema,
@@ -112,7 +113,7 @@ const toBankLine = (
       )
     );
 
-    return {
+    const line: BankLine = {
       accountId: row.provider_account_id,
       amount,
       baseAmount,
@@ -134,6 +135,10 @@ const toBankLine = (
       status: row.status,
       valueDate: row.value_date,
     };
+
+    return row.payee_name === null
+      ? line
+      : { ...line, payeeName: row.payee_name };
   });
 
 const StoredCategorySchema = Schema.Struct({
@@ -195,6 +200,7 @@ const StoredStudioLineSchema = Schema.Struct({
   direction: Schema.String,
   id: Schema.String,
   occurred_at: Schema.Finite,
+  payee_id: Schema.NullOr(Schema.String),
   profile_id: Schema.String,
   raw_description: Schema.String,
   raw_merchant: Schema.String,
@@ -221,7 +227,7 @@ const decodeStudioRows = <Decoded>(
   );
 
 const studioLineQuery =
-  "SELECT id, profile_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, raw_reference, raw_description, category_id, categorization, classification, applied_rule_id, classification_rule_id FROM transactions WHERE profile_id = ?";
+  "SELECT id, profile_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, raw_reference, raw_description, payee_id, category_id, categorization, classification, applied_rule_id, classification_rule_id FROM transactions WHERE profile_id = ?";
 
 const studioRuleQuery =
   "SELECT id, profile_id, kind, match_field, match_type, pattern, direction, min_amount_minor, max_amount_minor, priority, enabled, category_id, client_payee_id, counterpart_profile_id, obligation_kind, created_at, updated_at FROM rules WHERE profile_id = ?";
@@ -321,7 +327,7 @@ const statementOf = (
   );
 
 const SELECT_LINE_COLUMNS =
-  "id, profile_id, provider_account_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, raw_reference, raw_description, note, category_id, categorization, updated_at";
+  "id, profile_id, provider_account_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, raw_reference, raw_description, note, category_id, categorization, updated_at, (SELECT payees.name FROM payees WHERE payees.profile_id = transactions.profile_id AND payees.id = transactions.payee_id) AS payee_name";
 
 export const d1BankLineStoreLayer = Layer.effect(
   BankLineStore,
@@ -511,6 +517,7 @@ export const d1BankLineStoreLayer = Layer.effect(
           id: row.id,
           merchant: row.raw_merchant,
           occurredAt: row.occurred_at,
+          payeeId: row.payee_id,
           profileId: row.profile_id,
           reference: row.raw_reference,
           status: row.status,

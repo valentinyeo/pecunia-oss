@@ -399,6 +399,83 @@ describe("categorization studio over the migrated demo D1 book", () => {
   );
 
   it.effect(
+    "moving a merged vendor card moves every descriptor variant it shows and leaves a different brand alone",
+    () =>
+      Effect.gen(function* moveMergedVendor() {
+        const shopping = [
+          yield* insertSpend(
+            "0192f0c1-0900-7000-8000-000000000031",
+            "AMAZON* 1A2B3C",
+            "",
+            1_767_200_000_000
+          ),
+          yield* insertSpend(
+            "0192f0c1-0900-7000-8000-000000000032",
+            "Amazon UK",
+            "",
+            1_767_200_100_000
+          ),
+          yield* insertSpend(
+            "0192f0c1-0900-7000-8000-000000000033",
+            "Amazon.uk",
+            "",
+            1_767_200_200_000
+          ),
+        ];
+
+        const cloudSpend = yield* insertSpend(
+          "0192f0c1-0900-7000-8000-000000000034",
+          "Amazon Web Services",
+          "",
+          1_767_200_300_000
+        );
+
+        const social = yield* insertSpend(
+          "0192f0c1-0900-7000-8000-000000000035",
+          "X.com - Paid Features",
+          "",
+          1_767_200_400_000
+        );
+
+        const amazon = yield* reassignVendorCategory.handler({
+          categoryId: software,
+          profileId: demoProfileId,
+          vendor: "Amazon",
+        });
+
+        expect(amazon.movedCount).toBe(3);
+
+        for (const id of shopping) {
+          expect((yield* lineStateOf(id))?.category_id).toBe(software);
+        }
+
+        expect((yield* lineStateOf(cloudSpend))?.categorization).toBe("none");
+
+        const aws = yield* reassignVendorCategory.handler({
+          categoryId: cloud,
+          profileId: demoProfileId,
+          vendor: "AWS",
+        });
+
+        expect(aws.movedCount).toBe(1);
+        expect((yield* lineStateOf(cloudSpend))?.category_id).toBe(cloud);
+
+        const twitter = yield* reassignVendorCategory.handler({
+          categoryId: software,
+          profileId: demoProfileId,
+          vendor: "X (Twitter)",
+        });
+
+        const studio = yield* readStudio;
+        const saved = studio.rules.find((rule) => rule.id === twitter.ruleId);
+
+        expect(twitter.movedCount).toBe(1);
+        expect((yield* lineStateOf(social))?.category_id).toBe(software);
+        expect(saved?.pattern).toBe("X.com - Paid Features");
+      }).pipe(Effect.provide(demoStudioLayer()))
+  );
+
+  it.effect(
     "moving a vendor refuses text no outgoing line carries, a category the profile does not own, and a person outside the profile",
     () =>
       Effect.gen(function* refuseVendorMoves() {

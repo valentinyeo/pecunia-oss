@@ -183,6 +183,7 @@ export const StudioLineSchema = Schema.Struct({
   id: BankLineIdSchema,
   merchant: Schema.String,
   occurredAt: TimestampMillisSchema,
+  payeeId: Schema.NullOr(PayeeIdSchema),
   profileId: ProfileIdSchema,
   reference: Schema.String,
   status: StatusSchema,
