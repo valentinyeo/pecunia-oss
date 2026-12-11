@@ -734,16 +734,16 @@ const occurredRangeOf = (window: typeof FixedCostsWindowSchema.Type) =>
   Effect.gen(function* resolveOccurredRange() {
     const bound = resolveFixedCostsWindow(window, yield* readToday);
 
-    if (Predicate.isTagged(bound, "All")) {
-      return Option.none();
+    if (Predicate.isTagged(bound, "Between")) {
+      const range = yield* Schema.decodeEffect(OccurredRangeSchema)({
+        from: ordinalOf(bound.from) * DAY_MILLIS,
+        to: (ordinalOf(bound.to) + 1) * DAY_MILLIS - 1,
+      });
+
+      return Option.some(range);
     }
 
-    const range = yield* Schema.decodeEffect(OccurredRangeSchema)({
-      from: ordinalOf(bound.from) * DAY_MILLIS,
-      to: (ordinalOf(bound.to) + 1) * DAY_MILLIS - 1,
-    });
-
-    return Option.some(range);
+    return Option.none();
   });
 
 export class ListBankLinesQuery extends Query.Service<ListBankLinesQuery>()(
