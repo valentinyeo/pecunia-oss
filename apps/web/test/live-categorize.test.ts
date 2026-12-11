@@ -265,7 +265,7 @@ const suggestedWrite = (
 ) => ({
   params: [
     categoryId,
-    "jev:google/gemini-3.8-flash",
+    "jev:typesafe/jev-router",
     now,
     now,
     profileId,
@@ -308,7 +308,7 @@ describe("categorizePendingInD1", () => {
         ]);
 
         expect(summary).toEqual({
-          model: "google/gemini-3.8-flash",
+          model: "typesafe/jev-router",
           profiles: [
             {
               autoConfirmed: 0,

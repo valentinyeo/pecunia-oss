@@ -12,7 +12,13 @@ import type { SortingProviderPort } from "./provider.js";
 import { SortingProviderError } from "./sorting-provider-error.js";
 import { SuggestionSchema } from "./suggestion.js";
 
-export const DEFAULT_OPENROUTER_MODEL = "typesafe/jev-router";
+export const JEV_MODEL = "typesafe/jev-router";
+
+export const JevModelSchema = Schema.Literal(JEV_MODEL);
+
+export type JevModel = typeof JevModelSchema.Type;
+
+export const DEFAULT_OPENROUTER_MODEL: JevModel = JEV_MODEL;
 
 export const DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
@@ -25,7 +31,7 @@ export const DEFAULT_OPENROUTER_MIN_CONFIDENCE = 0.75;
 export interface OpenRouterConfig {
   readonly apiKey: Redacted.Redacted<string>;
   readonly baseUrl?: string | undefined;
-  readonly model?: string | undefined;
+  readonly model?: JevModel | undefined;
   readonly referer?: string | undefined;
   readonly title?: string | undefined;
 }
@@ -255,7 +261,7 @@ export const suggestBatchWithOpenRouter = (
           { content: systemPrompt, role: "system" },
           { content: userPromptOf(request), role: "user" },
         ],
-        model: config.model ?? DEFAULT_OPENROUTER_MODEL,
+        model: config.model ?? JEV_MODEL,
         response_format: { type: "json_object" },
         temperature: 0,
       })

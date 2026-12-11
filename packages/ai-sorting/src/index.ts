@@ -78,6 +78,8 @@ export {
   DEFAULT_OPENROUTER_MODEL,
   DEFAULT_OPENROUTER_REFERER,
   DEFAULT_OPENROUTER_TITLE,
+  JEV_MODEL,
+  JevModelSchema,
   makeOpenRouterSorter,
   OpenRouterCategoryChoiceSchema,
   parseOpenRouterBatchContent,
@@ -85,6 +87,7 @@ export {
 } from "./openrouter.js";
 
 export type {
+  JevModel,
   OpenRouterBatchItem,
   OpenRouterBatchRequest,
   OpenRouterBatchSuggestion,

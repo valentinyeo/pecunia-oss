@@ -1,4 +1,5 @@
 import { JwksCache, verifyAccess } from "@pecunia/access";
+import { JEV_MODEL } from "@pecunia/ai-sorting";
 import type { OpenRouterConfig } from "@pecunia/ai-sorting";
 import { pecuniaRpcWebHandler } from "@pecunia/api/rpc-handler";
 import { syncWiseToD1 } from "@pecunia/bank-sync/d1";
@@ -76,7 +77,6 @@ interface LiveEnv {
   readonly GOOGLE_DRIVE_REFRESH_TOKEN?: string;
   readonly INVOICES_BUCKET?: R2BucketLike;
   readonly OPENROUTER_API_KEY?: string;
-  readonly OPENROUTER_MODEL?: string;
   readonly OWNER_EMAILS?: string;
   readonly WISE_API_TOKEN?: string;
 }
@@ -122,7 +122,6 @@ const LiveBindingsSchema = Schema.Struct({
   GOOGLE_DRIVE_REFRESH_TOKEN: Schema.optional(Schema.String),
   INVOICES_BUCKET: Schema.optional(Schema.declare<R2BucketLike>(isR2Bucket)),
   OPENROUTER_API_KEY: Schema.optional(Schema.String),
-  OPENROUTER_MODEL: Schema.optional(Schema.String),
   OWNER_EMAILS: Schema.optional(Schema.String),
   WISE_API_TOKEN: Schema.optional(Schema.String),
 });
@@ -242,11 +241,9 @@ const openRouterConfigOf = (
     return undefined;
   }
 
-  const model = secretOf(bindings.OPENROUTER_MODEL);
-
   return {
     apiKey: Redacted.make(apiKey),
-    model: model.length > 0 ? model : undefined,
+    model: JEV_MODEL,
   };
 };
 

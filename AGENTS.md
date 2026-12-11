@@ -177,6 +177,7 @@ Why lives in `AGENTS.md` / `VISION.md`. The stack and hooks are the enforceable 
 - Blocked by: Pi `.pi/extensions/git-interceptor`, Cursor `.cursor/hooks.json`, Claude Code `.claude/settings.json`
 - Policy source: `scripts/vcs-command-policy.js`
 - Commits carry no real email address: `scripts/check-commit-identity.ts` in CI fails on an author, committer, or `Co-authored-by:` trailer outside the no-reply addresses
+- Pecunia's Jev OpenRouter sorter only ever calls `typesafe/jev-router`, a real OpenRouter model checked against `/api/v1/models`; never substitute Gemini, GPT, or Claude: the `JevModel` literal type in `packages/ai-sorting/src/openrouter.ts` rejects any other model at compile time, `apps/web/src/live-worker.ts` has no `OPENROUTER_MODEL` override, and `packages/ai-sorting/test/openrouter.test.ts` asserts the literal `"typesafe/jev-router"`
 - Personal data never enters the tree: `scripts/check-no-personal-data.ts` in `pnpm check` and CI, and `.github/workflows/gitleaks.yml` over every pushed range
 
 If a hook fails, fix the failure. Do not disable the fence.

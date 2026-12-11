@@ -3,7 +3,6 @@ import { Effect, Predicate, Redacted, Ref, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import {
-  DEFAULT_OPENROUTER_MODEL,
   makeOpenRouterSorter,
   OpenRouterCategoryChoiceSchema,
   parseOpenRouterBatchContent,
@@ -240,7 +239,7 @@ describe("suggestBatchWithOpenRouter", () => {
 
       const sent = yield* decodeSentBody(seen?.body ?? "");
 
-      expect(sent.model).toBe(DEFAULT_OPENROUTER_MODEL);
+      expect(sent.model).toBe("typesafe/jev-router");
       expect(sent.temperature).toBe(0);
       expect(sent.response_format).toEqual({ type: "json_object" });
       expect(sent.messages.map((message) => message.role)).toEqual([
