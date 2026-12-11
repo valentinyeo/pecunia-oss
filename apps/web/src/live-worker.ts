@@ -1087,7 +1087,7 @@ const persistNewUpload = (
       return jsonResponse({ error: "InvoiceStorageUnavailable" }, 502);
     }
 
-    const documentId = `doc-${upload.profileId.slice(0, 12)}-${upload.sha256.slice(0, 24)}`;
+    const documentId = `doc-${upload.profileId.slice(-12)}-${upload.sha256.slice(0, 24)}`;
     const now = yield* Clock.currentTimeMillis;
 
     const insertResult = yield* Effect.gen(function* storeUploadedInvoice() {
