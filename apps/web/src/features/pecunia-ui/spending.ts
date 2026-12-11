@@ -8,6 +8,7 @@ import {
   ReadSpendingQuery,
   ReviewBankLineCommand,
 } from "../../client/pecunia-ui/queries.js";
+import { replaceUrlParams } from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import {
@@ -18,8 +19,10 @@ import {
 } from "./charts.js";
 import {
   categoryLabelOf,
+  initialPeriodOf,
   periodChoiceOf,
   PeriodPresetSchema,
+  periodToUrlParam,
   reportPeriodPresets,
   sharePercentOf,
 } from "./period.js";
@@ -96,7 +99,7 @@ export const SpendingPage = Html.component({
   head: () => [Head.title("Spending")],
   init: () => ({
     feedback: null,
-    preset: "LastMonth",
+    preset: initialPeriodOf(reportPeriodPresets, "LastMonth"),
     selectedCategoryId: null,
     selectedCategoryName: null,
   }),
@@ -114,7 +117,10 @@ export const SpendingPage = Html.component({
           selectedCategoryId: categoryId,
           selectedCategoryName: name,
         }),
-      ClickedPeriod: ({ preset }) => $.evolve({ feedback: null, preset }),
+      ClickedPeriod: ({ preset }) =>
+        $.evolve({ feedback: null, preset }).run(
+          replaceUrlParams({ period: periodToUrlParam(preset) })
+        ),
       ClickedReview: ({ lineId }) =>
         $.evolve({ feedback: null }).run(
           ReviewBankLineCommand.make({

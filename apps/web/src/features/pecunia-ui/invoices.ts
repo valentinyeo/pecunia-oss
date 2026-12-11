@@ -25,6 +25,10 @@ import {
   SyncDriveArchiveCommand,
   UploadInvoiceFileCommand,
 } from "../../client/pecunia-ui/queries.js";
+import {
+  readSearchParams,
+  replaceUrlParams,
+} from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
@@ -51,6 +55,22 @@ const filterChoices: readonly {
   { id: "Excepted", label: "Excepted" },
   { id: "Unlinked", label: "Unlinked PDFs" },
 ];
+
+interface InvoiceUrlState {
+  readonly filter: InvoiceFilter;
+  readonly search: string;
+  readonly showPersonal: boolean;
+}
+
+const filterOfParam = (raw: string | null): InvoiceFilter =>
+  filterChoices.find((choice) => choice.id.toLowerCase() === raw)?.id ?? "All";
+
+const syncInvoicesUrl = ({ filter, search, showPersonal }: InvoiceUrlState) =>
+  replaceUrlParams({
+    filter: filter.toLowerCase(),
+    personal: showPersonal ? "1" : null,
+    q: search,
+  });
 
 const quickExceptionReasons = [
   "Personal expense",
@@ -1748,23 +1768,27 @@ export const InvoicesPage = Html.component({
   },
 }).make({
   head: () => [Head.title("Invoices")],
-  init: () => ({
-    attachDocPick: "",
-    attachPaymentPick: "",
-    driveFolderDraft: "",
-    exceptionDraft: "",
-    feedback: null,
-    filter: "All",
-    monthChoice: null,
-    search: "",
-    selectedDocId: null,
-    selectedId: null,
-    showPersonal: false,
-    uploadDate: "",
-    uploadOpen: false,
-    uploadTargetId: "",
-    viewerExpanded: false,
-  }),
+  init: () => {
+    const params = readSearchParams();
+
+    return {
+      attachDocPick: "",
+      attachPaymentPick: "",
+      driveFolderDraft: "",
+      exceptionDraft: "",
+      feedback: null,
+      filter: filterOfParam(params.get("filter")),
+      monthChoice: null,
+      search: params.get("q") ?? "",
+      selectedDocId: null,
+      selectedId: null,
+      showPersonal: params.get("personal") === "1",
+      uploadDate: "",
+      uploadOpen: false,
+      uploadTargetId: "",
+      viewerExpanded: false,
+    };
+  },
   subscriptions: () => [
     HtmlSubscription.shortcuts([
       { key: "j", message: InvoicesMessage.PressedNext() },
@@ -1854,7 +1878,7 @@ export const InvoicesPage = Html.component({
           filter,
           selectedDocId: null,
           selectedId: null,
-        }),
+        }).run(syncInvoicesUrl({ ...$.model, filter })),
       ClickedQuickReason: ({ reason }) => $.evolve({ exceptionDraft: reason }),
       ClickedRemoveDocument: ({ documentId, filename }) =>
         $.evolve({ feedback: null }).run(
@@ -1889,8 +1913,13 @@ export const InvoicesPage = Html.component({
             })
           )
         ),
-      ClickedTogglePersonal: () =>
-        $.evolve({ showPersonal: !$.model.showPersonal }),
+      ClickedTogglePersonal: () => {
+        const showPersonal = !$.model.showPersonal;
+
+        return $.evolve({ showPersonal }).run(
+          syncInvoicesUrl({ ...$.model, showPersonal })
+        );
+      },
       ClickedToggleUpload: () =>
         $.evolve({ feedback: null, uploadOpen: !$.model.uploadOpen }),
       ClickedToggleViewerExpanded: () =>
@@ -1998,7 +2027,9 @@ export const InvoicesPage = Html.component({
         $.evolve({ driveFolderDraft: value }),
       UpdatedExceptionDraft: ({ value }) => $.evolve({ exceptionDraft: value }),
       UpdatedSearch: ({ value }) =>
-        $.evolve({ search: value, selectedDocId: null }),
+        $.evolve({ search: value, selectedDocId: null }).run(
+          syncInvoicesUrl({ ...$.model, search: value })
+        ),
     });
   },
   view: (h, model) => {

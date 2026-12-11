@@ -2,6 +2,8 @@ import type { CategoryReference, PeriodChoice } from "@pecunia/reporting";
 import { PeriodChoiceSchema } from "@pecunia/reporting";
 import { Match, Schema } from "effect";
 
+import { readSearchParams } from "../../client/pecunia-ui/url-state.js";
+
 export const PeriodPresetSchema = Schema.Literals([
   "All",
   "Year",
@@ -49,6 +51,37 @@ export const periodChoiceOf = (preset: PeriodPreset): PeriodChoice =>
     Match.when("Day", () => PeriodChoiceSchema.cases.Day.make({})),
     Match.exhaustive
   );
+
+export const periodToUrlParam = (preset: PeriodPreset): string =>
+  Match.value(preset).pipe(
+    Match.when("All", () => "all"),
+    Match.when("Year", () => "year"),
+    Match.when("Quarter", () => "quarter"),
+    Match.when("Month", () => "month"),
+    Match.when("LastMonth", () => "last-month"),
+    Match.when("Week", () => "week"),
+    Match.when("Day", () => "day"),
+    Match.exhaustive
+  );
+
+export const periodFromUrlParam = (raw: string | null): PeriodPreset | null => {
+  const wanted = raw?.trim().toLowerCase() ?? "";
+
+  const found = allPeriodPresets.find(
+    (option) => periodToUrlParam(option.id) === wanted
+  );
+
+  return found?.id ?? null;
+};
+
+export const initialPeriodOf = <P extends PeriodPreset>(
+  options: readonly { readonly id: P }[],
+  fallback: P
+): P => {
+  const wanted = periodFromUrlParam(readSearchParams().get("period"));
+
+  return options.find((option) => option.id === wanted)?.id ?? fallback;
+};
 
 export const categoryLabelOf = (category: CategoryReference): string =>
   Match.value(category).pipe(

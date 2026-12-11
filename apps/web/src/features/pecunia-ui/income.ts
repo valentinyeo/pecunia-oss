@@ -5,12 +5,15 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import { ReadIncomeQuery } from "../../client/pecunia-ui/queries.js";
+import { replaceUrlParams } from "../../client/pecunia-ui/url-state.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { horizontalShareBar, monthlyBarChart, paletteColor } from "./charts.js";
 import type { MonthlyBarPoint } from "./charts.js";
 import {
+  initialPeriodOf,
   periodChoiceOf,
   PeriodPresetSchema,
+  periodToUrlParam,
   reportPeriodPresets,
   sharePercentOf,
 } from "./period.js";
@@ -65,10 +68,16 @@ export const IncomePage = Html.component({
   },
 }).make({
   head: () => [Head.title("Income")],
-  init: () => ({ clientId: "", preset: "LastMonth" }),
+  init: () => ({
+    clientId: "",
+    preset: initialPeriodOf(reportPeriodPresets, "LastMonth"),
+  }),
   update: ($, message) =>
     IncomeMessage.match(message, {
-      ClickedPeriod: ({ preset }) => $.evolve({ preset }),
+      ClickedPeriod: ({ preset }) =>
+        $.evolve({ preset }).run(
+          replaceUrlParams({ period: periodToUrlParam(preset) })
+        ),
       SelectedClient: ({ clientId }) => $.evolve({ clientId }),
     }),
   view: (h, model) =>

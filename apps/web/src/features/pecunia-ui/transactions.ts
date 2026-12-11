@@ -13,6 +13,10 @@ import {
   ReviewBankLineCommand,
   ReviewFilterName,
 } from "../../client/pecunia-ui/queries.js";
+import {
+  readSearchParams,
+  replaceUrlParams,
+} from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
@@ -20,20 +24,51 @@ import { pecuniaUiStyles, styles, sx } from "./styles.js";
 const reviewFilters: readonly {
   readonly id: typeof ReviewFilterName.Type;
   readonly label: string;
+  readonly param: string;
 }[] = [
-  { id: "Any", label: "All" },
-  { id: "Awaiting", label: "Awaiting review" },
-  { id: "Reviewed", label: "Reviewed" },
+  { id: "Any", label: "All", param: "all" },
+  { id: "Awaiting", label: "Awaiting review", param: "awaiting" },
+  { id: "Reviewed", label: "Reviewed", param: "reviewed" },
 ];
 
 const directionFilters: readonly {
   readonly id: typeof DirectionFilterName.Type;
   readonly label: string;
+  readonly param: string;
 }[] = [
-  { id: "Any", label: "All flow" },
-  { id: "out", label: "Out" },
-  { id: "in", label: "In" },
+  { id: "Any", label: "All flow", param: "all" },
+  { id: "out", label: "Out", param: "out" },
+  { id: "in", label: "In", param: "in" },
 ];
+
+interface TransactionFilters {
+  readonly direction: typeof DirectionFilterName.Type;
+  readonly review: typeof ReviewFilterName.Type;
+  readonly search: string;
+}
+
+const directionParamOf = (direction: typeof DirectionFilterName.Type) =>
+  directionFilters.find((choice) => choice.id === direction)?.param ?? null;
+
+const reviewParamOf = (review: typeof ReviewFilterName.Type) =>
+  reviewFilters.find((choice) => choice.id === review)?.param ?? null;
+
+const directionOfParam = (raw: string | null) =>
+  directionFilters.find((choice) => choice.param === raw)?.id;
+
+const reviewOfParam = (raw: string | null) =>
+  reviewFilters.find((choice) => choice.param === raw)?.id;
+
+const syncTransactionsUrl = ({
+  direction,
+  review,
+  search,
+}: TransactionFilters) =>
+  replaceUrlParams({
+    flow: directionParamOf(direction),
+    q: search,
+    review: reviewParamOf(review),
+  });
 
 export const TransactionsMessage = UiSchema.TaggedEnum({
   ChangedCategory: { categoryId: Schema.String, lineId: Schema.String },
@@ -92,14 +127,18 @@ export const TransactionsPage = Html.component({
   },
 }).make({
   head: ({ props }) => [Head.title(props.title)],
-  init: ({ props }) => ({
-    direction: "Any",
-    editingId: null,
-    feedback: null,
-    noteDraft: "",
-    review: props.initialReview,
-    search: "",
-  }),
+  init: ({ props }) => {
+    const params = readSearchParams();
+
+    return {
+      direction: directionOfParam(params.get("flow")) ?? "Any",
+      editingId: null,
+      feedback: null,
+      noteDraft: "",
+      review: reviewOfParam(params.get("review")) ?? props.initialReview,
+      search: params.get("q") ?? "",
+    };
+  },
   update: ($, message) =>
     TransactionsMessage.match(message, {
       ChangedCategory: ({ categoryId, lineId }) =>
@@ -121,10 +160,15 @@ export const TransactionsPage = Html.component({
         ),
       ClickedCancelEdit: () => $.evolve({ editingId: null, noteDraft: "" }),
       ClickedDirection: ({ direction }) =>
-        $.evolve({ direction, feedback: null }),
+        $.evolve({ direction, feedback: null }).run(
+          syncTransactionsUrl({ ...$.model, direction })
+        ),
       ClickedEdit: ({ lineId, note }) =>
         $.evolve({ editingId: lineId, feedback: null, noteDraft: note }),
-      ClickedFilter: ({ review }) => $.evolve({ feedback: null, review }),
+      ClickedFilter: ({ review }) =>
+        $.evolve({ feedback: null, review }).run(
+          syncTransactionsUrl({ ...$.model, review })
+        ),
       ClickedReview: ({ lineId }) =>
         $.evolve({ feedback: null }).run(
           ReviewBankLineCommand.make({
@@ -168,7 +212,10 @@ export const TransactionsPage = Html.component({
       },
       SucceededMutation: ({ message: text }) => $.evolve({ feedback: text }),
       UpdatedNoteDraft: ({ value }) => $.evolve({ noteDraft: value }),
-      UpdatedSearch: ({ value }) => $.evolve({ search: value }),
+      UpdatedSearch: ({ value }) =>
+        $.evolve({ search: value }).run(
+          syncTransactionsUrl({ ...$.model, search: value })
+        ),
     }),
   view: (h, model) => {
     const categoryOptions = AsyncResult.isSuccess(h.queries.categories)

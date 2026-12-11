@@ -1,13 +1,14 @@
-import { Command, Head, Router, UiSchema } from "@effect/ui";
+import { Command, Head, Router, Subscription, UiSchema } from "@effect/ui";
 import { Html, HtmlHead, HtmlSubscription } from "@effect/ui/html";
 import type { Setup } from "@pecunia/settings/contracts";
-import { Predicate, Schema } from "effect";
+import { Effect, Predicate, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
   ReadSavedProfileQuery,
   ReadSetupQuery,
   ReadSidebarCollapsedQuery,
+  readStoredProfileId,
   SaveActiveProfileCommand,
   SaveSidebarCollapsedCommand,
 } from "../../client/pecunia-ui/queries.js";
@@ -18,6 +19,13 @@ import {
   routeTitle,
 } from "../../client/pecunia-ui/route.js";
 import type { PecuniaRouteValue } from "../../client/pecunia-ui/route.js";
+import {
+  hrefWithProfile,
+  matchProfileParam,
+  patchUrlParams,
+  profileParamOf,
+  readSearchParams,
+} from "../../client/pecunia-ui/url-state.js";
 import { AliasesPage } from "./aliases.js";
 import { CategoriesPage } from "./categories.js";
 import { DashboardPage } from "./dashboard.js";
@@ -45,12 +53,20 @@ import { TransactionsPage } from "./transactions.js";
 
 const ThemeSchema = Schema.Literals(["dark", "light"]);
 
+const BrowserProfileSchema = Schema.Struct({
+  storedProfileId: Schema.NullOr(Schema.String),
+  urlProfileParam: Schema.NullOr(Schema.String),
+});
+
+type BrowserProfile = typeof BrowserProfileSchema.Type;
+
 export const PecuniaAppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: PecuniaRoute },
   ClickedBackToDashboard: {},
   ClickedTheme: { theme: ThemeSchema },
   IgnoredSavedProfile: {},
   IgnoredSavedSidebar: {},
+  ReadBrowserProfile: { browserProfile: BrowserProfileSchema },
   SelectedProfile: { profileId: Schema.String },
   ToggledSidebar: {},
 });
@@ -72,13 +88,39 @@ const rememberedProfileOf = (
     : null;
 };
 
-const resolveActiveProfileId = (
+const browserProfileOf = (): BrowserProfile | null =>
+  globalThis.location === undefined
+    ? null
+    : {
+        storedProfileId: readStoredProfileId(),
+        urlProfileParam: readSearchParams().get("profile"),
+      };
+
+const urlProfileOf = (
   setup: Setup | null,
-  savedProfileId: string | null,
-  selectedProfileId: string | null
-): string =>
+  urlProfileParam: string | null
+): string | null =>
+  setup === null ? null : matchProfileParam(setup.profiles, urlProfileParam);
+
+interface ActiveProfileInput {
+  readonly browserProfile: BrowserProfile | null;
+  readonly savedProfileId: string | null;
+  readonly selectedProfileId: string | null;
+  readonly setup: Setup | null;
+}
+
+const resolveActiveProfileId = ({
+  browserProfile,
+  savedProfileId,
+  selectedProfileId,
+  setup,
+}: ActiveProfileInput): string =>
   selectedProfileId ??
-  rememberedProfileOf(setup, savedProfileId) ??
+  urlProfileOf(setup, browserProfile?.urlProfileParam ?? null) ??
+  rememberedProfileOf(
+    setup,
+    browserProfile?.storedProfileId ?? savedProfileId
+  ) ??
   setup?.setting?.primaryProfileId ??
   setup?.profiles[0]?.id ??
   "";
@@ -132,7 +174,11 @@ const renderProfilePicker = (
         )
     : h.p.class(sx(shell.profileText)).children(routeTitle(route));
 
-const renderMainNav = (h: PecuniaHtml, route: PecuniaRouteValue) =>
+const renderMainNav = (
+  h: PecuniaHtml,
+  route: PecuniaRouteValue,
+  profileParam: string | null
+) =>
   h.nav
     .attr("aria-label", "Main")
     .class(sx(shell.nav))
@@ -147,10 +193,11 @@ const renderMainNav = (h: PecuniaHtml, route: PecuniaRouteValue) =>
               navItems
                 .filter((item) => item.section === heading)
                 .map((item) => {
-                  const href = PecuniaRoute.print(item.route);
+                  const path = PecuniaRoute.print(item.route);
+                  const href = hrefWithProfile(path, profileParam);
                   const active = Predicate.isTagged(route, item.route._tag);
 
-                  return h.li.key(href).children(
+                  return h.li.key(path).children(
                     h.a
                       .attr("aria-current", active ? "page" : "false")
                       .attr("href", href)
@@ -196,6 +243,7 @@ interface SidebarInput {
   readonly activeProfileId: string;
   readonly collapsed: boolean;
   readonly h: PecuniaHtml;
+  readonly profileParam: string | null;
   readonly route: PecuniaRouteValue;
   readonly setup: Setup | null;
   readonly theme: Theme;
@@ -205,6 +253,7 @@ const renderSidebar = ({
   activeProfileId,
   collapsed,
   h,
+  profileParam,
   route,
   setup,
   theme,
@@ -212,7 +261,13 @@ const renderSidebar = ({
   h.div.class(sx(shell.sidebar, collapsed && shell.sidebarHidden)).children(
     h.div.class(sx(shell.brandRow)).children(
       h.a
-        .attr("href", PecuniaRoute.print(PecuniaRoute.Dashboard()))
+        .attr(
+          "href",
+          hrefWithProfile(
+            PecuniaRoute.print(PecuniaRoute.Dashboard()),
+            profileParam
+          )
+        )
         .class(sx(shell.brand, styles.focus))
         .children(
           h.span.attr("aria-hidden", "true").class(sx(shell.brandMark)),
@@ -227,7 +282,7 @@ const renderSidebar = ({
         .children("«")
     ),
     renderProfilePicker(h, setup, activeProfileId, route),
-    renderMainNav(h, route),
+    renderMainNav(h, route, profileParam),
     renderThemeGroup(h, theme)
   );
 
@@ -272,6 +327,7 @@ const laterScreen = (h: Html.H<typeof PecuniaAppMessage.Type>, title: string) =>
 export const PecuniaApp = Html.component({
   message: PecuniaAppMessage,
   model: Schema.Struct({
+    browserProfile: Schema.NullOr(BrowserProfileSchema),
     route: PecuniaRoute,
     selectedProfileId: Schema.NullOr(Schema.String),
     sidebarCollapsed: Schema.NullOr(Schema.Boolean),
@@ -301,19 +357,63 @@ export const PecuniaApp = Html.component({
     HtmlHead.lang("en"),
   ],
   init: ({ props }) => ({
+    browserProfile: browserProfileOf(),
     route: props.route,
     selectedProfileId: null,
     sidebarCollapsed: null,
     theme: "light",
   }),
-  subscriptions: ({ model }) => [
-    Router.subscription(PecuniaRoute, model.route, (route) =>
-      PecuniaAppMessage.ChangedRoute({ route })
-    ),
-    HtmlSubscription.shortcuts([
-      { key: "[", message: PecuniaAppMessage.ToggledSidebar() },
-    ]),
-  ],
+  subscriptions: ({ model, queries }) => {
+    const setup = AsyncResult.isSuccess(queries.setup)
+      ? queries.setup.value
+      : null;
+
+    const savedProfileId = AsyncResult.isSuccess(queries.savedProfile)
+      ? queries.savedProfile.value
+      : null;
+
+    const profileParam =
+      setup === null || model.browserProfile === null
+        ? null
+        : profileParamOf(
+            setup.profiles,
+            resolveActiveProfileId({
+              browserProfile: model.browserProfile,
+              savedProfileId,
+              selectedProfileId: model.selectedProfileId,
+              setup,
+            })
+          );
+
+    return [
+      Router.subscription(PecuniaRoute, model.route, (route) =>
+        PecuniaAppMessage.ChangedRoute({ route })
+      ),
+      HtmlSubscription.shortcuts([
+        { key: "[", message: PecuniaAppMessage.ToggledSidebar() },
+      ]),
+      Subscription.make(
+        "browserProfile",
+        Stream.fromEffect(
+          Effect.sync(() =>
+            PecuniaAppMessage.ReadBrowserProfile({
+              browserProfile: {
+                storedProfileId: readStoredProfileId(),
+                urlProfileParam: readSearchParams().get("profile"),
+              },
+            })
+          )
+        )
+      ),
+      profileParam === null
+        ? null
+        : Subscription.make("profileUrl", profileParam, (param) =>
+            Stream.fromEffect(
+              Effect.sync(() => patchUrlParams({ profile: param }))
+            ).pipe(Stream.drain)
+          ),
+    ];
+  },
   update: ($, message) =>
     PecuniaAppMessage.match(message, {
       ChangedRoute: ({ route }) => $.evolve({ route }),
@@ -326,6 +426,7 @@ export const PecuniaApp = Html.component({
       ClickedTheme: ({ theme }) => $.evolve({ theme }),
       IgnoredSavedProfile: () => $.model,
       IgnoredSavedSidebar: () => $.model,
+      ReadBrowserProfile: ({ browserProfile }) => $.evolve({ browserProfile }),
       SelectedProfile: ({ profileId }) =>
         $.evolve({ selectedProfileId: profileId }).run(
           SaveActiveProfileCommand.make({ profileId }).pipe(
@@ -361,11 +462,15 @@ export const PecuniaApp = Html.component({
       ? h.queries.savedProfile.value
       : null;
 
-    const activeProfileId = resolveActiveProfileId(
-      setup,
+    const activeProfileId = resolveActiveProfileId({
+      browserProfile: model.browserProfile,
       savedProfileId,
-      model.selectedProfileId
-    );
+      selectedProfileId: model.selectedProfileId,
+      setup,
+    });
+
+    const profileParam =
+      setup === null ? null : profileParamOf(setup.profiles, activeProfileId);
 
     const scopeProfileIds = scopeProfileIdsOf(setup, activeProfileId);
 
@@ -488,6 +593,7 @@ export const PecuniaApp = Html.component({
           activeProfileId,
           collapsed,
           h,
+          profileParam,
           route: model.route,
           setup,
           theme: model.theme,

@@ -31,6 +31,10 @@ import {
   ReviewBankLineCommand,
 } from "../../client/pecunia-ui/queries.js";
 import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
+import {
+  readSearchParams,
+  replaceUrlParams,
+} from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { categoryLabelOf, sharePercentOf } from "./period.js";
@@ -75,37 +79,54 @@ type Order = typeof OrderSchema.Type;
 
 const ScaleSchema = Schema.Literals(["Proportional", "Full"]);
 
+type Scale = typeof ScaleSchema.Type;
+
 const HistoryRangeSchema = Schema.Literals(["Timeframe", "AllDates"]);
 
-const presets: readonly { readonly id: Preset; readonly label: string }[] = [
-  { id: "ThisMonth", label: "This Month" },
-  { id: "LastMonth", label: "Last Month" },
-  { id: "Months3", label: "3M" },
-  { id: "Months6", label: "6M" },
-  { id: "UkTaxYear", label: "UK Tax Year" },
-  { id: "Months12", label: "12M" },
-  { id: "All", label: "All" },
+type HistoryRange = typeof HistoryRangeSchema.Type;
+
+const presets: readonly {
+  readonly id: Preset;
+  readonly label: string;
+  readonly param: string;
+}[] = [
+  { id: "ThisMonth", label: "This Month", param: "this-month" },
+  { id: "LastMonth", label: "Last Month", param: "last-month" },
+  { id: "Months3", label: "3M", param: "3m" },
+  { id: "Months6", label: "6M", param: "6m" },
+  { id: "UkTaxYear", label: "UK Tax Year", param: "uk-tax-year" },
+  { id: "Months12", label: "12M", param: "12m" },
+  { id: "All", label: "All", param: "all" },
 ];
 
 const scopes: readonly {
   readonly id: Scope;
   readonly label: string;
+  readonly param: string;
   readonly title: string;
 }[] = [
-  { id: "All", label: "All", title: "Show every expense category" },
+  {
+    id: "All",
+    label: "All",
+    param: "all",
+    title: "Show every expense category",
+  },
   {
     id: "Business",
     label: "Business only",
+    param: "business",
     title: "Only business-tagged categories",
   },
   {
     id: "Private",
     label: "Private only",
+    param: "private",
     title: "Only private personal categories",
   },
   {
     id: "Recurring",
     label: "Recurring only",
+    param: "recurring",
     title: "Only vendors paid in 2+ months or confirmed subscriptions",
   },
 ];
@@ -151,6 +172,106 @@ const customWindowOf = (from: string, to: string): FixedCostsWindow | null => {
   }
 
   return windows.Between.make({ from, to });
+};
+
+export interface FixedCostsUrlState {
+  readonly customFrom: string;
+  readonly customTo: string;
+  readonly historyRange: HistoryRange;
+  readonly order: Order;
+  readonly preset: Preset | null;
+  readonly scale: Scale;
+  readonly scope: Scope;
+  readonly search: string;
+  readonly selectedCategory: string | null;
+  readonly selectedVendor: string | null;
+  readonly window: FixedCostsWindow;
+}
+
+type FixedCostsUrlParams = Readonly<Record<string, string | null>>;
+
+const textParam = (value: string | null): string | null =>
+  value === null || value.length === 0 ? null : value;
+
+const windowParamsOf = (
+  window: FixedCostsWindow,
+  preset: Preset | null
+): FixedCostsUrlParams =>
+  window._tag === "Between"
+    ? { from: window.from, to: window.to, window: "custom" }
+    : {
+        from: null,
+        to: null,
+        window: presets.find((option) => option.id === preset)?.param ?? null,
+      };
+
+export const fixedCostsUrlParams = (
+  state: FixedCostsUrlState
+): FixedCostsUrlParams => {
+  const drilled = state.selectedVendor !== null;
+
+  return {
+    ...windowParamsOf(state.window, state.preset),
+    category: drilled ? textParam(state.selectedCategory) : null,
+    history: drilled && state.historyRange === "AllDates" ? "all-dates" : null,
+    order: state.order.toLowerCase(),
+    q: textParam(state.search),
+    scale: state.scale.toLowerCase(),
+    scope: scopes.find((option) => option.id === state.scope)?.param ?? null,
+    vendor: textParam(state.selectedVendor),
+  };
+};
+
+const syncFixedCostsUrl = (state: FixedCostsUrlState) =>
+  replaceUrlParams(fixedCostsUrlParams(state));
+
+type WindowState = Pick<
+  FixedCostsUrlState,
+  "customFrom" | "customTo" | "preset" | "window"
+>;
+
+const windowStateOf = (params: URLSearchParams): WindowState => {
+  const from = params.get("from") ?? "";
+  const to = params.get("to") ?? "";
+  const custom = customWindowOf(from, to);
+
+  if (custom !== null) {
+    return { customFrom: from, customTo: to, preset: null, window: custom };
+  }
+
+  const preset =
+    presets.find((option) => option.param === params.get("window"))?.id ??
+    "LastMonth";
+
+  return {
+    customFrom: "",
+    customTo: "",
+    preset,
+    window: windowOfPreset(preset),
+  };
+};
+
+export const fixedCostsStateFromUrl = (
+  params: URLSearchParams
+): FixedCostsUrlState => {
+  const vendor = textParam(params.get("vendor"));
+
+  return {
+    ...windowStateOf(params),
+    historyRange:
+      vendor !== null && params.get("history") === "all-dates"
+        ? "AllDates"
+        : "Timeframe",
+    order: params.get("order") === "largest" ? "Largest" : "Grouped",
+    scale: params.get("scale") === "full" ? "Full" : "Proportional",
+    scope:
+      scopes.find((option) => option.param === params.get("scope"))?.id ??
+      "All",
+    search: params.get("q") ?? "",
+    selectedCategory:
+      vendor === null ? null : textParam(params.get("category")),
+    selectedVendor: vendor,
+  };
 };
 
 interface DateRangeText {
@@ -1182,21 +1303,11 @@ export const FixedCostsPage = Html.component({
 }).make({
   head: () => [Head.title("All expenses")],
   init: () => ({
-    customFrom: "",
-    customTo: "",
+    ...fixedCostsStateFromUrl(readSearchParams()),
     dragOver: null,
     dragVendor: null,
     feedback: null,
-    historyRange: "Timeframe",
-    order: "Grouped",
-    preset: "LastMonth",
-    scale: "Proportional",
-    scope: "All",
-    search: "",
-    selectedCategory: null,
     selectedLineId: null,
-    selectedVendor: null,
-    window: windowOfPreset("LastMonth"),
   }),
   subscriptions: () => [
     HtmlSubscription.shortcuts([
@@ -1213,11 +1324,18 @@ export const FixedCostsPage = Html.component({
         const { to } = shownDatesOf($.model, report);
         const window = customWindowOf(value, to);
 
-        return window === null
-          ? $.evolve({ customFrom: value })
-          : $.evolve({ customFrom: value, customTo: to, preset: null, window });
+        if (window === null) {
+          return $.evolve({ customFrom: value });
+        }
+
+        const next = { customFrom: value, customTo: to, preset: null, window };
+
+        return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));
       },
-      ChangedSearch: ({ value }) => $.evolve({ search: value }),
+      ChangedSearch: ({ value }) =>
+        $.evolve({ search: value }).run(
+          syncFixedCostsUrl({ ...$.model, search: value })
+        ),
       ChangedTo: ({ value }) => {
         const report = AsyncResult.isSuccess($.queries.report)
           ? $.queries.report.value
@@ -1226,39 +1344,55 @@ export const FixedCostsPage = Html.component({
         const { from } = shownDatesOf($.model, report);
         const window = customWindowOf(from, value);
 
-        return window === null
-          ? $.evolve({ customTo: value })
-          : $.evolve({
-              customFrom: from,
-              customTo: value,
-              preset: null,
-              window,
-            });
+        if (window === null) {
+          return $.evolve({ customTo: value });
+        }
+
+        const next = {
+          customFrom: from,
+          customTo: value,
+          preset: null,
+          window,
+        };
+
+        return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));
       },
-      ClickedBack: () =>
-        $.evolve({
+      ClickedBack: () => {
+        const next = {
           feedback: null,
           selectedCategory: null,
           selectedLineId: null,
           selectedVendor: null,
-        }),
-      ClickedHistoryRange: () =>
-        $.evolve({
-          historyRange:
-            $.model.historyRange === "AllDates" ? "Timeframe" : "AllDates",
-        }),
+        };
+
+        return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));
+      },
+      ClickedHistoryRange: () => {
+        const historyRange =
+          $.model.historyRange === "AllDates" ? "Timeframe" : "AllDates";
+
+        return $.evolve({ historyRange }).run(
+          syncFixedCostsUrl({ ...$.model, historyRange })
+        );
+      },
       ClickedLine: ({ lineId }) => $.evolve({ selectedLineId: lineId }),
-      ClickedOrder: () =>
-        $.evolve({
-          order: $.model.order === "Largest" ? "Grouped" : "Largest",
-        }),
-      ClickedPreset: ({ preset }) =>
-        $.evolve({
+      ClickedOrder: () => {
+        const order = $.model.order === "Largest" ? "Grouped" : "Largest";
+
+        return $.evolve({ order }).run(
+          syncFixedCostsUrl({ ...$.model, order })
+        );
+      },
+      ClickedPreset: ({ preset }) => {
+        const next = {
           customFrom: "",
           customTo: "",
           preset,
           window: windowOfPreset(preset),
-        }),
+        };
+
+        return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));
+      },
       ClickedReview: ({ lineId }) =>
         $.evolve({ feedback: null }).run(
           ReviewBankLineCommand.make({
@@ -1272,11 +1406,15 @@ export const FixedCostsPage = Html.component({
             })
           )
         ),
-      ClickedScale: () =>
-        $.evolve({
-          scale: $.model.scale === "Full" ? "Proportional" : "Full",
-        }),
-      ClickedScope: ({ scope }) => $.evolve({ scope }),
+      ClickedScale: () => {
+        const scale = $.model.scale === "Full" ? "Proportional" : "Full";
+
+        return $.evolve({ scale }).run(
+          syncFixedCostsUrl({ ...$.model, scale })
+        );
+      },
+      ClickedScope: ({ scope }) =>
+        $.evolve({ scope }).run(syncFixedCostsUrl({ ...$.model, scope })),
       ClickedVendor: ({ category, vendor }) =>
         $.evolve({
           feedback: null,
@@ -1284,7 +1422,14 @@ export const FixedCostsPage = Html.component({
           selectedCategory: category,
           selectedLineId: null,
           selectedVendor: vendor,
-        }),
+        }).run(
+          syncFixedCostsUrl({
+            ...$.model,
+            historyRange: "Timeframe",
+            selectedCategory: category,
+            selectedVendor: vendor,
+          })
+        ),
       EndedDrag: () => $.evolve({ dragOver: null, dragVendor: null }),
       EnteredDropTarget: ({ categoryId }) => $.evolve({ dragOver: categoryId }),
       FailedMove: ({ message: text }) =>
@@ -1294,15 +1439,20 @@ export const FixedCostsPage = Html.component({
         $.model.dragOver === categoryId
           ? $.evolve({ dragOver: null })
           : $.model,
-      PressedEscape: () =>
-        $.model.selectedVendor === null
-          ? $.model
-          : $.evolve({
-              feedback: null,
-              selectedCategory: null,
-              selectedLineId: null,
-              selectedVendor: null,
-            }),
+      PressedEscape: () => {
+        if ($.model.selectedVendor === null) {
+          return $.model;
+        }
+
+        const next = {
+          feedback: null,
+          selectedCategory: null,
+          selectedLineId: null,
+          selectedVendor: null,
+        };
+
+        return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));
+      },
       RequestedMove: ({ categoryId, vendor }) => {
         const studio = AsyncResult.isSuccess($.queries.studio)
           ? $.queries.studio.value
