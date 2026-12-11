@@ -10,6 +10,7 @@ import {
   ListSubscriptionsQuery,
   ReadTodayQuery,
 } from "../../client/pecunia-ui/queries.js";
+import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
 import {
   readSearchParams,
   replaceUrlParams,
@@ -31,6 +32,21 @@ const frequencyLabel = (frequency: string): string =>
   frequency.length === 0
     ? frequency
     : `${frequency[0]?.toUpperCase() ?? ""}${frequency.slice(1)}`;
+
+const vendorDetailHref = (vendor: string): string => {
+  const params = new URLSearchParams();
+  const profile = readSearchParams().get("profile");
+
+  if (profile !== null && profile.length > 0) {
+    params.set("profile", profile);
+  }
+
+  params.set("window", "all");
+  params.set("vendor", vendor);
+  params.set("history", "all-dates");
+
+  return `${PecuniaRoute.print(PecuniaRoute.FixedCosts())}?${params.toString()}`;
+};
 
 const StatusFilterSchema = Schema.Literals(["Active", "Ended", "All"]);
 
@@ -310,9 +326,16 @@ export const SubscriptionsPage = Html.component({
                         .class(sx(styles.accountRow))
                         .children(
                           h.div.children(
-                            h.span
-                              .class(sx(styles.accountName))
-                              .children(sub.payeeName),
+                            h.a
+                              .attr("href", vendorDetailHref(sub.payeeName))
+                              .class(
+                                sx(pecuniaUiStyles.linkButton, styles.focus)
+                              )
+                              .children(
+                                h.span
+                                  .class(sx(styles.accountName))
+                                  .children(sub.payeeName)
+                              ),
                             h.span
                               .class(sx(pecuniaUiStyles.rowMeta))
                               .children(
