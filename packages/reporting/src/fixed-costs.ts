@@ -24,10 +24,14 @@ import { CategoryReferenceSchema } from "./model.js";
 import { compareText, minorOrOverflow, sumOf } from "./money.js";
 import type { Share } from "./shares.js";
 import { allocateShares } from "./shares.js";
-import type { MerchantAliasRule } from "./vendor-canonical.js";
+import type {
+  CompiledMerchantAliases,
+  MerchantAliasRule,
+} from "./vendor-canonical.js";
 import {
   canonicalVendorName,
-  resolveAliasPayeeId,
+  compileMerchantAliases,
+  resolveCompiledAliasPayeeId,
 } from "./vendor-canonical.js";
 
 export const UNKNOWN_VENDOR = "Unknown vendor";
@@ -71,26 +75,17 @@ const payeeNameOf = (
   payeeId: string | undefined
 ): string => (payeeId === undefined ? "" : (payees.get(payeeId) ?? "").trim());
 
-export const vendorNameOf = (
+const unpaidNameOf = (
   transaction: Transaction,
   payees: ReadonlyMap<string, string>,
-  aliases: readonly MerchantAliasRule[] = []
+  compiled: CompiledMerchantAliases
 ): string => {
-  const payeeName = payeeNameOf(
-    payees,
-    Option.getOrUndefined(transaction.payeeId)
-  );
-
-  if (payeeName.length > 0) {
-    return payeeName;
-  }
-
   const aliasName = payeeNameOf(
     payees,
-    resolveAliasPayeeId(
+    resolveCompiledAliasPayeeId(
       transaction.raw.merchant,
       transaction.raw.description,
-      aliases
+      compiled
     )
   );
 
@@ -103,21 +98,58 @@ export const vendorNameOf = (
   return vendor.length === 0 ? UNKNOWN_VENDOR : vendor;
 };
 
+const makeVendorNamer = (
+  payees: ReadonlyMap<string, string>,
+  aliases: readonly MerchantAliasRule[]
+): VendorNamer => {
+  const compiled = compileMerchantAliases(aliases);
+  const names = new Map<string, string>();
+
+  return (transaction) => {
+    const payeeName = payeeNameOf(
+      payees,
+      Option.getOrUndefined(transaction.payeeId)
+    );
+
+    if (payeeName.length > 0) {
+      return payeeName;
+    }
+
+    const key = `${transaction.raw.merchant}\0${transaction.raw.description}`;
+    const known = names.get(key);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const name = unpaidNameOf(transaction, payees, compiled);
+
+    names.set(key, name);
+
+    return name;
+  };
+};
+
+export const vendorNameOf = (
+  transaction: Transaction,
+  payees: ReadonlyMap<string, string>,
+  aliases: readonly MerchantAliasRule[] = []
+): string => makeVendorNamer(payees, aliases)(transaction);
+
 const vendorKeyOf = (name: string): string => name.toLowerCase();
 
 const isActiveCharge = (charge: RecurringCharge): boolean =>
   charge.status === "confirmed" || charge.status === "detected";
 
-export const recurringVendorKeysOf = (
+const recurringKeysWith = (
   allFlows: readonly Flow[],
-  payees: ReadonlyMap<string, string>,
   charges: readonly RecurringCharge[],
-  aliases: readonly MerchantAliasRule[] = []
+  nameOf: VendorNamer
 ): ReadonlySet<string> => {
   const months = new Map<string, Set<YearMonth>>();
 
   for (const flow of spendFlows(allFlows)) {
-    const key = vendorKeyOf(vendorNameOf(flow.transaction, payees, aliases));
+    const key = vendorKeyOf(nameOf(flow.transaction));
     const held = months.get(key) ?? new Set<YearMonth>();
 
     held.add(monthOfDate(flow.transaction.valueDate));
@@ -142,6 +174,14 @@ export const recurringVendorKeysOf = (
 
   return keys;
 };
+
+export const recurringVendorKeysOf = (
+  allFlows: readonly Flow[],
+  payees: ReadonlyMap<string, string>,
+  charges: readonly RecurringCharge[],
+  aliases: readonly MerchantAliasRule[] = []
+): ReadonlySet<string> =>
+  recurringKeysWith(allFlows, charges, makeVendorNamer(payees, aliases));
 
 const rootOf = (tree: CategoryTree, flow: Flow): Option.Option<Category> => {
   let current = categorisedIdOf(flow.transaction.categorization).pipe(
@@ -349,16 +389,13 @@ export const fixedCostsOf = (
 ): Effect.Effect<FixedCostsReport, ReportOverflow> =>
   Effect.gen(function* fixedCosts() {
     const periodFlows = spendFlows(flowsIn(input.allFlows, input.bound));
-    const aliases = input.merchantAliases ?? [];
 
-    const nameOf: VendorNamer = (transaction) =>
-      vendorNameOf(transaction, input.payees, aliases);
+    const nameOf = makeVendorNamer(input.payees, input.merchantAliases ?? []);
 
-    const recurring = recurringVendorKeysOf(
+    const recurring = recurringKeysWith(
       input.allFlows,
-      input.payees,
       input.recurringCharges,
-      aliases
+      nameOf
     );
 
     const ordered = bucketsOf(periodFlows, input.tree, nameOf).toSorted(

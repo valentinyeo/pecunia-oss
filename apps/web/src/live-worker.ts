@@ -317,7 +317,168 @@ const invalidateReadRpcCache = (): void => {
   readRpcCache.clear();
 };
 
-const clearReadRpcCache = Effect.sync(invalidateReadRpcCache);
+const EDGE_EPOCH_PATH = "/__pecunia-rpc-cache/v1/epoch";
+
+const EDGE_RPC_PATH_PREFIX = "/__pecunia-rpc-cache/v1/rpc/";
+
+const edgeOriginState = { origin: "" };
+
+const rememberEdgeOrigin = (origin: string): void => {
+  if (origin.startsWith("https://")) {
+    edgeOriginState.origin = origin;
+  }
+};
+
+const EDGE_EPOCH_CACHE_CONTROL = "public, max-age=3600";
+
+const EDGE_RPC_CACHE_CONTROL = "public, max-age=60";
+
+interface EdgeCacheLike {
+  readonly match: (url: string) => Promise<Response | undefined>;
+  readonly put: (url: string, response: Response) => Promise<void>;
+}
+
+interface EdgeStorageLike {
+  readonly default: EdgeCacheLike;
+}
+
+interface EdgeHit {
+  readonly contentType: string;
+  readonly text: string;
+}
+
+interface EdgeSlot {
+  readonly edge: EdgeCacheLike;
+  readonly url: string;
+}
+
+const isEdgeCache = (input: unknown): input is EdgeCacheLike =>
+  Predicate.isObject(input) &&
+  Predicate.hasProperty(input, "match") &&
+  Predicate.isFunction(input.match) &&
+  Predicate.hasProperty(input, "put") &&
+  Predicate.isFunction(input.put);
+
+const isEdgeStorage = (input: unknown): input is EdgeStorageLike =>
+  Predicate.isObject(input) &&
+  Predicate.hasProperty(input, "default") &&
+  isEdgeCache(input.default);
+
+const edgeCacheOf = (): Option.Option<EdgeCacheLike> => {
+  const storage = globalThis.caches;
+
+  return isEdgeStorage(storage) ? Option.some(storage.default) : Option.none();
+};
+
+const matchEdge = (
+  edge: EdgeCacheLike,
+  url: string
+): Effect.Effect<Option.Option<EdgeHit>> =>
+  Effect.gen(function* matchEdgeCache() {
+    const matched = yield* Effect.tryPromise(() => edge.match(url));
+
+    if (matched === undefined) {
+      return Option.none();
+    }
+
+    const text = yield* Effect.tryPromise(() => matched.text());
+
+    return Option.some({
+      contentType: matched.headers.get("content-type") ?? "application/json",
+      text,
+    });
+  }).pipe(
+    Effect.result,
+    Effect.map((result) =>
+      Result.isFailure(result) ? Option.none() : result.success
+    )
+  );
+
+const putEdge = (
+  edge: EdgeCacheLike,
+  url: string,
+  response: Response
+): Effect.Effect<void> =>
+  Effect.tryPromise(() => edge.put(url, response)).pipe(Effect.ignore);
+
+const readEdgeEpoch = (
+  edge: EdgeCacheLike,
+  origin: string
+): Effect.Effect<string> =>
+  origin.length === 0
+    ? Effect.succeed("0")
+    : matchEdge(edge, `${origin}${EDGE_EPOCH_PATH}`).pipe(
+        Effect.map((hit) =>
+          Option.match(hit, {
+            onNone: () => "0",
+            onSome: (stored) => stored.text,
+          })
+        )
+      );
+
+const epochOf = (
+  edge: Option.Option<EdgeCacheLike>,
+  origin: string
+): Effect.Effect<string> =>
+  Option.match(edge, {
+    onNone: () => Effect.succeed("0"),
+    onSome: (found) => readEdgeEpoch(found, origin),
+  });
+
+const nextEdgeEpoch = Effect.sync(() =>
+  // @effect-diagnostics-next-line cryptoRandomUUIDInEffect:off -- Web Crypto is available in the Worker and in the Node test runtime.
+  crypto.randomUUID()
+);
+
+const hashCacheKey = (input: string): Effect.Effect<string> =>
+  Effect.promise(() =>
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(input))
+  ).pipe(Effect.map((digest) => Hex.encode(new Uint8Array(digest))));
+
+const edgeSlotOf = (
+  edge: Option.Option<EdgeCacheLike>,
+  origin: string,
+  key: string
+): Effect.Effect<Option.Option<EdgeSlot>> =>
+  Effect.gen(function* findEdgeSlot() {
+    if (Option.isNone(edge) || origin.length === 0) {
+      return Option.none();
+    }
+
+    const hash = yield* hashCacheKey(key);
+
+    return Option.some({
+      edge: edge.value,
+      url: `${origin}${EDGE_RPC_PATH_PREFIX}${hash}`,
+    });
+  });
+
+const matchEdgeSlot = (
+  slot: Option.Option<EdgeSlot>
+): Effect.Effect<Option.Option<EdgeHit>> =>
+  Option.match(slot, {
+    onNone: () => Effect.succeed(Option.none()),
+    onSome: (found) => matchEdge(found.edge, found.url),
+  });
+
+const clearReadRpcCache = Effect.gen(function* clearReadRpcCaches() {
+  yield* Effect.sync(invalidateReadRpcCache);
+
+  const edge = edgeCacheOf();
+  const { origin } = edgeOriginState;
+
+  if (Option.isSome(edge) && origin.length > 0) {
+    const epoch = yield* nextEdgeEpoch;
+
+    yield* putEdge(
+      edge.value,
+      `${origin}${EDGE_EPOCH_PATH}`,
+      new Response(epoch, {
+        headers: { "cache-control": EDGE_EPOCH_CACHE_CONTROL },
+      })
+    );
+  }
+});
 
 const RpcEnvelopeSchema = Schema.Struct({
   _tag: Schema.Literal("Request"),
@@ -410,7 +571,7 @@ const storeRpcResponse = (cacheKey: string, entry: CachedRpcResponse): void => {
 const rpcCacheResponse = (
   entry: CachedRpcResponse,
   requestId: string,
-  outcome: "HIT" | "MISS"
+  outcome: "HIT" | "HIT-EDGE" | "MISS"
 ): Response =>
   new Response(`${rpcResponsePrefix(requestId)}${entry.tail}`, {
     headers: { "Content-Type": entry.contentType, "X-Pecunia-Cache": outcome },
@@ -881,14 +1042,35 @@ const answerRpc = (
     }
 
     const readRequest = parsedRead.value;
+    const edge = edgeCacheOf();
+    const { origin } = new URL(request.url);
+    const epoch = yield* epochOf(edge, origin);
 
-    const cacheKey = `${identity.value}\0${readRequest.tag}\0${readRequest.cachePayload}`;
+    const cacheKey = `${epoch}\0${identity.value}\0${readRequest.tag}\0${readRequest.cachePayload}`;
 
     const now = yield* Clock.currentTimeMillis;
     const cached = readRpcCache.get(cacheKey);
 
     if (cached !== undefined && isFresh(cached, now)) {
       return rpcCacheResponse(cached, readRequest.requestId, "HIT");
+    }
+
+    const slot = yield* edgeSlotOf(edge, origin, cacheKey);
+
+    const edgeHit = yield* matchEdgeSlot(slot);
+
+    if (Option.isSome(edgeHit)) {
+      const warmed = {
+        contentType: edgeHit.value.contentType,
+        storedAt: now,
+        tail: edgeHit.value.text,
+      };
+
+      yield* Effect.sync(() => {
+        storeRpcResponse(cacheKey, warmed);
+      });
+
+      return rpcCacheResponse(warmed, readRequest.requestId, "HIT-EDGE");
     }
 
     const writesBefore = readRpcWrites.count;
@@ -915,6 +1097,19 @@ const answerRpc = (
       yield* Effect.sync(() => {
         storeRpcResponse(cacheKey, entry);
       });
+
+      if (Option.isSome(slot)) {
+        yield* putEdge(
+          slot.value.edge,
+          slot.value.url,
+          new Response(entry.tail, {
+            headers: {
+              "cache-control": EDGE_RPC_CACHE_CONTROL,
+              "content-type": entry.contentType,
+            },
+          })
+        );
+      }
     }
 
     return rpcCacheResponse(entry, readRequest.requestId, "MISS");
@@ -1757,6 +1952,12 @@ export default {
 
     const bindings = decoded.value;
     const url = new URL(request.url);
+
+    rememberEdgeOrigin(url.origin);
+
+    if (url.pathname.startsWith("/__pecunia-rpc-cache/")) {
+      return new Response("Not found", { status: 404 });
+    }
 
     if (url.pathname === "/") {
       return Response.redirect(new URL("/app", url), 302);

@@ -17,10 +17,15 @@ import { memoryReportSourceLayer } from "../src/memory.js";
 import type { FixedCostsReport, FixedCostVendor } from "../src/model.js";
 import { FixedCostsWindowSchema } from "../src/model.js";
 import { ReportService } from "../src/service.js";
-import type { MerchantAliasRule } from "../src/vendor-canonical.js";
+import type {
+  MerchantAliasMatchType,
+  MerchantAliasRule,
+} from "../src/vendor-canonical.js";
 import {
   canonicalVendorName,
+  compileMerchantAliases,
   resolveAliasPayeeId,
+  resolveCompiledAliasPayeeId,
 } from "../src/vendor-canonical.js";
 
 const alias = (
@@ -131,6 +136,78 @@ describe("canonicalVendorName", () => {
   );
 });
 
+const oracleText = (text: string): string =>
+  text.normalize("NFKC").toLowerCase().replaceAll(/\s+/gu, " ").trim();
+
+const oracleRank = (
+  left: MerchantAliasRule,
+  right: MerchantAliasRule
+): number => {
+  const lengthGap =
+    oracleText(right.pattern).length - oracleText(left.pattern).length;
+
+  if (lengthGap !== 0) {
+    return lengthGap;
+  }
+
+  if (left.pattern !== right.pattern) {
+    return left.pattern < right.pattern ? -1 : 1;
+  }
+
+  if (left.payeeId === right.payeeId) {
+    return 0;
+  }
+
+  return left.payeeId < right.payeeId ? -1 : 1;
+};
+
+const ORACLE_ORDER: readonly MerchantAliasMatchType[] = [
+  "exact",
+  "prefix",
+  "contains",
+];
+
+const oracleMatches: Readonly<
+  Record<MerchantAliasMatchType, (value: string, pattern: string) => boolean>
+> = {
+  contains: (value, pattern) => value.includes(pattern),
+  exact: (value, pattern) => value === pattern,
+  prefix: (value, pattern) => value.startsWith(pattern),
+};
+
+const oraclePayeeId = (
+  rawMerchant: string,
+  rawDescription: string,
+  aliases: readonly MerchantAliasRule[]
+): string | undefined => {
+  const merchant = oracleText(rawMerchant);
+  const value = merchant === "" ? oracleText(rawDescription) : merchant;
+
+  if (value === "") {
+    return undefined;
+  }
+
+  const ordered = aliases.toSorted(oracleRank);
+
+  for (const matchType of ORACLE_ORDER) {
+    const hit = ordered.find((rule) => {
+      const pattern = oracleText(rule.pattern);
+
+      return (
+        rule.matchType === matchType &&
+        pattern !== "" &&
+        oracleMatches[matchType](value, pattern)
+      );
+    });
+
+    if (hit !== undefined) {
+      return hit.payeeId;
+    }
+  }
+
+  return undefined;
+};
+
 describe("resolveAliasPayeeId", () => {
   const rules = [
     alias("contains", "cloud", "payee-contains"),
@@ -180,6 +257,60 @@ describe("resolveAliasPayeeId", () => {
       resolveAliasPayeeId("Demo Coffee", "Card demo hosting", described)
     ).toBeUndefined();
   });
+
+  it.prop(
+    "a compiled alias set picks the payee a rule-by-rule scan picks",
+    {
+      aliases: Arbitrary.schema(
+        Schema.Array(
+          Schema.Struct({
+            matchType: Schema.Literals(["contains", "exact", "prefix"]),
+            pattern: Schema.Literals([
+              "",
+              "  ",
+              "Demo",
+              "demo",
+              "DEMO  CLOUD",
+              "demo cloud",
+              "demo cloud hosting",
+              "Cloud",
+              "cloud",
+              "hosting",
+              "\uFF44\uFF45\uFF4D\uFF4F",
+            ]),
+            payeeId: Schema.Literals(["payee-a", "payee-b", "payee-c"]),
+          })
+        )
+      ),
+      description: Arbitrary.schema(
+        Schema.Literals(["", "Card demo hosting", "Cloud"])
+      ),
+      merchant: Arbitrary.schema(
+        Schema.Literals([
+          "",
+          " ",
+          "Demo",
+          "Demo Cloud Hosting",
+          "DEMO CLOUD",
+          "Example Cloud",
+          "\uFF44\uFF45\uFF4D\uFF4F cloud",
+          "Demo Coffee",
+        ])
+      ),
+    },
+    ({ aliases, description, merchant }) => {
+      const expected = oraclePayeeId(merchant, description, aliases);
+      const compiled = compileMerchantAliases(aliases);
+
+      expect(resolveCompiledAliasPayeeId(merchant, description, compiled)).toBe(
+        expected
+      );
+
+      expect(resolveAliasPayeeId(merchant, description, aliases)).toBe(
+        expected
+      );
+    }
+  );
 });
 
 const template = demoTransactions.find(

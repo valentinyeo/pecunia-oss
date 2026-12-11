@@ -6,80 +6,135 @@ export interface MerchantAliasRule {
   readonly payeeId: string;
 }
 
-const ALIAS_MATCH_ORDER: readonly MerchantAliasMatchType[] = [
-  "exact",
-  "prefix",
-  "contains",
-];
-
 const normalizeVendorText = (text: string): string =>
   text.normalize("NFKC").toLowerCase().replaceAll(/\s+/gu, " ").trim();
 
-const aliasMatchers: Readonly<
-  Record<MerchantAliasMatchType, (value: string, pattern: string) => boolean>
-> = {
-  contains: (value, pattern) => value.includes(pattern),
-  exact: (value, pattern) => value === pattern,
-  prefix: (value, pattern) => value.startsWith(pattern),
-};
+export interface CompiledAliasEntry {
+  readonly pattern: string;
+  readonly payeeId: string;
+}
+
+export interface CompiledMerchantAliases {
+  readonly contains: readonly CompiledAliasEntry[];
+  readonly exact: ReadonlyMap<string, string>;
+  readonly prefix: readonly CompiledAliasEntry[];
+}
+
+interface NormalizedAlias {
+  readonly normalized: string;
+  readonly rule: MerchantAliasRule;
+}
 
 const byLongestPattern = (
-  left: MerchantAliasRule,
-  right: MerchantAliasRule
+  left: NormalizedAlias,
+  right: NormalizedAlias
 ): number => {
-  const lengthGap =
-    normalizeVendorText(right.pattern).length -
-    normalizeVendorText(left.pattern).length;
+  const lengthGap = right.normalized.length - left.normalized.length;
 
   if (lengthGap !== 0) {
     return lengthGap;
   }
 
-  if (left.pattern !== right.pattern) {
-    return left.pattern < right.pattern ? -1 : 1;
+  if (left.rule.pattern !== right.rule.pattern) {
+    return left.rule.pattern < right.rule.pattern ? -1 : 1;
   }
 
-  if (left.payeeId === right.payeeId) {
+  if (left.rule.payeeId === right.rule.payeeId) {
     return 0;
   }
 
-  return left.payeeId < right.payeeId ? -1 : 1;
+  return left.rule.payeeId < right.rule.payeeId ? -1 : 1;
+};
+
+const entriesOf = (
+  ordered: readonly NormalizedAlias[],
+  matchType: MerchantAliasMatchType
+): readonly CompiledAliasEntry[] =>
+  ordered.flatMap((alias) =>
+    alias.rule.matchType === matchType
+      ? [{ pattern: alias.normalized, payeeId: alias.rule.payeeId }]
+      : []
+  );
+
+export const compileMerchantAliases = (
+  aliases: readonly MerchantAliasRule[]
+): CompiledMerchantAliases => {
+  const ordered = aliases
+    .flatMap((rule) => {
+      const normalized = normalizeVendorText(rule.pattern);
+
+      return normalized === "" ? [] : [{ normalized, rule }];
+    })
+    .toSorted(byLongestPattern);
+
+  const exact = new Map<string, string>();
+
+  for (const entry of entriesOf(ordered, "exact")) {
+    if (!exact.has(entry.pattern)) {
+      exact.set(entry.pattern, entry.payeeId);
+    }
+  }
+
+  return {
+    contains: entriesOf(ordered, "contains"),
+    exact,
+    prefix: entriesOf(ordered, "prefix"),
+  };
+};
+
+export const resolveCompiledAliasPayeeId = (
+  rawMerchant: string,
+  rawDescription: string,
+  compiled: CompiledMerchantAliases
+): string | undefined => {
+  if (
+    compiled.exact.size === 0 &&
+    compiled.prefix.length === 0 &&
+    compiled.contains.length === 0
+  ) {
+    return undefined;
+  }
+
+  const merchant = normalizeVendorText(rawMerchant);
+
+  const value =
+    merchant === "" ? normalizeVendorText(rawDescription) : merchant;
+
+  if (value === "") {
+    return undefined;
+  }
+
+  const exact = compiled.exact.get(value);
+
+  if (exact !== undefined) {
+    return exact;
+  }
+
+  const prefix = compiled.prefix.find((entry) =>
+    value.startsWith(entry.pattern)
+  );
+
+  if (prefix !== undefined) {
+    return prefix.payeeId;
+  }
+
+  const contains = compiled.contains.find((entry) =>
+    value.includes(entry.pattern)
+  );
+
+  return contains?.payeeId;
 };
 
 export const resolveAliasPayeeId = (
   rawMerchant: string,
   rawDescription: string,
   aliases: readonly MerchantAliasRule[]
-): string | undefined => {
-  const merchant = normalizeVendorText(rawMerchant);
-
-  const value =
-    merchant === "" ? normalizeVendorText(rawDescription) : merchant;
-
-  if (value === "" || aliases.length === 0) {
-    return undefined;
-  }
-
-  const ordered = aliases.toSorted(byLongestPattern);
-
-  for (const matchType of ALIAS_MATCH_ORDER) {
-    const hit = ordered.find((alias) => {
-      const pattern = normalizeVendorText(alias.pattern);
-
-      return (
-        alias.matchType === matchType &&
-        pattern !== "" &&
-        aliasMatchers[matchType](value, pattern)
-      );
-    });
-
-    if (hit !== undefined) {
-      return hit.payeeId;
-    }
-  }
-
-  return undefined;
-};
+): string | undefined =>
+  resolveCompiledAliasPayeeId(
+    rawMerchant,
+    rawDescription,
+    compileMerchantAliases(aliases)
+  );
 
 const PROCESSOR_PREFIX =
   /^(?:paypal\s*\*|sq\s*\*|sumup\s*\*|bt\s*=|www\.|www\s|ppoint_\*?)\s*/iu;

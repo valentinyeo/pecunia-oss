@@ -81,10 +81,14 @@ export type { FixedCostsInput } from "./fixed-costs.js";
 
 export {
   canonicalVendorName,
+  compileMerchantAliases,
   resolveAliasPayeeId,
+  resolveCompiledAliasPayeeId,
 } from "./vendor-canonical.js";
 
 export type {
+  CompiledAliasEntry,
+  CompiledMerchantAliases,
   MerchantAliasMatchType,
   MerchantAliasRule,
 } from "./vendor-canonical.js";
