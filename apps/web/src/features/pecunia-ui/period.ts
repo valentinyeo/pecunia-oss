@@ -7,6 +7,7 @@ export const PeriodPresetSchema = Schema.Literals([
   "Year",
   "Quarter",
   "Month",
+  "LastMonth",
   "Week",
   "Day",
 ]);
@@ -17,22 +18,24 @@ export const allPeriodPresets: readonly {
   readonly id: PeriodPreset;
   readonly label: string;
 }[] = [
-  { id: "All", label: "All time" },
-  { id: "Year", label: "Year" },
-  { id: "Quarter", label: "Quarter" },
   { id: "Month", label: "Month" },
+  { id: "LastMonth", label: "Last month" },
   { id: "Week", label: "Week" },
   { id: "Day", label: "Today" },
+  { id: "Quarter", label: "Quarter" },
+  { id: "Year", label: "Year" },
+  { id: "All", label: "All time" },
 ];
 
 export const reportPeriodPresets: readonly {
   readonly id: PeriodPreset;
   readonly label: string;
 }[] = [
-  { id: "All", label: "All time" },
-  { id: "Year", label: "Year" },
-  { id: "Quarter", label: "Quarter" },
   { id: "Month", label: "Month" },
+  { id: "LastMonth", label: "Last month" },
+  { id: "Quarter", label: "Quarter" },
+  { id: "Year", label: "Year" },
+  { id: "All", label: "All time" },
 ];
 
 export const periodChoiceOf = (preset: PeriodPreset): PeriodChoice =>
@@ -41,6 +44,7 @@ export const periodChoiceOf = (preset: PeriodPreset): PeriodChoice =>
     Match.when("Year", () => PeriodChoiceSchema.cases.Year.make({})),
     Match.when("Quarter", () => PeriodChoiceSchema.cases.Quarter.make({})),
     Match.when("Month", () => PeriodChoiceSchema.cases.Month.make({})),
+    Match.when("LastMonth", () => PeriodChoiceSchema.cases.LastMonth.make({})),
     Match.when("Week", () => PeriodChoiceSchema.cases.Week.make({})),
     Match.when("Day", () => PeriodChoiceSchema.cases.Day.make({})),
     Match.exhaustive

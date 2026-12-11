@@ -38,6 +38,7 @@ const COMPACT_SHARE_BASIS_POINTS = 600;
 
 const PresetSchema = Schema.Literals([
   "ThisMonth",
+  "LastMonth",
   "Months3",
   "Months6",
   "UkTaxYear",
@@ -57,6 +58,7 @@ const HistoryRangeSchema = Schema.Literals(["Timeframe", "AllDates"]);
 
 const presets: readonly { readonly id: Preset; readonly label: string }[] = [
   { id: "ThisMonth", label: "This Month" },
+  { id: "LastMonth", label: "Last Month" },
   { id: "Months3", label: "3M" },
   { id: "Months6", label: "6M" },
   { id: "UkTaxYear", label: "UK Tax Year" },
@@ -64,10 +66,22 @@ const presets: readonly { readonly id: Preset; readonly label: string }[] = [
   { id: "All", label: "All" },
 ];
 
-const scopes: readonly { readonly id: Scope; readonly label: string }[] = [
-  { id: "All", label: "All" },
-  { id: "Business", label: "Business" },
-  { id: "Recurring", label: "Recurring" },
+const scopes: readonly {
+  readonly id: Scope;
+  readonly label: string;
+  readonly title: string;
+}[] = [
+  { id: "All", label: "All", title: "Show every expense category" },
+  {
+    id: "Business",
+    label: "Business only",
+    title: "Only business-tagged categories",
+  },
+  {
+    id: "Recurring",
+    label: "Recurring only",
+    title: "Only vendors paid in 2+ months or confirmed subscriptions",
+  },
 ];
 
 const categoryPalettes = [
@@ -96,6 +110,7 @@ const shadeOf = (categoryIndex: number, vendorIndex: number): string => {
 const windowOfPreset = (preset: Preset): FixedCostsWindow =>
   Match.value(preset).pipe(
     Match.when("ThisMonth", () => windows.ThisMonth.make({})),
+    Match.when("LastMonth", () => windows.LastMonth.make({})),
     Match.when("Months3", () => windows.Months.make({ count: 3 })),
     Match.when("Months6", () => windows.Months.make({ count: 6 })),
     Match.when("UkTaxYear", () => windows.UkTaxYear.make({})),
@@ -278,7 +293,11 @@ const renderSegments = <Id extends string>(
     readonly active: Id | null;
     readonly label: string;
     readonly messageOf: (id: Id) => typeof FixedCostsMessage.Type;
-    readonly options: readonly { readonly id: Id; readonly label: string }[];
+    readonly options: readonly {
+      readonly id: Id;
+      readonly label: string;
+      readonly title?: string;
+    }[];
   }
 ) =>
   h.div
@@ -292,6 +311,7 @@ const renderSegments = <Id extends string>(
           .attr("type", "button")
           .attr("aria-label", `${group.label}: ${option.label}`)
           .attr("aria-pressed", String(group.active === option.id))
+          .attr("title", option.title ?? option.label)
           .class(
             sx(
               pecuniaUiStyles.segment,
@@ -351,7 +371,7 @@ const renderTopbar = (
     h.div
       .class(sx(fixedCostsStyles.titleGroup))
       .children(
-        h.h1.class(sx(fixedCostsStyles.title)).children("Fixed costs"),
+        h.h1.class(sx(fixedCostsStyles.title)).children("All expenses"),
         h.span
           .class(sx(fixedCostsStyles.summary))
           .children(summaryOf(report, categories))
@@ -771,11 +791,11 @@ const renderCrumbs = (h: FixedCostsHtml, model: FixedCostsModel) =>
     .children(
       h.button
         .attr("type", "button")
-        .attr("aria-label", "Back to Fixed costs")
-        .attr("title", "Back to Fixed costs (Esc)")
+        .attr("aria-label", "Back to All expenses")
+        .attr("title", "Back to All expenses (Esc)")
         .class(sx(pecuniaUiStyles.button, styles.focus))
         .on("click", FixedCostsMessage.ClickedBack())
-        .children("← Back to Fixed costs"),
+        .children("← Back to All expenses"),
       h.span
         .class(sx(fixedCostsStyles.summary))
         .children(
@@ -828,7 +848,7 @@ export const FixedCostsPage = Html.component({
     },
   },
 }).make({
-  head: () => [Head.title("Fixed costs")],
+  head: () => [Head.title("All expenses")],
   init: () => ({
     customFrom: "",
     customTo: "",
@@ -945,7 +965,7 @@ export const FixedCostsPage = Html.component({
       : null;
 
     return h.section
-      .attr("aria-label", "Fixed costs")
+      .attr("aria-label", "All expenses")
       .class(sx(fixedCostsStyles.page))
       .children(
         renderTopbar(h, model, report),
@@ -961,11 +981,11 @@ export const FixedCostsPage = Html.component({
                 h.p
                   .attr("role", "alert")
                   .class(sx(pecuniaUiStyles.feedback))
-                  .children(`Could not load fixed costs: ${String(cause)}`),
+                  .children(`Could not load expenses: ${String(cause)}`),
               onInitial: () =>
                 h.p
                   .class(sx(fixedCostsStyles.empty))
-                  .children("Loading fixed costs…"),
+                  .children("Loading expenses…"),
               onSuccess: ({ value }) => renderColumns(h, model, value),
             })
           : h.div.class(sx(fixedCostsStyles.page)).children(

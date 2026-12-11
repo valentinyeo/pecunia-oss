@@ -112,10 +112,20 @@ const yearBound = (month: YearMonth): Bound => {
   return boundOf(dateOfText(`${year}-01-01`), dateOfText(`${year}-12-31`));
 };
 
+const monthsBack = (month: YearMonth, count: number): YearMonth => {
+  const index =
+    Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1 - count;
+
+  return yearMonthOf(
+    `${pad(Math.floor(index / 12), 4)}-${pad((index % 12) + 1, 2)}`
+  );
+};
+
 export const resolvePeriod = (choice: PeriodChoice, today: DateOnly): Bound =>
   Match.value(choice).pipe(
     Match.tag("All", () => wholeBook),
     Match.tag("Day", () => boundOf(today, today)),
+    Match.tag("LastMonth", () => monthBound(monthsBack(monthOfDate(today), 1))),
     Match.tag("Month", () => monthBound(monthOfDate(today))),
     Match.tag("NamedMonth", ({ month }) => monthBound(month)),
     Match.tag("Quarter", () => quarterBound(monthOfDate(today))),
@@ -127,15 +137,6 @@ export const resolvePeriod = (choice: PeriodChoice, today: DateOnly): Bound =>
     Match.tag("Year", () => yearBound(monthOfDate(today))),
     Match.exhaustive
   );
-
-const monthsBack = (month: YearMonth, count: number): YearMonth => {
-  const index =
-    Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1 - count;
-
-  return yearMonthOf(
-    `${pad(Math.floor(index / 12), 4)}-${pad((index % 12) + 1, 2)}`
-  );
-};
 
 const ukTaxYearStart = (today: DateOnly): DateOnly => {
   const year = Number(today.slice(0, 4));
@@ -151,6 +152,7 @@ export const resolveFixedCostsWindow = (
   Match.value(window).pipe(
     Match.tag("All", () => wholeBook),
     Match.tag("Between", ({ from, to }) => boundOf(from, to)),
+    Match.tag("LastMonth", () => monthBound(monthsBack(monthOfDate(today), 1))),
     Match.tag("Months", ({ count }) =>
       boundOf(startOfMonth(monthsBack(monthOfDate(today), count - 1)), today)
     ),

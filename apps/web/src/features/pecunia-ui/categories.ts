@@ -19,7 +19,13 @@ import {
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 
-const PeriodPresetSchema = Schema.Literals(["All", "Year", "Quarter", "Month"]);
+const PeriodPresetSchema = Schema.Literals([
+  "All",
+  "Year",
+  "Quarter",
+  "Month",
+  "LastMonth",
+]);
 
 type PeriodPreset = typeof PeriodPresetSchema.Type;
 
@@ -27,10 +33,11 @@ const presets: readonly {
   readonly id: PeriodPreset;
   readonly label: string;
 }[] = [
-  { id: "All", label: "All time" },
-  { id: "Year", label: "Year" },
-  { id: "Quarter", label: "Quarter" },
   { id: "Month", label: "Month" },
+  { id: "LastMonth", label: "Last month" },
+  { id: "Quarter", label: "Quarter" },
+  { id: "Year", label: "Year" },
+  { id: "All", label: "All time" },
 ];
 
 const periodChoiceOf = (preset: PeriodPreset): PeriodChoice =>
@@ -39,6 +46,7 @@ const periodChoiceOf = (preset: PeriodPreset): PeriodChoice =>
     Match.when("Year", () => PeriodChoiceSchema.cases.Year.make({})),
     Match.when("Quarter", () => PeriodChoiceSchema.cases.Quarter.make({})),
     Match.when("Month", () => PeriodChoiceSchema.cases.Month.make({})),
+    Match.when("LastMonth", () => PeriodChoiceSchema.cases.LastMonth.make({})),
     Match.exhaustive
   );
 

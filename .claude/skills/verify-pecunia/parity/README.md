@@ -156,7 +156,6 @@ Every place the old app put a behaviour. A place with no row is a behaviour nobo
 | Mark a merchant as a repeat payment, or stop treating it as one | route: merchant detail | built | capability:markRepeatPayment, capability:changeSubscriptionStatus |
 | Personal against business spend for a period | route: spending | built | capability:readSpending |
 | A doughnut by category and a stacked monthly trend | route: spending | built | capability:readSpending |
-| Fixed costs by category and vendor for a time frame, with vendor history drilldown | route: fixed-costs | built | capability:readFixedCosts |
 | One category's payments, and tagging a payment as reviewed from there | route: spending category | built | capability:readCategoryPayments, capability:reviewBankLine |
 | A category page names the category whose payments it lists | route: spending category | built | file:apps/web/src/features/pecunia/bank-lines.ts |
 | Income by client, read from the transfer reference rather than the merchant | route: income | built | capability:readIncome |

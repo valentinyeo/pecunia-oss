@@ -19,7 +19,7 @@ import {
 import type { PeriodChoice } from "../src/model.js";
 import { PeriodChoiceSchema } from "../src/model.js";
 import type { dateOf as date } from "./fixtures.js";
-import { CASES, monthOf, seeded } from "./fixtures.js";
+import { CASES, dateOf as dateText, monthOf, seeded } from "./fixtures.js";
 
 const draw = seeded(20_240_315);
 
@@ -98,6 +98,36 @@ it("a resolved period always contains its day, and its length is the period's le
       expect(dayCountOf(bound)).toBe(days);
     }
   }
+});
+
+it("last month ends the day before this month starts and covers that whole month", () => {
+  for (let index = 0; index < CASES; index += 1) {
+    const today = randomDate();
+    const lastDay = addDays(startOfMonth(monthOfDate(today)), -1);
+    const previous = monthOfDate(lastDay);
+    const bound = resolvePeriod(
+      PeriodChoiceSchema.cases.LastMonth.make({}),
+      today
+    );
+
+    expect(bound).toStrictEqual(boundOf(startOfMonth(previous), lastDay));
+    expect(withinBound(bound, today)).toBe(false);
+    expect(dayCountOf(bound)).toBe(monthLength(previous));
+  }
+});
+
+it("last month crosses the year boundary in January", () => {
+  const lastMonth = PeriodChoiceSchema.cases.LastMonth.make({});
+
+  expect(resolvePeriod(lastMonth, dateText("2026-01-15"))).toStrictEqual(
+    boundOf(dateText("2025-12-01"), dateText("2025-12-31"))
+  );
+  expect(resolvePeriod(lastMonth, dateText("2026-12-11"))).toStrictEqual(
+    boundOf(dateText("2026-11-01"), dateText("2026-11-30"))
+  );
+  expect(resolvePeriod(lastMonth, dateText("2024-03-31"))).toStrictEqual(
+    boundOf(dateText("2024-02-01"), dateText("2024-02-29"))
+  );
 });
 
 it("a week starts on Monday and covers seven days", () => {

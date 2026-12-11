@@ -319,6 +319,25 @@ const grocerRuleId = "0192f0c1-0a00-7000-8000-000000000002";
 
 const casinoRuleId = "0192f0c1-0a00-7000-8000-000000000003";
 
+const softwareId = "0192f0c1-0a00-7000-8000-000000000004";
+
+const SuggestedRowSchema = Schema.Struct({
+  categorization: Schema.String,
+  category_id: Schema.NullOr(Schema.String),
+  classification: Schema.String,
+  classification_rule_id: Schema.NullOr(Schema.String),
+  external_id: Schema.String,
+  suggestion_model: Schema.NullOr(Schema.String),
+});
+
+const FxRuleRowSchema = Schema.Struct({
+  enabled: Schema.Finite,
+  id: Schema.String,
+  kind: Schema.String,
+  pattern: Schema.String,
+  priority: Schema.Finite,
+});
+
 const rateTextPattern = /^\d+(?:\.\d{1,12})?$/u;
 
 const isUuidV7 = Schema.is(Schema.String.check(Schema.isUUID(7)));
@@ -942,7 +961,7 @@ describe("@pecunia/bank-sync/d1", () => {
   );
 
   it.effect(
-    "sorts newly synced Wise lines by the profile's enabled rules and leaves lines from earlier syncs alone",
+    "sorts synced Wise lines by the profile's enabled rules, including lines an earlier sync left uncategorised",
     () =>
       withD1(
         Effect.gen(function* ingestRules() {
@@ -1030,13 +1049,167 @@ describe("@pecunia/bank-sync/d1", () => {
               classification_rule_id: casinoRuleId,
               external_id: "wise-activity-p-casino",
             },
-            { ...untouched, external_id: "wise-activity-p-grocer-1" },
+            {
+              ...untouched,
+              applied_rule_id: grocerRuleId,
+              categorization: "applied",
+              category_id: groceriesId,
+              external_id: "wise-activity-p-grocer-1",
+            },
             {
               ...untouched,
               applied_rule_id: grocerRuleId,
               categorization: "applied",
               category_id: groceriesId,
               external_id: "wise-activity-p-grocer-2",
+            },
+            { ...untouched, external_id: "wise-activity-p-kiosk" },
+          ]);
+        })
+      )
+  );
+
+  it.effect(
+    "suggests a confirmed vendor's category, books Wise currency conversions as internal transfers through a rule the user can see, and keeps that rule off once the user disables it",
+    () =>
+      withD1(
+        Effect.gen(function* vendorHistoryAndConversions() {
+          const confirmed = activity({
+            id: "p-host-1",
+            primaryAmount: "52.00 EUR",
+            title: "Demo Cloud Host",
+          });
+
+          yield* syncAgainst(
+            personalWise([balance(11, "EUR", null)], [confirmed])
+          );
+
+          const client = yield* SqliteClient;
+
+          const [profile] = yield* client.query(
+            "SELECT id FROM profiles",
+            [],
+            ProfileIdRowSchema
+          );
+
+          const profileId = profile?.id ?? "";
+
+          yield* client.batch([
+            {
+              params: [softwareId, profileId],
+              sql: "INSERT INTO categories (id, profile_id, name, parent_id, color, spending_type, created_at, archived_at) VALUES (?, ?, 'Software', NULL, 'ink', 'business', 0, NULL)",
+            },
+            {
+              params: [softwareId, profileId],
+              sql: "UPDATE transactions SET category_id = ?, categorization = 'confirmed' WHERE profile_id = ? AND external_id = 'wise-activity-p-host-1'",
+            },
+          ]);
+
+          yield* TestClock.adjust("1 minute");
+
+          const later = [
+            confirmed,
+            activity({
+              id: "p-host-2",
+              primaryAmount: "52.00 EUR",
+              title: "DEMO  CLOUD HOST",
+            }),
+            activity({
+              id: "p-fx-1",
+              primaryAmount: "100.00 EUR",
+              title: "To GBP",
+              type: "CONVERSION",
+            }),
+            activity({
+              id: "p-kiosk",
+              primaryAmount: "3.00 EUR",
+              title: "Demo Kiosk",
+            }),
+          ];
+
+          yield* syncAgainst(personalWise([balance(11, "EUR", null)], later));
+
+          const [created] = yield* client.query(
+            "SELECT id, kind, pattern, priority, enabled FROM rules",
+            [],
+            FxRuleRowSchema
+          );
+
+          expect(created).toMatchObject({
+            enabled: 1,
+            kind: "internal_transfer",
+            pattern: "To GBP",
+            priority: -1_000_000,
+          });
+
+          const fxRuleId = created?.id ?? "";
+
+          yield* client.batch([
+            {
+              params: [fxRuleId],
+              sql: "UPDATE rules SET enabled = 0 WHERE id = ?",
+            },
+          ]);
+
+          yield* TestClock.adjust("1 minute");
+
+          yield* syncAgainst(
+            personalWise(
+              [balance(11, "EUR", null)],
+              [
+                ...later,
+                activity({
+                  id: "p-fx-2",
+                  primaryAmount: "40.00 EUR",
+                  title: "to gbp",
+                  type: "CONVERSION",
+                }),
+              ]
+            )
+          );
+
+          const rules = yield* client.query(
+            "SELECT id, kind, pattern, priority, enabled FROM rules",
+            [],
+            FxRuleRowSchema
+          );
+
+          expect(rules).toEqual([{ ...created, enabled: 0 }]);
+
+          const rows = yield* client.query(
+            "SELECT external_id, categorization, category_id, suggestion_model, classification, classification_rule_id FROM transactions ORDER BY external_id",
+            [],
+            SuggestedRowSchema
+          );
+
+          const untouched = {
+            categorization: "none",
+            category_id: null,
+            classification: "none",
+            classification_rule_id: null,
+            suggestion_model: null,
+          };
+
+          expect(rows).toEqual([
+            {
+              ...untouched,
+              classification: "internal_transfer",
+              classification_rule_id: fxRuleId,
+              external_id: "wise-activity-p-fx-1",
+            },
+            { ...untouched, external_id: "wise-activity-p-fx-2" },
+            {
+              ...untouched,
+              categorization: "confirmed",
+              category_id: softwareId,
+              external_id: "wise-activity-p-host-1",
+            },
+            {
+              ...untouched,
+              categorization: "suggested",
+              category_id: softwareId,
+              external_id: "wise-activity-p-host-2",
+              suggestion_model: "vendor-history",
             },
             { ...untouched, external_id: "wise-activity-p-kiosk" },
           ]);

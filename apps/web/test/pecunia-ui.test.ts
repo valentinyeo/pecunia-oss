@@ -164,15 +164,18 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
   );
 
   it.effect(
-    "lays Fixed costs out as category columns, filters by time frame and scope, and drills into a vendor's D1 history",
+    "lays All expenses out as category columns, filters by time frame and scope, and drills into a vendor's D1 history",
     () =>
       Effect.gen(function* testFixedCostsPlay() {
         const rendered = yield* renderStudioPath("/app/fixed-costs");
 
-        expect(rendered.html).toContain("Fixed costs");
+        expect(rendered.html).toContain("All expenses");
         expect(rendered.html).toContain("Demo Cloud Hosting");
         expect(rendered.html).toContain("Software");
         expect(rendered.html).toContain("This Month");
+        expect(rendered.html).toContain("Last Month");
+        expect(rendered.html).toContain("Business only");
+        expect(rendered.html).toContain("Recurring only");
         expect(rendered.html).toContain("UK Tax Year");
         expect(rendered.html).not.toContain("Total spend");
 
@@ -200,7 +203,19 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
 
           yield* play.click(
-            HtmlLocator.role("button", { name: "Scope: Business" })
+            HtmlLocator.role("button", { name: "Time frame: Last Month" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toBeAbsent();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: All" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Scope: Business only" })
           );
           yield* play.expect(Locator.text("Demo Coffee")).toBeAbsent();
           yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
@@ -216,7 +231,7 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           yield* play.expect(Locator.text("€52.00")).toExist();
 
           yield* play.click(
-            HtmlLocator.role("button", { name: "Back to Fixed costs" })
+            HtmlLocator.role("button", { name: "Back to All expenses" })
           );
           yield* waitForIdle(() => play.root.pending());
           yield* play.expect(Locator.text("Payment history")).toBeAbsent();
@@ -615,12 +630,12 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
   );
 
   it.effect(
-    "renders full-height Fixed costs category columns on /app/fixed-costs, switches time frames, and drills into vendor payment history",
+    "renders full-height All expenses category columns on /app/fixed-costs, switches time frames, and drills into vendor payment history",
     () =>
       Effect.gen(function* testFixedCostsPlay() {
         const rendered = yield* renderStudioPath("/app/fixed-costs");
 
-        expect(rendered.html).toContain("Fixed costs");
+        expect(rendered.html).toContain("All expenses");
         expect(rendered.html).toContain("Demo Cloud Hosting");
         expect(rendered.html).toContain("UK Tax Year");
 
@@ -643,7 +658,7 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           yield* waitForIdle(() => play.root.pending());
 
           yield* play.click(
-            HtmlLocator.role("button", { name: "Scope: Business" })
+            HtmlLocator.role("button", { name: "Scope: Business only" })
           );
           yield* play
             .expect(HtmlLocator.role("button", { name: "Demo Cloud Hosting" }))
@@ -656,7 +671,7 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           yield* play.expect(Locator.text("Payment history")).toExist();
 
           yield* play.click(
-            HtmlLocator.role("button", { name: "Back to Fixed costs" })
+            HtmlLocator.role("button", { name: "Back to All expenses" })
           );
           yield* play
             .expect(HtmlLocator.role("button", { name: "Demo Cloud Hosting" }))

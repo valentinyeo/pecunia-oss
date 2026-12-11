@@ -129,6 +129,7 @@ export type ShareBasisPoints = typeof ShareBasisPointsSchema.Type;
 export const PeriodChoiceSchema = Schema.TaggedUnion({
   All: {},
   Day: {},
+  LastMonth: {},
   Month: {},
   NamedMonth: { month: YearMonthSchema },
   Quarter: {},
@@ -736,6 +737,7 @@ export const FixedCostsWindowSchema = Schema.Union([
       expected: "a start date no later than the end date",
     })
   ),
+  Schema.TaggedStruct("LastMonth", {}),
   Schema.TaggedStruct("Months", {
     count: Schema.Int.check(
       Schema.isGreaterThanOrEqualTo(1),

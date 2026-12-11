@@ -11,6 +11,9 @@ import {
   IngestLineRowSchema,
   IngestRuleRowSchema,
   ingestStatementsOf,
+  vendorHistoryOf,
+  VendorHistoryRowSchema,
+  wiseFxPatternsOf,
 } from "./ingest-rules.js";
 import { ProviderUnavailable } from "./provider-unavailable.js";
 import { StoreUnavailable } from "./store-unavailable.js";
@@ -885,28 +888,70 @@ const syncWindowOf = (
       : { ...options, since: `${sinceDate}T00:00:00.000Z` };
   });
 
-const applyRulesToNewLines = (
+const PENDING_LINE_LIMIT = 500;
+
+const WISE_FX_RULE_PRIORITY = -1_000_000;
+
+const ensureWiseFxRules = (
+  profileId: string,
+  patterns: readonly string[],
+  now: number
+): Effect.Effect<void, StoreUnavailable, SqliteClient> =>
+  Effect.gen(function* insertWiseFxRules() {
+    if (patterns.length === 0) {
+      return;
+    }
+
+    const statements = yield* Effect.forEach(patterns, (pattern) =>
+      Effect.map(
+        deterministicUuidV7(0, `wise-fx-rule:${profileId}:${pattern}`),
+        (ruleId) => ({
+          params: [ruleId, profileId, pattern, WISE_FX_RULE_PRIORITY, now, now],
+          sql: "INSERT INTO rules (id, profile_id, kind, match_field, match_type, pattern, direction, priority, enabled, created_at, updated_at) VALUES (?, ?, 'internal_transfer', 'merchant', 'exact', ?, 'any', ?, 1, ?, ?) ON CONFLICT DO NOTHING",
+        })
+      )
+    );
+
+    const client = yield* SqliteClient;
+
+    yield* Effect.mapError(client.batch(statements), storeFailed);
+  });
+
+const applyRulesToPendingLines = (
   profileId: string,
   insertedAt: number
 ): Effect.Effect<number, StoreUnavailable, SqliteClient> =>
   Effect.gen(function* applyProfileRules() {
+    const lines = yield* query(
+      "SELECT id, direction, source_minor, raw_merchant, raw_description, raw_reference FROM transactions WHERE profile_id = ? AND categorization = 'none' AND classification = 'none' AND (created_at = ? OR id IN (SELECT id FROM transactions WHERE profile_id = ? AND categorization = 'none' AND classification = 'none' ORDER BY occurred_at DESC, id DESC LIMIT ?))",
+      [profileId, insertedAt, profileId, PENDING_LINE_LIMIT],
+      IngestLineRowSchema
+    );
+
+    if (lines.length === 0) {
+      return 0;
+    }
+
+    yield* ensureWiseFxRules(profileId, wiseFxPatternsOf(lines), insertedAt);
+
     const rules = yield* query(
       "SELECT id, kind, match_field, match_type, pattern, direction, min_amount_minor, max_amount_minor, category_id, client_payee_id, counterpart_profile_id FROM rules WHERE profile_id = ? AND enabled = 1 ORDER BY priority DESC, id ASC",
       [profileId],
       IngestRuleRowSchema
     );
 
-    if (rules.length === 0) {
-      return 0;
-    }
-
-    const lines = yield* query(
-      "SELECT id, direction, source_minor, raw_merchant, raw_description, raw_reference FROM transactions WHERE profile_id = ? AND created_at = ? AND categorization = 'none' AND classification = 'none'",
-      [profileId, insertedAt],
-      IngestLineRowSchema
+    const history = yield* query(
+      "SELECT transactions.raw_merchant AS raw_merchant, transactions.category_id AS category_id, COUNT(*) AS confirmed_count FROM transactions JOIN categories ON categories.profile_id = transactions.profile_id AND categories.id = transactions.category_id WHERE transactions.profile_id = ? AND transactions.categorization = 'confirmed' AND categories.archived_at IS NULL AND TRIM(transactions.raw_merchant) <> '' GROUP BY transactions.raw_merchant, transactions.category_id",
+      [profileId],
+      VendorHistoryRowSchema
     );
 
-    const statements = ingestStatementsOf(rules, lines, insertedAt);
+    const statements = ingestStatementsOf(
+      rules,
+      lines,
+      insertedAt,
+      vendorHistoryOf(history)
+    );
 
     if (statements.length === 0) {
       return 0;
@@ -1031,9 +1076,7 @@ const syncProfile = (
       cursor = page.nextCursor;
     }
 
-    if (tally.inserted > 0) {
-      yield* applyRulesToNewLines(stored.profileId, now);
-    }
+    yield* applyRulesToPendingLines(stored.profileId, now);
 
     for (const account of accounts) {
       yield* execute(

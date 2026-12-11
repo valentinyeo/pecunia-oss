@@ -100,6 +100,14 @@ it("a fixed preset resolves to the window it names against today", () => {
   ).toStrictEqual(boundOf(dateOf("2026-12-01"), dateOf("2026-12-31")));
 
   expect(
+    resolveFixedCostsWindow(windows.LastMonth.make({}), today)
+  ).toStrictEqual(boundOf(dateOf("2026-11-01"), dateOf("2026-11-30")));
+
+  expect(
+    resolveFixedCostsWindow(windows.LastMonth.make({}), dateOf("2026-01-15"))
+  ).toStrictEqual(boundOf(dateOf("2025-12-01"), dateOf("2025-12-31")));
+
+  expect(
     resolveFixedCostsWindow(windows.Months.make({ count: 3 }), today)
   ).toStrictEqual(boundOf(dateOf("2026-10-01"), today));
 

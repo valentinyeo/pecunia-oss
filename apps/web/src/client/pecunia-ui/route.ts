@@ -52,7 +52,7 @@ export const navItems: readonly NavItem[] = [
     section: "Money",
   },
   {
-    label: "Fixed costs",
+    label: "All expenses",
     route: PecuniaRoute.FixedCosts(),
     section: "Analytics",
   },
@@ -79,7 +79,7 @@ export const routeTitle = (route: PecuniaRouteValue): string =>
     Budgets: () => "Budgets",
     Categories: () => "Categories",
     Dashboard: () => "Dashboard",
-    FixedCosts: () => "Fixed costs",
+    FixedCosts: () => "All expenses",
     Income: () => "Income",
     Investments: () => "Investments",
     Invoices: () => "Invoices",
