@@ -231,7 +231,18 @@ const renderSidebar = ({
     renderThemeGroup(h, theme)
   );
 
-const renderExpandSidebar = (h: PecuniaHtml, collapsed: boolean) =>
+const activeProfileNameOf = (
+  setup: Setup | null,
+  activeProfileId: string
+): string | null =>
+  setup?.profiles.find((profile) => profile.id === activeProfileId)?.name ??
+  null;
+
+const renderExpandSidebar = (
+  h: PecuniaHtml,
+  collapsed: boolean,
+  profileName: string | null
+) =>
   collapsed
     ? h.button
         .attr("aria-label", "Expand sidebar")
@@ -239,7 +250,7 @@ const renderExpandSidebar = (h: PecuniaHtml, collapsed: boolean) =>
         .attr("type", "button")
         .class(sx(shell.expandPill, styles.focus))
         .on("click", PecuniaAppMessage.ToggledSidebar())
-        .children("» Menu")
+        .children(profileName === null ? "» Menu" : `» Menu · ${profileName}`)
     : null;
 
 const laterScreen = (h: Html.H<typeof PecuniaAppMessage.Type>, title: string) =>
@@ -489,7 +500,14 @@ export const PecuniaApp = Html.component({
                 shell.mainFullBleed
             )
           )
-          .children(renderExpandSidebar(h, collapsed), activeScreen)
+          .children(
+            renderExpandSidebar(
+              h,
+              collapsed,
+              activeProfileNameOf(setup, activeProfileId)
+            ),
+            activeScreen
+          )
       );
   },
 });
