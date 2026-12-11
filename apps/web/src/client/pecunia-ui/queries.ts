@@ -74,6 +74,8 @@ import {
   CategoryReportSchema,
   ControlRoomSchema,
   DashboardSchema,
+  FixedCostsReportSchema,
+  FixedCostsWindowSchema,
   IncomeReportSchema,
   MonthListSchema,
   MonthStatementSchema,
@@ -268,6 +270,32 @@ export class ReadSpendingQuery extends Query.Service<ReadSpendingQuery>()(
       return ({ period, profileId }) =>
         Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
           Effect.flatMap((id) => api.readSpending({ period, profileId: id })),
+          Effect.mapError(toUiError)
+        );
+    })
+  );
+}
+
+export class ReadFixedCostsQuery extends Query.Service<ReadFixedCostsQuery>()(
+  "pecunia/ReadFixedCosts",
+  {
+    args: {
+      profileId: Schema.String,
+      window: FixedCostsWindowSchema,
+    },
+    error: PecuniaUiError,
+    staleTime: "15 seconds",
+    success: FixedCostsReportSchema,
+    tags: [CategoriesTag, BankLinesTag],
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeReadFixedCosts() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId, window }) =>
+        Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
+          Effect.flatMap((id) => api.readFixedCosts({ profileId: id, window })),
           Effect.mapError(toUiError)
         );
     })
@@ -2045,6 +2073,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   ReadControlRoomQuery.layer,
   ReadCategoriesQuery.layer,
   ReadSpendingQuery.layer,
+  ReadFixedCostsQuery.layer,
   ReadCategoryPaymentsQuery.layer,
   ReadIncomeQuery.layer,
   ListMonthsQuery.layer,
@@ -2095,6 +2124,7 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   ReadControlRoomQuery.toLayer(() => Effect.never),
   ReadCategoriesQuery.toLayer(() => Effect.never),
   ReadSpendingQuery.toLayer(() => Effect.never),
+  ReadFixedCostsQuery.toLayer(() => Effect.never),
   ReadCategoryPaymentsQuery.toLayer(() => Effect.never),
   ReadIncomeQuery.toLayer(() => Effect.never),
   ListMonthsQuery.toLayer(() => Effect.never),

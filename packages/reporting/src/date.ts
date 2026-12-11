@@ -1,6 +1,12 @@
 import { Match, Schema } from "effect";
 
-import type { Bound, DateOnly, PeriodChoice, YearMonth } from "./model.js";
+import type {
+  Bound,
+  DateOnly,
+  FixedCostsWindow,
+  PeriodChoice,
+  YearMonth,
+} from "./model.js";
 import { BoundSchema, DateOnlySchema, YearMonthSchema } from "./model.js";
 
 const wholeBook = BoundSchema.cases.All.make({});
@@ -119,6 +125,37 @@ export const resolvePeriod = (choice: PeriodChoice, today: DateOnly): Bound =>
       return boundOf(start, addDays(start, 6));
     }),
     Match.tag("Year", () => yearBound(monthOfDate(today))),
+    Match.exhaustive
+  );
+
+const monthsBack = (month: YearMonth, count: number): YearMonth => {
+  const index =
+    Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1 - count;
+
+  return yearMonthOf(
+    `${pad(Math.floor(index / 12), 4)}-${pad((index % 12) + 1, 2)}`
+  );
+};
+
+const ukTaxYearStart = (today: DateOnly): DateOnly => {
+  const year = Number(today.slice(0, 4));
+  const start = dateOfText(`${pad(year, 4)}-04-06`);
+
+  return today < start ? dateOfText(`${pad(year - 1, 4)}-04-06`) : start;
+};
+
+export const resolveFixedCostsWindow = (
+  window: FixedCostsWindow,
+  today: DateOnly
+): Bound =>
+  Match.value(window).pipe(
+    Match.tag("All", () => wholeBook),
+    Match.tag("Between", ({ from, to }) => boundOf(from, to)),
+    Match.tag("Months", ({ count }) =>
+      boundOf(startOfMonth(monthsBack(monthOfDate(today), count - 1)), today)
+    ),
+    Match.tag("ThisMonth", () => monthBound(monthOfDate(today))),
+    Match.tag("UkTaxYear", () => boundOf(ukTaxYearStart(today), today)),
     Match.exhaustive
   );
 

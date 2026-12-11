@@ -148,6 +148,7 @@ const SubscriptionRowSchema = Schema.Struct({
   base_currency: Schema.String,
   frequency: Schema.String,
   id: Schema.String,
+  payee_name: Schema.NullOr(Schema.String),
   status: Schema.String,
   typical_base_minor: Schema.Int,
 });
@@ -815,7 +816,7 @@ export const d1ReportSourceLayer = (
       ): Effect.Effect<readonly RecurringCharge[], ReportSourceError> =>
         sqlite
           .query(
-            "SELECT id, status, frequency, typical_base_minor, base_currency FROM subscriptions WHERE profile_id = ? AND status IN ('confirmed', 'detected') ORDER BY id ASC",
+            "SELECT subscriptions.id, subscriptions.status, subscriptions.frequency, subscriptions.typical_base_minor, subscriptions.base_currency, payees.name AS payee_name FROM subscriptions LEFT JOIN payees ON payees.id = subscriptions.payee_id AND payees.profile_id = subscriptions.profile_id WHERE subscriptions.profile_id = ? AND subscriptions.status IN ('confirmed', 'detected') ORDER BY subscriptions.id ASC",
             [profileId],
             SubscriptionRowSchema
           )
@@ -827,6 +828,7 @@ export const d1ReportSourceLayer = (
                 Effect.forEach((row) =>
                   decodeCharge({
                     frequency: row.frequency,
+                    payeeName: row.payee_name,
                     status: row.status,
                     typicalBase: {
                       currency: row.base_currency,

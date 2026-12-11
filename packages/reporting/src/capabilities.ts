@@ -10,6 +10,7 @@ import {
   readCategoryPaymentsContract,
   readControlRoomContract,
   readDashboardContract,
+  readFixedCostsContract,
   readIncomeContract,
   readMonthContract,
   readSpendingContract,
@@ -68,6 +69,18 @@ export const readSpending = implement(
       const service = yield* ReportService;
 
       return yield* service.spending(scope, period);
+    })
+);
+
+export const readFixedCosts = implement(
+  readFixedCostsContract,
+  ({ profileId, window }) =>
+    Effect.gen(function* readProfileFixedCosts() {
+      const person = yield* CurrentPerson;
+      const scope = yield* readScopeOf(person, profileId);
+      const service = yield* ReportService;
+
+      return yield* service.fixedCosts(scope, window);
     })
 );
 
@@ -156,6 +169,7 @@ export const reportCapabilities = [
   readControlRoom,
   readCategories,
   readSpending,
+  readFixedCosts,
   readCategoryPayments,
   readIncome,
   readMonth,

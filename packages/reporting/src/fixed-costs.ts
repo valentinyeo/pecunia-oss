@@ -1,0 +1,375 @@
+import type { Category, Transaction } from "@pecunia/core/model";
+import { Effect, Option } from "effect";
+
+import type { CategoryTree } from "./categories.js";
+import { categorisedIdOf } from "./categories.js";
+import { monthOfDate } from "./date.js";
+import type { ReportOverflow } from "./errors.js";
+import { overflowOf } from "./errors.js";
+import type { Flow } from "./flows.js";
+import { flowsIn, merchantOf, spendFlows } from "./flows.js";
+import type {
+  Bound,
+  CategoryReference,
+  CurrencyCode,
+  DateOnly,
+  FixedCostCategory,
+  FixedCostVendor,
+  FixedCostsReport,
+  RecurringCharge,
+  SpendBucket,
+  YearMonth,
+} from "./model.js";
+import { CategoryReferenceSchema } from "./model.js";
+import { compareText, minorOrOverflow, sumOf } from "./money.js";
+import type { Share } from "./shares.js";
+import { allocateShares } from "./shares.js";
+
+export const UNKNOWN_VENDOR = "Unknown vendor";
+
+const UNCATEGORISED_KEY = "uncategorised";
+
+const UNCATEGORISED_BUCKET: SpendBucket = "uncategorised";
+
+export interface FixedCostsInput {
+  readonly allFlows: readonly Flow[];
+  readonly bound: Bound;
+  readonly currency: CurrencyCode;
+  readonly payees: ReadonlyMap<string, string>;
+  readonly recurringCharges: readonly RecurringCharge[];
+  readonly today: DateOnly;
+  readonly tree: CategoryTree;
+}
+
+interface VendorBucket {
+  readonly key: string;
+  readonly minor: bigint;
+  readonly text: string;
+  readonly transactionCount: number;
+}
+
+interface CategoryBucket {
+  readonly category: CategoryReference;
+  readonly key: string;
+  readonly minor: bigint;
+  readonly spendBucket: SpendBucket;
+  readonly text: string;
+  readonly transactionCount: number;
+  readonly vendors: readonly VendorBucket[];
+}
+
+export const vendorNameOf = (
+  transaction: Transaction,
+  payees: ReadonlyMap<string, string>
+): string => {
+  const payeeName = Option.match(transaction.payeeId, {
+    onNone: () => "",
+    onSome: (payeeId) => (payees.get(payeeId) ?? "").trim(),
+  });
+
+  if (payeeName.length > 0) {
+    return payeeName;
+  }
+
+  const merchant = merchantOf(transaction).trim();
+
+  return merchant.length === 0 ? UNKNOWN_VENDOR : merchant;
+};
+
+const vendorKeyOf = (name: string): string => name.toLowerCase();
+
+const isActiveCharge = (charge: RecurringCharge): boolean =>
+  charge.status === "confirmed" || charge.status === "detected";
+
+export const recurringVendorKeysOf = (
+  allFlows: readonly Flow[],
+  payees: ReadonlyMap<string, string>,
+  charges: readonly RecurringCharge[]
+): ReadonlySet<string> => {
+  const months = new Map<string, Set<YearMonth>>();
+
+  for (const flow of spendFlows(allFlows)) {
+    const key = vendorKeyOf(vendorNameOf(flow.transaction, payees));
+    const held = months.get(key) ?? new Set<YearMonth>();
+
+    held.add(monthOfDate(flow.transaction.valueDate));
+    months.set(key, held);
+  }
+
+  const keys = new Set<string>();
+
+  for (const [key, held] of months) {
+    if (held.size >= 2) {
+      keys.add(key);
+    }
+  }
+
+  for (const charge of charges) {
+    const name = (charge.payeeName ?? "").trim();
+
+    if (isActiveCharge(charge) && name.length > 0) {
+      keys.add(vendorKeyOf(name));
+    }
+  }
+
+  return keys;
+};
+
+const rootOf = (
+  tree: CategoryTree,
+  flow: Flow
+): Option.Option<Category> => {
+  let current = Option.flatMap(
+    categorisedIdOf(flow.transaction.categorization),
+    (categoryId) => Option.fromNullishOr(tree.byId.get(categoryId))
+  );
+
+  for (let depth = 0; depth <= tree.byId.size; depth += 1) {
+    if (Option.isNone(current)) {
+      return current;
+    }
+
+    const parent = Option.flatMap(current.value.parentId, (parentId) =>
+      Option.fromNullishOr(tree.byId.get(parentId))
+    );
+
+    if (Option.isNone(parent)) {
+      return current;
+    }
+
+    current = parent;
+  }
+
+  return current;
+};
+
+const bySpendThenText = (
+  left: { readonly minor: bigint; readonly text: string },
+  right: { readonly minor: bigint; readonly text: string }
+): number => {
+  if (left.minor !== right.minor) {
+    return left.minor > right.minor ? -1 : 1;
+  }
+
+  return compareText(left.text, right.text);
+};
+
+const minorOfFlows = (flows: readonly Flow[]): bigint =>
+  sumOf(flows.map((flow) => BigInt(flow.amount.minor)));
+
+const displayNameOf = (names: readonly string[]): string => {
+  const counts = new Map<string, number>();
+
+  for (const name of names) {
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+
+  let best = UNKNOWN_VENDOR;
+  let bestCount = 0;
+
+  for (const [name, count] of counts) {
+    if (count > bestCount || (count === bestCount && name < best)) {
+      best = name;
+      bestCount = count;
+    }
+  }
+
+  return best;
+};
+
+const groupBy = <Key>(
+  flows: readonly Flow[],
+  keyOf: (flow: Flow) => Key
+): ReadonlyMap<Key, readonly Flow[]> => {
+  const groups = new Map<Key, Flow[]>();
+
+  for (const flow of flows) {
+    const key = keyOf(flow);
+    const group = groups.get(key) ?? [];
+
+    group.push(flow);
+    groups.set(key, group);
+  }
+
+  return groups;
+};
+
+const vendorBucketsOf = (
+  flows: readonly Flow[],
+  payees: ReadonlyMap<string, string>
+): readonly VendorBucket[] =>
+  [
+    ...groupBy(flows, (flow) =>
+      vendorKeyOf(vendorNameOf(flow.transaction, payees))
+    ).entries(),
+  ].map(([key, vendorFlows]) => ({
+    key,
+    minor: minorOfFlows(vendorFlows),
+    text: displayNameOf(
+      vendorFlows.map((flow) => vendorNameOf(flow.transaction, payees))
+    ),
+    transactionCount: vendorFlows.length,
+  }));
+
+const rootKeyOf = (root: Option.Option<Category>): string =>
+  Option.match(root, {
+    onNone: () => UNCATEGORISED_KEY,
+    onSome: (category) => category.id,
+  });
+
+const categoryBucketOf = (
+  root: Option.Option<Category>,
+  flows: readonly Flow[],
+  payees: ReadonlyMap<string, string>
+): CategoryBucket => {
+  const totals = {
+    key: rootKeyOf(root),
+    minor: minorOfFlows(flows),
+    transactionCount: flows.length,
+    vendors: vendorBucketsOf(flows, payees).toSorted(bySpendThenText),
+  };
+
+  return Option.match(root, {
+    onNone: () => ({
+      ...totals,
+      category: CategoryReferenceSchema.cases.Uncategorised.make({}),
+      spendBucket: UNCATEGORISED_BUCKET,
+      text: "Uncategorised",
+    }),
+    onSome: (category) => ({
+      ...totals,
+      category: CategoryReferenceSchema.cases.Categorised.make({
+        categoryId: category.id,
+        name: category.name,
+      }),
+      spendBucket: category.spendingType,
+      text: category.name,
+    }),
+  });
+};
+
+const bucketsOf = (
+  flows: readonly Flow[],
+  tree: CategoryTree,
+  payees: ReadonlyMap<string, string>
+): readonly CategoryBucket[] => {
+  const roots = new Map<string, Option.Option<Category>>();
+
+  const groups = groupBy(flows, (flow) => {
+    const root = rootOf(tree, flow);
+    const key = rootKeyOf(root);
+
+    roots.set(key, root);
+
+    return key;
+  });
+
+  return [...groups.entries()].map(([key, rootFlows]) =>
+    categoryBucketOf(roots.get(key) ?? Option.none(), rootFlows, payees)
+  );
+};
+
+const sharesOf = (
+  targets: readonly { readonly key: string; readonly minor: bigint }[]
+): Effect.Effect<ReadonlyMap<string, Share>, ReportOverflow> =>
+  Effect.gen(function* fixedCostShares() {
+    const converted = yield* Effect.forEach([...targets], (target) =>
+      Effect.map(
+        minorOrOverflow(target.minor, `the share of ${target.key}`),
+        (minor) => ({ key: target.key, minor })
+      )
+    );
+
+    const shares = yield* allocateShares(converted);
+
+    return new Map(shares.map((share) => [share.key, share]));
+  });
+
+const shareFor = (
+  shares: ReadonlyMap<string, Share>,
+  key: string
+): Effect.Effect<Share, ReportOverflow> =>
+  Effect.fromOption(Option.fromNullishOr(shares.get(key)), () =>
+    overflowOf(`the share of ${key}`)
+  );
+
+const vendorRowsOf = (
+  bucket: CategoryBucket,
+  recurring: ReadonlySet<string>
+): Effect.Effect<readonly FixedCostVendor[], ReportOverflow> =>
+  Effect.gen(function* fixedCostVendors() {
+    const shares = yield* sharesOf(bucket.vendors);
+
+    return yield* Effect.forEach([...bucket.vendors], (vendor) =>
+      Effect.gen(function* fixedCostVendor() {
+        const share = yield* shareFor(shares, vendor.key);
+
+        return {
+          recurring: recurring.has(vendor.key),
+          shareBasisPoints: share.shareBasisPoints,
+          spendMinor: yield* minorOrOverflow(
+            vendor.minor,
+            `spend at ${vendor.text}`
+          ),
+          transactionCount: vendor.transactionCount,
+          vendor: vendor.text,
+        };
+      })
+    );
+  });
+
+export const fixedCostsOf = (
+  input: FixedCostsInput
+): Effect.Effect<FixedCostsReport, ReportOverflow> =>
+  Effect.gen(function* fixedCosts() {
+    const periodFlows = spendFlows(flowsIn(input.allFlows, input.bound));
+
+    const recurring = recurringVendorKeysOf(
+      input.allFlows,
+      input.payees,
+      input.recurringCharges
+    );
+
+    const ordered = bucketsOf(periodFlows, input.tree, input.payees).toSorted(
+      bySpendThenText
+    );
+
+    const shares = yield* sharesOf(ordered);
+
+    const categories: readonly FixedCostCategory[] = yield* Effect.forEach(
+      [...ordered],
+      (bucket) =>
+        Effect.gen(function* fixedCostCategory() {
+          const share = yield* shareFor(shares, bucket.key);
+
+          return {
+            category: bucket.category,
+            shareBasisPoints: share.shareBasisPoints,
+            spendBucket: bucket.spendBucket,
+            spendMinor: yield* minorOrOverflow(
+              bucket.minor,
+              `spend in ${bucket.text}`
+            ),
+            transactionCount: bucket.transactionCount,
+            vendors: yield* vendorRowsOf(bucket, recurring),
+          };
+        })
+    );
+
+    const vendorKeys = new Set(
+      ordered.flatMap((bucket) => bucket.vendors.map((vendor) => vendor.key))
+    );
+
+    return {
+      bound: input.bound,
+      categories,
+      currency: input.currency,
+      spendMinor: yield* minorOrOverflow(
+        minorOfFlows(periodFlows),
+        "fixed-cost spend"
+      ),
+      today: input.today,
+      transactionCount: periodFlows.length,
+      vendorCount: vendorKeys.size,
+    };
+  });

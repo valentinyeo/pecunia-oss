@@ -550,6 +550,7 @@ export type ChargeStatus = typeof ChargeStatusSchema.Type;
 
 export const RecurringChargeSchema = Schema.Struct({
   frequency: ChargeFrequencySchema,
+  payeeName: Schema.optional(Schema.NullOr(Schema.String)),
   status: ChargeStatusSchema,
   typicalBase: MoneySchema,
 });
@@ -724,3 +725,65 @@ export const ControlRoomRequestSchema = Schema.Struct({
 });
 
 export type ControlRoomRequest = typeof ControlRoomRequestSchema.Type;
+
+export const FixedCostsWindowSchema = Schema.Union([
+  Schema.TaggedStruct("All", {}),
+  Schema.TaggedStruct("Between", {
+    from: DateOnlySchema,
+    to: DateOnlySchema,
+  }).check(
+    Schema.makeFilter(insideRange, {
+      expected: "a start date no later than the end date",
+    })
+  ),
+  Schema.TaggedStruct("Months", {
+    count: Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1),
+      Schema.isLessThanOrEqualTo(60)
+    ),
+  }),
+  Schema.TaggedStruct("ThisMonth", {}),
+  Schema.TaggedStruct("UkTaxYear", {}),
+]).pipe(Schema.toTaggedUnion("_tag"));
+
+export type FixedCostsWindow = typeof FixedCostsWindowSchema.Type;
+
+export const FixedCostsRequestSchema = Schema.Struct({
+  profileId: ProfileIdSchema,
+  window: FixedCostsWindowSchema,
+});
+
+export type FixedCostsRequest = typeof FixedCostsRequestSchema.Type;
+
+export const FixedCostVendorSchema = Schema.Struct({
+  recurring: Schema.Boolean,
+  shareBasisPoints: ShareBasisPointsSchema,
+  spendMinor: MinorUnitsSchema,
+  transactionCount: CountSchema,
+  vendor: Schema.String,
+});
+
+export type FixedCostVendor = typeof FixedCostVendorSchema.Type;
+
+export const FixedCostCategorySchema = Schema.Struct({
+  category: CategoryReferenceSchema,
+  shareBasisPoints: ShareBasisPointsSchema,
+  spendBucket: SpendBucketSchema,
+  spendMinor: MinorUnitsSchema,
+  transactionCount: CountSchema,
+  vendors: Schema.Array(FixedCostVendorSchema),
+});
+
+export type FixedCostCategory = typeof FixedCostCategorySchema.Type;
+
+export const FixedCostsReportSchema = Schema.Struct({
+  bound: BoundSchema,
+  categories: Schema.Array(FixedCostCategorySchema),
+  currency: CurrencyCodeSchema,
+  spendMinor: MinorUnitsSchema,
+  today: DateOnlySchema,
+  transactionCount: CountSchema,
+  vendorCount: CountSchema,
+});
+
+export type FixedCostsReport = typeof FixedCostsReportSchema.Type;

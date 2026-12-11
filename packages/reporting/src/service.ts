@@ -20,11 +20,13 @@ import {
   monthBound,
   monthOfDate,
   monthsOfBound,
+  resolveFixedCostsWindow,
   resolvePeriod,
   startOfMonth,
 } from "./date.js";
 import { ReportSourceError, unknownCategoryOf } from "./errors.js";
 import type { ReportContractFailure } from "./errors.js";
+import { fixedCostsOf } from "./fixed-costs.js";
 import {
   dailySpend,
   flowsIn,
@@ -53,6 +55,8 @@ import type {
   ControlRoom,
   Dashboard,
   DateOnly,
+  FixedCostsReport,
+  FixedCostsWindow,
   IncomeReport,
   IncomeSummary,
   MonthList,
@@ -129,6 +133,10 @@ export class ReportService extends Context.Service<
       scope: ReadScope,
       choice: PeriodChoice
     ) => Effect.Effect<Dashboard, ReportContractFailure>;
+    readonly fixedCosts: (
+      scope: ReadScope,
+      window: FixedCostsWindow
+    ) => Effect.Effect<FixedCostsReport, ReportContractFailure>;
     readonly income: (
       scope: ReadScope,
       choice: PeriodChoice,
@@ -469,6 +477,23 @@ export class ReportService extends Context.Service<
       }
     );
 
+    const fixedCosts = Effect.fn("ReportService.fixedCosts")(
+      function* fixedCosts(scope: ReadScope, window: FixedCostsWindow) {
+        const book = yield* load(scope);
+        const charges = yield* source.recurring(scope.profileId);
+
+        return yield* fixedCostsOf({
+          allFlows: book.flows,
+          bound: resolveFixedCostsWindow(window, book.today),
+          currency: book.currency,
+          payees: book.payees,
+          recurringCharges: charges,
+          today: book.today,
+          tree: book.tree,
+        });
+      }
+    );
+
     const monthlyTotals = Effect.fn("ReportService.monthlyTotals")(
       function* monthlyTotals(scope: ReadScope, bound: Bound) {
         const book = yield* load(scope);
@@ -487,6 +512,7 @@ export class ReportService extends Context.Service<
       categoryReport,
       controlRoom,
       dashboard,
+      fixedCosts,
       income,
       incomeSummary,
       monthReport,

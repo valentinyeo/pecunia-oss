@@ -164,6 +164,68 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
   );
 
   it.effect(
+    "lays Fixed costs out as category columns, filters by time frame and scope, and drills into a vendor's D1 history",
+    () =>
+      Effect.gen(function* testFixedCostsPlay() {
+        const rendered = yield* renderStudioPath("/app/fixed-costs");
+
+        expect(rendered.html).toContain("Fixed costs");
+        expect(rendered.html).toContain("Demo Cloud Hosting");
+        expect(rendered.html).toContain("Software");
+        expect(rendered.html).toContain("This Month");
+        expect(rendered.html).toContain("UK Tax Year");
+        expect(rendered.html).not.toContain("Total spend");
+
+        const layer = yield* acquireLivePecuniaLayer("/app/fixed-costs");
+
+        yield* Effect.gen(function* driveFixedCosts() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: 3M" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toBeAbsent();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: All" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Scope: Business" })
+          );
+          yield* play.expect(Locator.text("Demo Coffee")).toBeAbsent();
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
+
+          yield* play.click(HtmlLocator.role("button", { name: "Scope: All" }));
+          yield* play.expect(Locator.text("Demo Coffee")).toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Demo Cloud Hosting" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Payment history")).toExist();
+          yield* play.expect(Locator.text("€52.00")).toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Back to Fixed costs" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Payment history")).toBeAbsent();
+          yield* play.expect(Locator.text("Demo Coffee")).toExist();
+        }).pipe(Effect.provide(Layer.mergeAll(layer, TestHost.layer())));
+      })
+  );
+
+  it.effect(
     "renders Income by client separately from refunds and renders Monthly statement",
     () =>
       Effect.gen(function* testIncomeAndMonthsSsr() {
@@ -547,6 +609,57 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             .toExist();
           yield* play
             .expect(HtmlLocator.role("button", { name: "Sync to Drive" }))
+            .toExist();
+        }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
+      })
+  );
+
+  it.effect(
+    "renders full-height Fixed costs category columns on /app/fixed-costs, switches time frames, and drills into vendor payment history",
+    () =>
+      Effect.gen(function* testFixedCostsPlay() {
+        const rendered = yield* renderStudioPath("/app/fixed-costs");
+
+        expect(rendered.html).toContain("Fixed costs");
+        expect(rendered.html).toContain("Demo Cloud Hosting");
+        expect(rendered.html).toContain("UK Tax Year");
+
+        const playLayer = yield* acquireLivePecuniaLayer("/app/fixed-costs");
+
+        yield* Effect.gen(function* driveFixedCosts() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Demo Cloud Hosting" }))
+            .toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: All" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Scope: Business" })
+          );
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Demo Cloud Hosting" }))
+            .toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Demo Cloud Hosting" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Payment history")).toExist();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Back to Fixed costs" })
+          );
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Demo Cloud Hosting" }))
             .toExist();
         }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
       })

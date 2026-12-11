@@ -9,6 +9,8 @@ import {
   ControlRoomRequestSchema,
   ControlRoomSchema,
   DashboardSchema,
+  FixedCostsReportSchema,
+  FixedCostsRequestSchema,
   IncomeReportSchema,
   IncomeSummarySchema,
   MonthListSchema,
@@ -126,11 +128,21 @@ export const monthlyTotalsContract = defineContract("monthlyTotals", {
   output: MonthlyTotalsSchema,
 });
 
+export const readFixedCostsContract = defineContract("readFixedCosts", {
+  annotations: readOnly,
+  description:
+    "Fixed costs for one time frame: posted spend grouped into root categories, each carrying its children, and inside each category into vendors. A vendor is the payee name, or the bank line's merchant text when no payee is linked. Categories run from the largest spend down and vendors likewise; each row's share is in basis points, and the shares of a non-zero total add up to 10000 at the category level and inside every category. A vendor is recurring when it was paid in at least two calendar months or has a confirmed or detected subscription. The time frame resolves against the profile's today: this month, the last N calendar months through today, the UK tax year from 6 April through today, an explicit inclusive range, or the whole book. Amounts are integer minor units in the book's base currency.",
+  failure: ReportContractFailureSchema,
+  input: FixedCostsRequestSchema,
+  output: FixedCostsReportSchema,
+});
+
 export const reportContracts = [
   readDashboardContract,
   readControlRoomContract,
   readCategoriesContract,
   readSpendingContract,
+  readFixedCostsContract,
   readCategoryPaymentsContract,
   readIncomeContract,
   readMonthContract,

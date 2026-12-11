@@ -12,6 +12,7 @@ export {
   monthsBetween,
   monthsOfBound,
   ordinalOf,
+  resolveFixedCostsWindow,
   resolvePeriod,
   startOfMonth,
   startOfWeek,
@@ -68,6 +69,15 @@ export {
 } from "./categories.js";
 
 export type { CategoryTree } from "./categories.js";
+
+export {
+  fixedCostsOf,
+  recurringVendorKeysOf,
+  UNKNOWN_VENDOR,
+  vendorNameOf,
+} from "./fixed-costs.js";
+
+export type { FixedCostsInput } from "./fixed-costs.js";
 
 export { incomeClientIdOf, incomeRowsOf } from "./income.js";
 
@@ -143,6 +153,11 @@ export {
   EntityCardSchema,
   EntityKindSchema,
   EntityProfileSchema,
+  FixedCostCategorySchema,
+  FixedCostsReportSchema,
+  FixedCostsRequestSchema,
+  FixedCostsWindowSchema,
+  FixedCostVendorSchema,
   ForecastSchema,
   HoldingPositionSchema,
   HoldingStateSchema,
@@ -213,6 +228,11 @@ export type {
   EntityCard,
   EntityKind,
   EntityProfile,
+  FixedCostCategory,
+  FixedCostsReport,
+  FixedCostsRequest,
+  FixedCostsWindow,
+  FixedCostVendor,
   Forecast,
   HoldingPosition,
   HoldingState,
@@ -274,6 +294,7 @@ export {
   readCategoryPaymentsContract,
   readControlRoomContract,
   readDashboardContract,
+  readFixedCostsContract,
   readIncomeContract,
   readMonthContract,
   readSpendingContract,
@@ -290,6 +311,7 @@ export {
   readCategoryPayments,
   readControlRoom,
   readDashboard,
+  readFixedCosts,
   readIncome,
   readMonth,
   readSpending,

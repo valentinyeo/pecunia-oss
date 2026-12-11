@@ -1,0 +1,1004 @@
+import { Command, Head, UiSchema } from "@effect/ui";
+import { Html, HtmlSubscription } from "@effect/ui/html";
+import type { BankLine } from "@pecunia/bank-lines/model";
+import type {
+  Bound,
+  FixedCostCategory,
+  FixedCostsReport,
+  FixedCostsWindow,
+  FixedCostVendor,
+} from "@pecunia/reporting";
+import {
+  BoundSchema,
+  DateOnlySchema,
+  FixedCostsWindowSchema,
+  monthsOfBound,
+} from "@pecunia/reporting";
+import { Match, Predicate, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+
+import {
+  ListBankLinesQuery,
+  ReadFixedCostsQuery,
+  ReviewBankLineCommand,
+} from "../../client/pecunia-ui/queries.js";
+import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
+import { formatDay } from "../pecunia/day-format.js";
+import { formatMinor } from "../pecunia/money-format.js";
+import { categoryLabelOf, sharePercentOf } from "./period.js";
+import { fixedCostsStyles, pecuniaUiStyles, styles, sx } from "./styles.js";
+
+const windows = FixedCostsWindowSchema.cases;
+
+const isDateOnly = Schema.is(DateOnlySchema);
+
+const SEARCH_LIMIT = 200;
+
+const COMPACT_SHARE_BASIS_POINTS = 600;
+
+const PresetSchema = Schema.Literals([
+  "ThisMonth",
+  "Months3",
+  "Months6",
+  "UkTaxYear",
+  "Months12",
+  "All",
+]);
+
+type Preset = typeof PresetSchema.Type;
+
+const ScopeSchema = Schema.Literals(["All", "Business", "Recurring"]);
+
+type Scope = typeof ScopeSchema.Type;
+
+const ScaleSchema = Schema.Literals(["Proportional", "Full"]);
+
+const HistoryRangeSchema = Schema.Literals(["Timeframe", "AllDates"]);
+
+const presets: readonly { readonly id: Preset; readonly label: string }[] = [
+  { id: "ThisMonth", label: "This Month" },
+  { id: "Months3", label: "3M" },
+  { id: "Months6", label: "6M" },
+  { id: "UkTaxYear", label: "UK Tax Year" },
+  { id: "Months12", label: "12M" },
+  { id: "All", label: "All" },
+];
+
+const scopes: readonly { readonly id: Scope; readonly label: string }[] = [
+  { id: "All", label: "All" },
+  { id: "Business", label: "Business" },
+  { id: "Recurring", label: "Recurring" },
+];
+
+const categoryPalettes = [
+  { name: "indigo", shades: ["#3730a3", "#4338ca", "#4f46e5", "#635bff"] },
+  { name: "sky", shades: ["#075985", "#0369a1", "#0284c7", "#0ea5e9"] },
+  { name: "emerald", shades: ["#065f46", "#047857", "#059669", "#10b981"] },
+  { name: "amber", shades: ["#78350f", "#92400e", "#b45309", "#d97706"] },
+  { name: "rose", shades: ["#881337", "#9f1239", "#be123c", "#e11d48"] },
+  { name: "slate", shades: ["#1e293b", "#334155", "#475569", "#64748b"] },
+  { name: "teal", shades: ["#134e4a", "#115e59", "#0f766e", "#0d9488"] },
+  { name: "violet", shades: ["#4c1d95", "#5b21b6", "#6d28d9", "#7c3aed"] },
+];
+
+const fallbackShade = "#475569";
+
+const shadeOf = (categoryIndex: number, vendorIndex: number): string => {
+  const palette = categoryPalettes[categoryIndex % categoryPalettes.length];
+
+  if (palette === undefined) {
+    return fallbackShade;
+  }
+
+  return palette.shades[vendorIndex % palette.shades.length] ?? fallbackShade;
+};
+
+const windowOfPreset = (preset: Preset): FixedCostsWindow =>
+  Match.value(preset).pipe(
+    Match.when("ThisMonth", () => windows.ThisMonth.make({})),
+    Match.when("Months3", () => windows.Months.make({ count: 3 })),
+    Match.when("Months6", () => windows.Months.make({ count: 6 })),
+    Match.when("UkTaxYear", () => windows.UkTaxYear.make({})),
+    Match.when("Months12", () => windows.Months.make({ count: 12 })),
+    Match.when("All", () => windows.All.make({})),
+    Match.exhaustive
+  );
+
+const customWindowOf = (from: string, to: string): FixedCostsWindow | null => {
+  if (!isDateOnly(from) || !isDateOnly(to) || from > to) {
+    return null;
+  }
+
+  return windows.Between.make({ from, to });
+};
+
+interface DateRangeText {
+  readonly from: string;
+  readonly to: string;
+}
+
+const boundDatesOf = (report: FixedCostsReport | null): DateRangeText =>
+  report === null
+    ? { from: "", to: "" }
+    : Match.value(report.bound).pipe(
+        Match.tag("All", () => ({ from: "", to: "" })),
+        Match.tag("Between", ({ from, to }) => ({ from, to })),
+        Match.exhaustive
+      );
+
+const monthCountOf = (bound: Bound): number =>
+  Match.value(bound).pipe(
+    Match.tag("All", () => 0),
+    Match.tag("Between", () => monthsOfBound(bound).length),
+    Match.exhaustive
+  );
+
+const perMonthOf = (
+  spendMinor: number,
+  months: number,
+  currency: string
+): string =>
+  months === 0
+    ? "all time"
+    : `${formatMinor(Math.floor(spendMinor / months), currency)}/mo`;
+
+const shareOfTotal = (part: number, total: number): number =>
+  total === 0 ? 0 : Math.floor((part * 10_000) / total);
+
+const FixedCostsModelSchema = Schema.Struct({
+  customFrom: Schema.String,
+  customTo: Schema.String,
+  feedback: Schema.NullOr(Schema.String),
+  historyRange: HistoryRangeSchema,
+  preset: Schema.NullOr(PresetSchema),
+  scale: ScaleSchema,
+  scope: ScopeSchema,
+  search: Schema.String,
+  selectedCategory: Schema.NullOr(Schema.String),
+  selectedLineId: Schema.NullOr(Schema.String),
+  selectedVendor: Schema.NullOr(Schema.String),
+  window: FixedCostsWindowSchema,
+});
+
+type FixedCostsModel = typeof FixedCostsModelSchema.Type;
+
+export const FixedCostsMessage = UiSchema.TaggedEnum({
+  ChangedFrom: { value: Schema.String },
+  ChangedSearch: { value: Schema.String },
+  ChangedTo: { value: Schema.String },
+  ClickedBack: {},
+  ClickedHistoryRange: {},
+  ClickedLine: { lineId: Schema.String },
+  ClickedPreset: { preset: PresetSchema },
+  ClickedReview: { lineId: Schema.String },
+  ClickedScale: {},
+  ClickedScope: { scope: ScopeSchema },
+  ClickedVendor: { category: Schema.String, vendor: Schema.String },
+  FailedReview: { message: Schema.String },
+  PressedEscape: {},
+  SucceededReview: {},
+});
+
+type FixedCostsHtml = Html.H<typeof FixedCostsMessage.Type>;
+
+interface VisibleCategory {
+  readonly label: string;
+  readonly spendMinor: number;
+  readonly transactionCount: number;
+  readonly vendors: readonly FixedCostVendor[];
+}
+
+const scopedVendorsOf = (
+  category: FixedCostCategory,
+  scope: Scope
+): readonly FixedCostVendor[] =>
+  Match.value(scope).pipe(
+    Match.when("All", () => category.vendors),
+    Match.when("Business", () =>
+      category.spendBucket === "business" ? category.vendors : []
+    ),
+    Match.when("Recurring", () =>
+      category.vendors.filter((vendor) => vendor.recurring)
+    ),
+    Match.exhaustive
+  );
+
+const searchedVendorsOf = (
+  label: string,
+  vendors: readonly FixedCostVendor[],
+  needle: string
+): readonly FixedCostVendor[] =>
+  needle.length === 0 || label.toLowerCase().includes(needle)
+    ? vendors
+    : vendors.filter((vendor) => vendor.vendor.toLowerCase().includes(needle));
+
+const byVisibleSpend = (
+  left: VisibleCategory,
+  right: VisibleCategory
+): number => {
+  if (left.spendMinor !== right.spendMinor) {
+    return right.spendMinor - left.spendMinor;
+  }
+
+  return left.label.localeCompare(right.label);
+};
+
+const visibleCategoriesOf = (
+  report: FixedCostsReport,
+  scope: Scope,
+  search: string
+): readonly VisibleCategory[] => {
+  const needle = search.trim().toLowerCase();
+
+  return report.categories
+    .flatMap((category) => {
+      const label = categoryLabelOf(category.category);
+
+      const vendors = searchedVendorsOf(
+        label,
+        scopedVendorsOf(category, scope),
+        needle
+      );
+
+      let spendMinor = 0;
+      let transactionCount = 0;
+
+      for (const vendor of vendors) {
+        spendMinor += vendor.spendMinor;
+        transactionCount += vendor.transactionCount;
+      }
+
+      return vendors.length === 0
+        ? []
+        : [{ label, spendMinor, transactionCount, vendors }];
+    })
+    .toSorted(byVisibleSpend);
+};
+
+const totalOf = (categories: readonly VisibleCategory[]): number => {
+  let total = 0;
+
+  for (const category of categories) {
+    total += category.spendMinor;
+  }
+
+  return total;
+};
+
+const vendorCountOf = (categories: readonly VisibleCategory[]): number =>
+  new Set(
+    categories.flatMap((category) =>
+      category.vendors.map((vendor) => vendor.vendor.toLowerCase())
+    )
+  ).size;
+
+const renderSegments = <Id extends string>(
+  h: FixedCostsHtml,
+  group: {
+    readonly active: Id | null;
+    readonly label: string;
+    readonly messageOf: (id: Id) => typeof FixedCostsMessage.Type;
+    readonly options: readonly { readonly id: Id; readonly label: string }[];
+  }
+) =>
+  h.div
+    .attr("aria-label", group.label)
+    .attr("role", "group")
+    .class(sx(pecuniaUiStyles.segmented))
+    .children(
+      group.options.map((option) =>
+        h.button
+          .key(option.id)
+          .attr("type", "button")
+          .attr("aria-label", `${group.label}: ${option.label}`)
+          .attr("aria-pressed", String(group.active === option.id))
+          .class(
+            sx(
+              pecuniaUiStyles.segment,
+              group.active === option.id && pecuniaUiStyles.segmentOn
+            )
+          )
+          .on("click", group.messageOf(option.id))
+          .children(option.label)
+      )
+    );
+
+const renderDateField = (
+  h: FixedCostsHtml,
+  label: string,
+  input: {
+    readonly onChange: (value: string) => typeof FixedCostsMessage.Type;
+    readonly value: string;
+  }
+) =>
+  h.label.class(sx(fixedCostsStyles.dateField)).children(
+    label,
+    h.input
+      .attr("aria-label", label)
+      .attr("type", "date")
+      .class(sx(fixedCostsStyles.dateInput, styles.focus))
+      .value(input.value)
+      .on("change", ({ value }) => input.onChange(value))
+  );
+
+const summaryOf = (
+  report: FixedCostsReport | null,
+  categories: readonly VisibleCategory[]
+): string => {
+  if (report === null) {
+    return "Loading…";
+  }
+
+  const total = totalOf(categories);
+  const vendors = vendorCountOf(categories);
+
+  return `${formatMinor(total, report.currency)} · ${perMonthOf(total, monthCountOf(report.bound), report.currency)} · ${vendors} ${vendors === 1 ? "vendor" : "vendors"}`;
+};
+
+const renderTopbar = (
+  h: FixedCostsHtml,
+  model: FixedCostsModel,
+  report: FixedCostsReport | null
+) => {
+  const bounds = boundDatesOf(report);
+
+  const categories =
+    report === null
+      ? []
+      : visibleCategoriesOf(report, model.scope, model.search);
+
+  return h.div.class(sx(fixedCostsStyles.topbar)).children(
+    h.div
+      .class(sx(fixedCostsStyles.titleGroup))
+      .children(
+        h.h1.class(sx(fixedCostsStyles.title)).children("Fixed costs"),
+        h.span
+          .class(sx(fixedCostsStyles.summary))
+          .children(summaryOf(report, categories))
+      ),
+    h.div.class(sx(fixedCostsStyles.controls)).children(
+      renderSegments(h, {
+        active: model.preset,
+        label: "Time frame",
+        messageOf: (preset) => FixedCostsMessage.ClickedPreset({ preset }),
+        options: presets,
+      }),
+      renderDateField(h, "From", {
+        onChange: (value) => FixedCostsMessage.ChangedFrom({ value }),
+        value: model.customFrom === "" ? bounds.from : model.customFrom,
+      }),
+      renderDateField(h, "To", {
+        onChange: (value) => FixedCostsMessage.ChangedTo({ value }),
+        value: model.customTo === "" ? bounds.to : model.customTo,
+      }),
+      renderSegments(h, {
+        active: model.scope,
+        label: "Scope",
+        messageOf: (scope) => FixedCostsMessage.ClickedScope({ scope }),
+        options: scopes,
+      }),
+      h.button
+        .attr("type", "button")
+        .attr("aria-pressed", String(model.scale === "Full"))
+        .class(sx(pecuniaUiStyles.button, styles.focus))
+        .on("click", FixedCostsMessage.ClickedScale())
+        .children(
+          model.scale === "Full" ? "Scale: 100% height" : "Scale: Proportional"
+        ),
+      h.input
+        .attr("aria-label", "Filter categories or vendors")
+        .attr("placeholder", "Filter categories or vendors…")
+        .attr("type", "search")
+        .class(sx(pecuniaUiStyles.input, fixedCostsStyles.search))
+        .value(model.search)
+        .on("input", ({ value }) => FixedCostsMessage.ChangedSearch({ value }))
+    )
+  );
+};
+
+interface ColumnInput {
+  readonly category: VisibleCategory;
+  readonly heightPercent: number;
+  readonly index: number;
+  readonly months: number;
+  readonly report: FixedCostsReport;
+  readonly total: number;
+}
+
+const renderVendor = (
+  h: FixedCostsHtml,
+  input: ColumnInput,
+  position: { readonly vendor: FixedCostVendor; readonly vendorIndex: number }
+) => {
+  const { category, index, report } = input;
+  const { vendor, vendorIndex } = position;
+  const amount = formatMinor(vendor.spendMinor, report.currency);
+  const share = shareOfTotal(vendor.spendMinor, category.spendMinor);
+  const recurring = vendor.recurring ? " · Recurring" : "";
+  const compact = share < COMPACT_SHARE_BASIS_POINTS;
+
+  return h.button
+    .key(vendor.vendor)
+    .attr("type", "button")
+    .attr("aria-label", vendor.vendor)
+    .attr(
+      "title",
+      `${vendor.vendor} · ${category.label} · ${amount} (${sharePercentOf(share)}) · ${vendor.transactionCount} tx${recurring}`
+    )
+    .attr(
+      "style",
+      `flex: ${vendor.spendMinor} 1 0%; background-color: ${shadeOf(index, vendorIndex)}`
+    )
+    .class(
+      sx(
+        fixedCostsStyles.vendor,
+        compact && fixedCostsStyles.vendorCompact,
+        styles.focus
+      )
+    )
+    .on(
+      "click",
+      FixedCostsMessage.ClickedVendor({
+        category: category.label,
+        vendor: vendor.vendor,
+      })
+    )
+    .children(
+      h.span.class(sx(fixedCostsStyles.vendorName)).children(vendor.vendor),
+      compact
+        ? null
+        : h.span.class(sx(fixedCostsStyles.vendorAmount)).children(amount)
+    );
+};
+
+const renderColumn = (h: FixedCostsHtml, input: ColumnInput) => {
+  const { category, heightPercent, index, months, report, total } = input;
+  const vendors = category.vendors.length;
+
+  return h.div
+    .key(category.label)
+    .class(sx(fixedCostsStyles.column))
+    .children(
+      h.div
+        .class(sx(fixedCostsStyles.columnTop))
+        .children(
+          h.span
+            .class(sx(fixedCostsStyles.columnAmount))
+            .children(formatMinor(category.spendMinor, report.currency)),
+          h.span
+            .class(sx(fixedCostsStyles.columnSub))
+            .children(
+              `${perMonthOf(category.spendMinor, months, report.currency)} · ${sharePercentOf(shareOfTotal(category.spendMinor, total))}`
+            )
+        ),
+      h.div.class(sx(fixedCostsStyles.well)).children(
+        h.div
+          .attr("style", `height: ${heightPercent}%`)
+          .class(sx(fixedCostsStyles.stack))
+          .children(
+            category.vendors.map((vendor, vendorIndex) =>
+              renderVendor(h, input, { vendor, vendorIndex })
+            )
+          )
+      ),
+      h.div
+        .class(sx(fixedCostsStyles.columnFoot))
+        .children(
+          h.div
+            .class(sx(fixedCostsStyles.columnName))
+            .children(
+              h.span
+                .attr("aria-hidden", "true")
+                .attr("style", `background-color: ${shadeOf(index, 0)}`)
+                .class(sx(fixedCostsStyles.swatch)),
+              category.label
+            ),
+          h.div
+            .class(sx(fixedCostsStyles.columnMeta))
+            .children(
+              `${vendors} ${vendors === 1 ? "vendor" : "vendors"} · ${category.transactionCount} tx`
+            )
+        )
+    );
+};
+
+const renderColumns = (
+  h: FixedCostsHtml,
+  model: FixedCostsModel,
+  report: FixedCostsReport
+) => {
+  const categories = visibleCategoriesOf(report, model.scope, model.search);
+
+  if (categories.length === 0) {
+    return h.p
+      .class(sx(fixedCostsStyles.empty))
+      .children("No spend matches this time frame, scope or filter.");
+  }
+
+  const total = totalOf(categories);
+  const largest = categories[0]?.spendMinor ?? 0;
+  const months = monthCountOf(report.bound);
+
+  return h.div
+    .attr("aria-label", "Spend by category and vendor")
+    .class(sx(fixedCostsStyles.grid))
+    .children(
+      categories.map((category, index) =>
+        renderColumn(h, {
+          category,
+          heightPercent:
+            model.scale === "Full" || largest === 0
+              ? 100
+              : Math.max(3, Math.round((category.spendMinor * 100) / largest)),
+          index,
+          months,
+          report,
+          total,
+        })
+      )
+    );
+};
+
+const inTimeframe = (line: BankLine, bound: Bound): boolean =>
+  Match.value(bound).pipe(
+    Match.tag("All", () => true),
+    Match.tag(
+      "Between",
+      ({ from, to }) => from <= line.valueDate && line.valueDate <= to
+    ),
+    Match.exhaustive
+  );
+
+const titleOf = (line: BankLine): string =>
+  line.raw.merchant.length > 0 ? line.raw.merchant : line.raw.description;
+
+const renderLineDetail = (
+  h: FixedCostsHtml,
+  model: FixedCostsModel,
+  line: BankLine | undefined
+) => {
+  if (line === undefined) {
+    return h.div
+      .class(sx(fixedCostsStyles.card))
+      .children(
+        h.p
+          .class(sx(pecuniaUiStyles.muted))
+          .children("No payment to this vendor in the chosen dates.")
+      );
+  }
+
+  const reviewed = Predicate.isTagged(line.review, "Reviewed");
+
+  return h.div
+    .class(sx(fixedCostsStyles.card))
+    .children(
+      h.h2
+        .class(sx(styles.sectionTitle))
+        .children(model.selectedVendor ?? titleOf(line)),
+      h.p
+        .class(sx(fixedCostsStyles.detailAmount))
+        .children(formatMinor(line.amount.minor, line.amount.currency)),
+      h.dl
+        .class(sx(fixedCostsStyles.factList))
+        .children(
+          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Date"),
+          h.dd
+            .class(sx(fixedCostsStyles.factValue))
+            .children(formatDay(line.valueDate)),
+          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Description"),
+          h.dd
+            .class(sx(fixedCostsStyles.factValue))
+            .children(line.raw.description),
+          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Reference"),
+          h.dd
+            .class(sx(fixedCostsStyles.factValue))
+            .children(line.raw.reference.length > 0 ? line.raw.reference : "—"),
+          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Note"),
+          h.dd
+            .class(sx(fixedCostsStyles.factValue))
+            .children(line.note.length > 0 ? line.note : "—"),
+          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Status"),
+          h.dd.class(sx(fixedCostsStyles.factValue)).children(line.status)
+        ),
+      h.div
+        .class(sx(pecuniaUiStyles.actionRow))
+        .children(
+          h.span
+            .class(sx(pecuniaUiStyles.badge))
+            .children(reviewed ? "Reviewed" : "Awaiting review"),
+          reviewed
+            ? null
+            : h.button
+                .attr("type", "button")
+                .class(sx(pecuniaUiStyles.button, styles.focus))
+                .on(
+                  "click",
+                  FixedCostsMessage.ClickedReview({ lineId: line.id })
+                )
+                .children("Mark reviewed")
+        )
+    );
+};
+
+const renderSparkline = (
+  h: FixedCostsHtml,
+  lines: readonly BankLine[],
+  selectedId: string | null
+) => {
+  let largest = 0;
+
+  for (const line of lines) {
+    largest = Math.max(largest, Math.abs(line.baseAmount.minor));
+  }
+
+  return h.div
+    .attr("aria-label", "Payments over time")
+    .attr("role", "group")
+    .class(sx(fixedCostsStyles.spark))
+    .children(
+      lines.map((line) => {
+        const height =
+          largest === 0
+            ? 12
+            : Math.max(
+                12,
+                Math.round((Math.abs(line.baseAmount.minor) * 100) / largest)
+              );
+
+        return h.button
+          .key(line.id)
+          .attr("type", "button")
+          .attr(
+            "aria-label",
+            `${formatDay(line.valueDate)} ${formatMinor(line.amount.minor, line.amount.currency)}`
+          )
+          .attr(
+            "style",
+            `height: ${height}%; background-color: ${fallbackShade}`
+          )
+          .class(
+            sx(
+              fixedCostsStyles.sparkBar,
+              line.id === selectedId && fixedCostsStyles.sparkBarOn
+            )
+          )
+          .on("click", FixedCostsMessage.ClickedLine({ lineId: line.id }))
+          .children();
+      })
+    );
+};
+
+const renderLedger = (
+  h: FixedCostsHtml,
+  lines: readonly BankLine[],
+  selectedId: string | null
+) =>
+  h.div.class(sx(pecuniaUiStyles.tableWrap)).children(
+    h.table.class(sx(pecuniaUiStyles.table)).children(
+      h.thead.children(
+        h.tr.children(
+          h.th.class(sx(pecuniaUiStyles.tableHeader)).children("Date"),
+          h.th.class(sx(pecuniaUiStyles.tableHeader)).children("Description"),
+          h.th.class(sx(pecuniaUiStyles.tableHeader)).children("Review"),
+          h.th
+            .class(
+              sx(pecuniaUiStyles.tableHeader, pecuniaUiStyles.tableCellRight)
+            )
+            .children("Amount")
+        )
+      ),
+      h.tbody.children(
+        lines.map((line) =>
+          h.tr
+            .key(line.id)
+            .class(sx(line.id === selectedId && fixedCostsStyles.rowSelected))
+            .children(
+              h.td
+                .class(sx(pecuniaUiStyles.tableCell))
+                .children(
+                  h.button
+                    .attr("type", "button")
+                    .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+                    .on(
+                      "click",
+                      FixedCostsMessage.ClickedLine({ lineId: line.id })
+                    )
+                    .children(formatDay(line.valueDate))
+                ),
+              h.td
+                .class(sx(pecuniaUiStyles.tableCell))
+                .children(line.raw.description),
+              h.td
+                .class(sx(pecuniaUiStyles.tableCell))
+                .children(
+                  Predicate.isTagged(line.review, "Reviewed")
+                    ? "Reviewed"
+                    : "Awaiting"
+                ),
+              h.td
+                .class(
+                  sx(pecuniaUiStyles.tableCell, pecuniaUiStyles.tableCellRight)
+                )
+                .children(formatMinor(line.amount.minor, line.amount.currency))
+            )
+        )
+      )
+    )
+  );
+
+const chronological = (left: BankLine, right: BankLine): number =>
+  left.occurredAt - right.occurredAt;
+
+const renderHistory = (
+  h: FixedCostsHtml,
+  model: FixedCostsModel,
+  input: {
+    readonly lines: readonly BankLine[];
+    readonly report: FixedCostsReport | null;
+  }
+) => {
+  const bound =
+    input.report === null || model.historyRange === "AllDates"
+      ? BoundSchema.cases.All.make({})
+      : input.report.bound;
+
+  const lines = input.lines
+    .filter((line) => inTimeframe(line, bound))
+    .toSorted(chronological);
+
+  const selected =
+    lines.find((line) => line.id === model.selectedLineId) ?? lines.at(-1);
+
+  const selectedId = selected === undefined ? null : selected.id;
+
+  return h.div.class(sx(fixedCostsStyles.detail)).children(
+    renderLineDetail(h, model, selected),
+    h.div.class(sx(fixedCostsStyles.card)).children(
+      h.div.class(sx(pecuniaUiStyles.cardHead)).children(
+        h.h2.class(sx(styles.sectionTitle)).children("Payment history"),
+        h.button
+          .attr("type", "button")
+          .class(sx(pecuniaUiStyles.button, styles.focus))
+          .on("click", FixedCostsMessage.ClickedHistoryRange())
+          .children(
+            model.historyRange === "AllDates"
+              ? "Active timeframe"
+              : "Show all dates"
+          )
+      ),
+      lines.length === 0
+        ? h.p
+            .class(sx(pecuniaUiStyles.muted))
+            .children("No payment to this vendor in the chosen dates.")
+        : h.div.children(
+            renderSparkline(h, lines, selectedId),
+            renderLedger(h, lines, selectedId)
+          )
+    )
+  );
+};
+
+const renderCrumbs = (h: FixedCostsHtml, model: FixedCostsModel) =>
+  h.div
+    .class(sx(fixedCostsStyles.crumbs))
+    .children(
+      h.button
+        .attr("type", "button")
+        .attr("aria-label", "Back to Fixed costs")
+        .attr("title", "Back to Fixed costs (Esc)")
+        .class(sx(pecuniaUiStyles.button, styles.focus))
+        .on("click", FixedCostsMessage.ClickedBack())
+        .children("← Back to Fixed costs"),
+      h.span
+        .class(sx(fixedCostsStyles.summary))
+        .children(
+          `${model.selectedCategory ?? "Category"} › ${model.selectedVendor ?? ""}`
+        ),
+      h.a
+        .attr("href", PecuniaRoute.print(PecuniaRoute.Transactions()))
+        .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+        .children("Open in Transactions")
+    );
+
+const shownDatesOf = (
+  model: FixedCostsModel,
+  report: FixedCostsReport | null
+): DateRangeText => {
+  const bounds = boundDatesOf(report);
+
+  return {
+    from: model.customFrom === "" ? bounds.from : model.customFrom,
+    to: model.customTo === "" ? bounds.to : model.customTo,
+  };
+};
+
+export const FixedCostsPage = Html.component({
+  message: FixedCostsMessage,
+  model: FixedCostsModelSchema,
+  name: "FixedCostsPage",
+  props: Schema.Struct({
+    profileId: Schema.String,
+  }),
+  queries: {
+    history: {
+      args: ({ model, props }) =>
+        props.profileId.length === 0 || model.selectedVendor === null
+          ? undefined
+          : {
+              direction: "out",
+              profileId: props.profileId,
+              review: "Any",
+              search: model.selectedVendor.slice(0, SEARCH_LIMIT),
+            },
+      query: ListBankLinesQuery,
+    },
+    report: {
+      args: ({ model, props }) =>
+        props.profileId.length === 0
+          ? undefined
+          : { profileId: props.profileId, window: model.window },
+      query: ReadFixedCostsQuery,
+    },
+  },
+}).make({
+  head: () => [Head.title("Fixed costs")],
+  init: () => ({
+    customFrom: "",
+    customTo: "",
+    feedback: null,
+    historyRange: "Timeframe",
+    preset: "Months12",
+    scale: "Proportional",
+    scope: "All",
+    search: "",
+    selectedCategory: null,
+    selectedLineId: null,
+    selectedVendor: null,
+    window: windowOfPreset("Months12"),
+  }),
+  subscriptions: () => [
+    HtmlSubscription.shortcuts([
+      { key: "Escape", message: FixedCostsMessage.PressedEscape() },
+    ]),
+  ],
+  update: ($, message) =>
+    FixedCostsMessage.match(message, {
+      ChangedFrom: ({ value }) => {
+        const report = AsyncResult.isSuccess($.queries.report)
+          ? $.queries.report.value
+          : null;
+
+        const { to } = shownDatesOf($.model, report);
+        const window = customWindowOf(value, to);
+
+        return window === null
+          ? $.evolve({ customFrom: value })
+          : $.evolve({ customFrom: value, customTo: to, preset: null, window });
+      },
+      ChangedSearch: ({ value }) => $.evolve({ search: value }),
+      ChangedTo: ({ value }) => {
+        const report = AsyncResult.isSuccess($.queries.report)
+          ? $.queries.report.value
+          : null;
+
+        const { from } = shownDatesOf($.model, report);
+        const window = customWindowOf(from, value);
+
+        return window === null
+          ? $.evolve({ customTo: value })
+          : $.evolve({
+              customFrom: from,
+              customTo: value,
+              preset: null,
+              window,
+            });
+      },
+      ClickedBack: () =>
+        $.evolve({
+          feedback: null,
+          selectedCategory: null,
+          selectedLineId: null,
+          selectedVendor: null,
+        }),
+      ClickedHistoryRange: () =>
+        $.evolve({
+          historyRange:
+            $.model.historyRange === "AllDates" ? "Timeframe" : "AllDates",
+        }),
+      ClickedLine: ({ lineId }) => $.evolve({ selectedLineId: lineId }),
+      ClickedPreset: ({ preset }) =>
+        $.evolve({
+          customFrom: "",
+          customTo: "",
+          preset,
+          window: windowOfPreset(preset),
+        }),
+      ClickedReview: ({ lineId }) =>
+        $.evolve({ feedback: null }).run(
+          ReviewBankLineCommand.make({
+            lineId,
+            profileId: $.props.profileId,
+          }).pipe(
+            Command.match({
+              onFailure: (error) =>
+                FixedCostsMessage.FailedReview({ message: error.message }),
+              onSuccess: () => FixedCostsMessage.SucceededReview(),
+            })
+          )
+        ),
+      ClickedScale: () =>
+        $.evolve({
+          scale: $.model.scale === "Full" ? "Proportional" : "Full",
+        }),
+      ClickedScope: ({ scope }) => $.evolve({ scope }),
+      ClickedVendor: ({ category, vendor }) =>
+        $.evolve({
+          feedback: null,
+          historyRange: "Timeframe",
+          selectedCategory: category,
+          selectedLineId: null,
+          selectedVendor: vendor,
+        }),
+      FailedReview: ({ message: text }) => $.evolve({ feedback: text }),
+      PressedEscape: () =>
+        $.model.selectedVendor === null
+          ? $.model
+          : $.evolve({
+              feedback: null,
+              selectedCategory: null,
+              selectedLineId: null,
+              selectedVendor: null,
+            }),
+      SucceededReview: () =>
+        $.evolve({ feedback: "Payment marked reviewed and saved to D1." }),
+    }),
+  view: (h, model) => {
+    const report = AsyncResult.isSuccess(h.queries.report)
+      ? h.queries.report.value
+      : null;
+
+    return h.section
+      .attr("aria-label", "Fixed costs")
+      .class(sx(fixedCostsStyles.page))
+      .children(
+        renderTopbar(h, model, report),
+        model.feedback === null
+          ? null
+          : h.p
+              .attr("role", "status")
+              .class(sx(pecuniaUiStyles.feedback))
+              .children(model.feedback),
+        model.selectedVendor === null
+          ? AsyncResult.match(h.queries.report, {
+              onFailure: ({ cause }) =>
+                h.p
+                  .attr("role", "alert")
+                  .class(sx(pecuniaUiStyles.feedback))
+                  .children(`Could not load fixed costs: ${String(cause)}`),
+              onInitial: () =>
+                h.p
+                  .class(sx(fixedCostsStyles.empty))
+                  .children("Loading fixed costs…"),
+              onSuccess: ({ value }) => renderColumns(h, model, value),
+            })
+          : h.div.class(sx(fixedCostsStyles.page)).children(
+              renderCrumbs(h, model),
+              AsyncResult.match(h.queries.history, {
+                onFailure: ({ cause }) =>
+                  h.p
+                    .attr("role", "alert")
+                    .class(sx(pecuniaUiStyles.feedback))
+                    .children(
+                      `Could not load payment history: ${String(cause)}`
+                    ),
+                onInitial: () =>
+                  h.p
+                    .class(sx(pecuniaUiStyles.muted))
+                    .children("Loading payment history…"),
+                onSuccess: ({ value }) =>
+                  renderHistory(h, model, { lines: value.lines, report }),
+              })
+            )
+      );
+  },
+});

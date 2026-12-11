@@ -12,6 +12,7 @@ import { withCustomHead } from "./reader-document.js";
 export const appPrerenderPaths = [
   "/app",
   "/app/categories",
+  "/app/fixed-costs",
   "/app/income",
   "/app/investments",
   "/app/invoices",

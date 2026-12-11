@@ -10,6 +10,7 @@ import {
   readCategoryPayments,
   readControlRoom,
   readDashboard,
+  readFixedCosts,
   readIncome,
   readMonth,
   readSpending,
@@ -26,7 +27,10 @@ import {
 } from "../src/demo.js";
 import type { ReportContractFailure } from "../src/errors.js";
 import type { ProfileId } from "../src/model.js";
-import { PeriodChoiceSchema } from "../src/model.js";
+import {
+  FixedCostsWindowSchema,
+  PeriodChoiceSchema,
+} from "../src/model.js";
 import type { ReportService } from "../src/service.js";
 import { dateOf, monthOf } from "./fixtures.js";
 import {
@@ -114,6 +118,16 @@ const rows: readonly Row[] = [
       expect(
         report.split.find((row) => row.bucket === "personal")?.spendMinor
       ).toBe(78_945);
+    }
+  ),
+  rowOf(
+    readFixedCosts,
+    (profileId) => ({
+      profileId,
+      window: FixedCostsWindowSchema.cases.ThisMonth.make({}),
+    }),
+    (report) => {
+      expect(report.spendMinor).toBe(90_945);
     }
   ),
   rowOf(

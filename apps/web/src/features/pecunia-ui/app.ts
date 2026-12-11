@@ -21,6 +21,7 @@ import type { PecuniaRouteValue } from "../../client/pecunia-ui/route.js";
 import { AliasesPage } from "./aliases.js";
 import { CategoriesPage } from "./categories.js";
 import { DashboardPage } from "./dashboard.js";
+import { FixedCostsPage } from "./fixed-costs.js";
 import { IncomePage } from "./income.js";
 import { InvestmentsPage } from "./investments.js";
 import { InvoicesPage } from "./invoices.js";
@@ -384,6 +385,11 @@ export const PecuniaApp = Html.component({
             profileIds: scopeProfileIds,
           },
         }),
+      FixedCosts: () =>
+        FixedCostsPage(h, {
+          key: `fixed-costs:${activeProfileId}`,
+          props: { profileId: activeProfileId },
+        }),
       Income: () =>
         IncomePage(h, {
           key: `income:${activeProfileId}`,
@@ -476,7 +482,13 @@ export const PecuniaApp = Html.component({
           theme: model.theme,
         }),
         h.main
-          .class(sx(shell.main))
+          .class(
+            sx(
+              shell.main,
+              Predicate.isTagged(model.route, "FixedCosts") &&
+                shell.mainFullBleed
+            )
+          )
           .children(renderExpandSidebar(h, collapsed), activeScreen)
       );
   },
