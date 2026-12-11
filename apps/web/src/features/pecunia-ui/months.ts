@@ -7,11 +7,26 @@ import {
   ListMonthsQuery,
   ReadMonthQuery,
 } from "../../client/pecunia-ui/queries.js";
+import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
+import { readSearchParams } from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { dailyBarChart, horizontalShareBar, paletteColor } from "./charts.js";
 import { categoryLabelOf, sharePercentOf } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
+
+const merchantTransactionsHref = (merchant: string): string => {
+  const params = new URLSearchParams();
+  const profile = readSearchParams().get("profile");
+
+  if (profile !== null && profile.length > 0) {
+    params.set("profile", profile);
+  }
+
+  params.set("q", merchant);
+
+  return `${PecuniaRoute.print(PecuniaRoute.Transactions())}?${params.toString()}`;
+};
 
 export const MonthsMessage = UiSchema.TaggedEnum({
   IgnoredMonths: {},
@@ -262,8 +277,20 @@ export const MonthsPage = Html.component({
                                 .key(merchant.merchant)
                                 .class(sx(styles.accountRow))
                                 .children(
-                                  h.span
-                                    .class(sx(styles.accountName))
+                                  h.a
+                                    .attr(
+                                      "href",
+                                      merchantTransactionsHref(
+                                        merchant.merchant
+                                      )
+                                    )
+                                    .class(
+                                      sx(
+                                        styles.accountName,
+                                        pecuniaUiStyles.linkButton,
+                                        styles.focus
+                                      )
+                                    )
                                     .children(
                                       `${merchant.merchant} (${merchant.repeatCount}×)`
                                     ),
