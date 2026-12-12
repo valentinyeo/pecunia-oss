@@ -1036,7 +1036,15 @@ const renderColumn = (h: FixedCostsHtml, input: ColumnInput) => {
           .attr("aria-hidden", "true")
           .attr("style", `background-color: ${shadeOf(index, 0)}`)
           .class(sx(fixedCostsStyles.swatch)),
-        category.label
+        category.categoryId === null
+          ? category.label
+          : h.a
+              .attr(
+                "href",
+                categoryOverviewHref(category.categoryId, category.label)
+              )
+              .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+              .children(category.label)
       ),
       h.div
         .class(sx(fixedCostsStyles.columnMeta))
@@ -1045,6 +1053,23 @@ const renderColumn = (h: FixedCostsHtml, input: ColumnInput) => {
         )
     )
   );
+};
+
+const categoryOverviewHref = (
+  categoryId: string,
+  categoryName: string
+): string => {
+  const params = new URLSearchParams();
+  const profile = readSearchParams().get("profile");
+
+  if (profile !== null && profile.length > 0) {
+    params.set("profile", profile);
+  }
+
+  params.set("category", categoryId);
+  params.set("categoryName", categoryName);
+
+  return `${PecuniaRoute.print(PecuniaRoute.Spending())}?${params.toString()}`;
 };
 
 const renderColumns = (
