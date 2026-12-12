@@ -29,7 +29,7 @@ import { Match, Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
-  ListBankLinesQuery,
+  ListVendorHistoryQuery,
   ReadFixedCostsQuery,
   ReadStudioQuery,
   ReassignVendorCategoryCommand,
@@ -1392,22 +1392,84 @@ const renderLedger = (
 const chronological = (left: BankLine, right: BankLine): number =>
   left.occurredAt - right.occurredAt;
 
-const historyHeadingOf = (lines: readonly BankLine[]): string => {
-  if (lines.length === 0) {
-    return "Payment history";
-  }
-
+const historyTotalOf = (lines: readonly BankLine[]): number => {
   let totalMinor = 0;
 
   for (const line of lines) {
     totalMinor += Math.abs(line.baseAmount.minor);
   }
 
-  const currency = lines[0]?.baseAmount.currency ?? "EUR";
+  return totalMinor;
+};
+
+const historyDatesOf = (lines: readonly BankLine[]): string | null => {
+  const first = lines[0];
+  const last = lines.at(-1);
+
+  if (first === undefined || last === undefined) {
+    return null;
+  }
+
+  return lines.length === 1
+    ? formatDay(first.valueDate)
+    : `${formatDay(first.valueDate)} to ${formatDay(last.valueDate)}`;
+};
+
+const historyMetaOf = (
+  lines: readonly BankLine[],
+  currency: string,
+  range: HistoryRange
+): string => {
   const countLabel =
     lines.length === 1 ? "1 payment" : `${lines.length} payments`;
 
-  return `Payment history · ${countLabel} · ${formatMinor(totalMinor, currency)} total`;
+  const average =
+    lines.length > 1
+      ? `${formatMinor(Math.round(historyTotalOf(lines) / lines.length), currency)} avg`
+      : null;
+
+  const scope = range === "AllDates" ? "all dates" : "active timeframe";
+
+  return [countLabel, average, historyDatesOf(lines), scope]
+    .filter(Predicate.isNotNull)
+    .join(" · ");
+};
+
+const renderHistoryHead = (
+  h: FixedCostsHtml,
+  model: FixedCostsModel,
+  lines: readonly BankLine[]
+) => {
+  const currency = lines[0]?.baseAmount.currency ?? "EUR";
+  const total = formatMinor(historyTotalOf(lines), currency);
+  const meta = historyMetaOf(lines, currency, model.historyRange);
+
+  return h.div
+    .class(sx(pecuniaUiStyles.cardHead, fixedCostsStyles.historyHead))
+    .children(
+      h.div
+        .class(sx(fixedCostsStyles.historySummary))
+        .children(
+          h.h2.class(sx(styles.sectionTitle)).children("Payment history"),
+          lines.length === 0
+            ? null
+            : h.p
+                .class(sx(fixedCostsStyles.historyTotalAmount))
+                .children(total),
+          lines.length === 0
+            ? null
+            : h.p.class(sx(fixedCostsStyles.historyMeta)).children(meta)
+        ),
+      h.button
+        .attr("type", "button")
+        .class(sx(pecuniaUiStyles.button, styles.focus))
+        .on("click", FixedCostsMessage.ClickedHistoryRange())
+        .children(
+          model.historyRange === "AllDates"
+            ? "Active timeframe"
+            : "Show all dates"
+        )
+    );
 };
 
 const renderHistory = (
@@ -1440,18 +1502,7 @@ const renderHistory = (
       targets: input.targets,
     }),
     h.div.class(sx(fixedCostsStyles.card)).children(
-      h.div.class(sx(pecuniaUiStyles.cardHead)).children(
-        h.h2.class(sx(styles.sectionTitle)).children(historyHeadingOf(lines)),
-        h.button
-          .attr("type", "button")
-          .class(sx(pecuniaUiStyles.button, styles.focus))
-          .on("click", FixedCostsMessage.ClickedHistoryRange())
-          .children(
-            model.historyRange === "AllDates"
-              ? "Active timeframe"
-              : "Show all dates"
-          )
-      ),
+      renderHistoryHead(h, model, lines),
       lines.length === 0
         ? h.p
             .class(sx(pecuniaUiStyles.muted))
@@ -1594,13 +1645,10 @@ export const FixedCostsPage = Html.component({
         props.profileId.length === 0 || model.selectedVendor === null
           ? undefined
           : {
-              direction: "out",
               profileId: props.profileId,
-              review: "Any",
               search: model.selectedVendor.slice(0, SEARCH_LIMIT),
-              window: windows.All.make({}),
             },
-      query: ListBankLinesQuery,
+      query: ListVendorHistoryQuery,
     },
     report: {
       args: ({ model, props }) =>

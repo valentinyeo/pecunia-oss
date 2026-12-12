@@ -6,6 +6,7 @@ import {
   ImportTargetSchema,
   ProviderAccountIdSchema,
 } from "@pecunia/bank-import/contracts";
+import type { BankLine, BankLineCursor } from "@pecunia/bank-lines/model";
 import {
   AcceptAllSuggestionsResultSchema,
   AliasIdSchema,
@@ -797,6 +798,76 @@ export class ListBankLinesQuery extends Query.Service<ListBankLinesQuery>()(
                 profileId: decodedProfile,
                 search: decodedSearch,
               });
+            }).pipe(Effect.mapError(toUiError)),
+          schema: BankLinePageSchema,
+          tags: bankLineReads,
+        });
+    })
+  );
+}
+
+export class ListVendorHistoryQuery extends Query.Service<ListVendorHistoryQuery>()(
+  "pecunia/ListVendorHistory",
+  {
+    args: {
+      profileId: Schema.String,
+      search: Schema.String,
+    },
+    error: PecuniaUiError,
+    staleTime: "5 minutes",
+    success: BankLinePageSchema,
+    tags: tagsOf(bankLineReads),
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeListVendorHistory() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId, search }) =>
+        cachedRead({
+          key: `ListVendorHistory:${profileId}:${JSON.stringify(search)}`,
+          load: () =>
+            Effect.gen(function* runListVendorHistory() {
+              const decodedProfile = yield* Schema.decodeEffect(
+                BankLineProfileIdSchema
+              )(profileId);
+
+              const decodedSearch =
+                yield* Schema.decodeEffect(SearchTextSchema)(search);
+
+              const allLines: BankLine[] = [];
+              let cursor: Option.Option<BankLineCursor> = Option.none();
+              let next: Option.Option<BankLineCursor> = Option.none();
+              let total = 0;
+
+              for (let pageIndex = 0; pageIndex < 10; pageIndex += 1) {
+                const page = yield* api.listBankLines({
+                  cursor,
+                  filter: {
+                    account: Option.none(),
+                    amount: Option.none(),
+                    category: CategoryFilterSchema.cases.Any.make({}),
+                    direction: Option.some("out"),
+                    occurred: Option.none(),
+                    review: reviewFilterOf("Any"),
+                  },
+                  limit: 200,
+                  profileId: decodedProfile,
+                  search: decodedSearch,
+                });
+
+                allLines.push(...page.lines);
+                total = page.total;
+                next = page.next;
+
+                if (Option.isNone(page.next) || page.lines.length === 0) {
+                  break;
+                }
+
+                cursor = page.next;
+              }
+
+              return { lines: allLines, next, total };
             }).pipe(Effect.mapError(toUiError)),
           schema: BankLinePageSchema,
           tags: bankLineReads,
@@ -2398,6 +2469,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   ReadPortfolioQuery.layer,
   ListImportTargetsQuery.layer,
   ListBankLinesQuery.layer,
+  ListVendorHistoryQuery.layer,
   ListSubscriptionsQuery.layer,
   ReadStudioQuery.layer,
   ListInvoiceStatusQuery.layer,
@@ -2451,6 +2523,7 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   ReadPortfolioQuery.toLayer(() => Effect.never),
   ListImportTargetsQuery.toLayer(() => Effect.never),
   ListBankLinesQuery.toLayer(() => Effect.never),
+  ListVendorHistoryQuery.toLayer(() => Effect.never),
   ListSubscriptionsQuery.toLayer(() => Effect.never),
   ReadStudioQuery.toLayer(() => Effect.never),
   ListInvoiceStatusQuery.toLayer(() => Effect.never),

@@ -61,6 +61,45 @@ const demoSqliteWithPersonalExpenseLayer = (): Layer.Layer<SqliteClient> =>
     })
   ).pipe(Layer.provide(openDemoSqliteLayer()));
 
+const BULK_VENDOR = "Demo Bulk Supplier";
+
+const BULK_PAYMENT_COUNT = 230;
+
+const demoSqliteWithBulkVendorLayer = (): Layer.Layer<SqliteClient> =>
+  Layer.effect(
+    SqliteClient,
+    Effect.gen(function* seedBulkVendor() {
+      const client = yield* SqliteClient;
+      const profileId = "0192f0c1-0001-702d-8484-48490b729601";
+      const categoryId = "0192f0c1-0094-7000-8000-000000000098";
+
+      yield* client
+        .execute(
+          "INSERT INTO categories (id, profile_id, name, parent_id, color, spending_type, created_at, archived_at) VALUES (?, ?, 'Bulk Supplies', NULL, 'ink', 'business', 1735722000000, NULL)",
+          [categoryId, profileId]
+        )
+        .pipe(Effect.orDie);
+
+      for (let index = 0; index < BULK_PAYMENT_COUNT; index += 1) {
+        yield* client
+          .execute(
+            "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', ?, 'posted', 'out', ?, '2025-12-09', 100, 'EUR', NULL, NULL, 100, 'EUR', NULL, NULL, ?, '', 'Bulk supplies', '', NULL, ?, 'confirmed', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765270800000, 1765270800000)",
+            [
+              `0192f0c1-0096-7000-8000-${String(index).padStart(12, "0")}`,
+              profileId,
+              `transaction-demo-bulk-${index}`,
+              1_765_270_800_000 + index,
+              BULK_VENDOR,
+              categoryId,
+            ]
+          )
+          .pipe(Effect.orDie);
+      }
+
+      return client;
+    })
+  ).pipe(Layer.provide(openDemoSqliteLayer()));
+
 const acquireLivePecuniaLayer = (
   initialUrl: string,
   sqliteLayer: Layer.Layer<SqliteClient> = openDemoSqliteLayer()
@@ -1102,5 +1141,36 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
         },
       ]);
     })
+  );
+
+  it.effect(
+    "sums every payment to a vendor with more payments than one RPC page, so the Payment history total is never cut at the first page",
+    () =>
+      Effect.gen(function* testVendorHistoryPaging() {
+        const playLayer = yield* acquireLivePecuniaLayer(
+          "/app/fixed-costs",
+          demoSqliteWithBulkVendorLayer()
+        );
+
+        yield* Effect.gen(function* driveBulkVendor() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: All" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.click(HtmlLocator.role("button", { name: BULK_VENDOR }));
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Payment history")).toExist();
+          yield* play
+            .expect(Locator.text(`${BULK_PAYMENT_COUNT} payments · €1.00 avg`))
+            .toExist();
+          yield* play.expect(Locator.text("€230.00")).toExist();
+        }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
+      })
   );
 });
