@@ -245,9 +245,11 @@ const ensurePayee = (
   SqliteClient | SecureRandom.SecureRandom
 > =>
   Effect.gen(function* findOrCreatePayee() {
-    const normalizedName = normalizeName(name);
+    const trimmed = name.trim();
+    const lowerName = trimmed.toLowerCase();
+    const slugName = normalizeName(trimmed);
 
-    if (normalizedName.length === 0) {
+    if (lowerName.length === 0 || slugName.length === 0) {
       return yield* rejected("InvalidPayeeName");
     }
 
@@ -255,8 +257,8 @@ const ensurePayee = (
 
     const found = yield* sql
       .query(
-        "SELECT id FROM payees WHERE profile_id = ? AND normalized_name = ?",
-        [profileId, normalizedName],
+        "SELECT id FROM payees WHERE profile_id = ? AND (lower(trim(name)) = ? OR normalized_name = ? OR normalized_name = ?) ORDER BY CASE WHEN lower(trim(name)) = ? THEN 0 WHEN normalized_name = ? THEN 1 ELSE 2 END LIMIT 1",
+        [profileId, lowerName, lowerName, slugName, lowerName, lowerName],
         IdRowSchema
       )
       .pipe(Effect.mapError(storeUnavailable));
@@ -282,7 +284,7 @@ const ensurePayee = (
     yield* sql
       .execute(
         "INSERT INTO payees (id, profile_id, name, normalized_name, kind, default_category_id, created_at, archived_at, website_url) VALUES (?, ?, ?, ?, 'merchant', NULL, ?, NULL, ?)",
-        [payeeId, profileId, name, normalizedName, now, websiteUrl ?? null]
+        [payeeId, profileId, trimmed, lowerName, now, websiteUrl ?? null]
       )
       .pipe(Effect.mapError(storeUnavailable));
 
