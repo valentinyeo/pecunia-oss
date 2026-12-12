@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect";
 
 import { patchUrlParams } from "./url-state.js";
 
-export const FIXED_COSTS_PREFS_KEY = "pecunia.fixed-costs.prefs.v1";
+export const FIXED_COSTS_PREFS_KEY = "pecunia.fixed-costs.prefs.v1"; // gitleaks:allow
 
 export const readStoredFixedCostsPrefs = (): string | null => {
   try {
