@@ -735,6 +735,16 @@ export const pecuniaUiStyles = stylex.create({
     paddingInline: "0.45rem",
     width: "auto",
   },
+  invoiceBadge: {
+    alignItems: "center",
+    display: "inline-flex",
+    gap: "0.25rem",
+    textDecorationLine: "none",
+    verticalAlign: "middle",
+  },
+  invoiceBadgeCompact: {
+    paddingInline: "0.3rem",
+  },
   invoiceCompactBtn: {
     fontSize: "0.75rem",
     minHeight: "1.7rem",

@@ -13,6 +13,7 @@ import {
   CurrencyCodeSchema,
   DateOnlySchema,
   DirectionSchema,
+  LineInvoiceStatusSchema,
   MinorUnitsSchema,
   NoteTextSchema,
   ProfileIdSchema,
@@ -55,6 +56,8 @@ const TransactionRowSchema = Schema.Struct({
   category_id: Schema.NullOr(CategoryIdSchema),
   direction: DirectionSchema,
   id: BankLineIdSchema,
+  invoice_document_id: Schema.NullOr(Schema.String),
+  invoice_status: Schema.NullOr(LineInvoiceStatusSchema),
   merchant_url: Schema.NullOr(Schema.String),
   note: NoteTextSchema,
   occurred_at: TimestampMillisSchema,
@@ -167,9 +170,20 @@ const toBankLine = (
         ? withMerchantUrl
         : { ...withMerchantUrl, researchStatus: row.research_status };
 
-    return researchSummary === null
-      ? withStatus
-      : { ...withStatus, researchSummary };
+    const withResearch =
+      researchSummary === null
+        ? withStatus
+        : { ...withStatus, researchSummary };
+
+    if (row.invoice_status === null) {
+      return withResearch;
+    }
+
+    const withInvoice = { ...withResearch, invoiceStatus: row.invoice_status };
+
+    return row.invoice_document_id === null
+      ? withInvoice
+      : { ...withInvoice, invoiceDocumentId: row.invoice_document_id };
   });
 
 const StoredCategorySchema = Schema.Struct({
@@ -357,8 +371,14 @@ const statementOf = (
     })
   );
 
-const SELECT_LINE_COLUMNS =
-  "id, profile_id, provider_account_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, raw_reference, raw_description, note, category_id, categorization, updated_at, research_status, research_summary, merchant_url, (SELECT payees.name FROM payees WHERE payees.profile_id = transactions.profile_id AND payees.id = transactions.payee_id) AS payee_name, (SELECT payees.website_url FROM payees WHERE payees.profile_id = transactions.profile_id AND payees.id = transactions.payee_id) AS payee_website_url";
+const INVOICE_DOCUMENTS_OF_LINE =
+  "FROM invoice_documents WHERE invoice_documents.profile_id = transactions.profile_id AND invoice_documents.transaction_id = transactions.id";
+
+const INVOICE_STATUS_COLUMN = `CASE WHEN transactions.direction <> 'out' OR transactions.status = 'reversed' OR NOT EXISTS (SELECT 1 FROM profiles WHERE profiles.id = transactions.profile_id AND profiles.kind = 'business') THEN NULL WHEN EXISTS (SELECT 1 ${INVOICE_DOCUMENTS_OF_LINE} AND invoice_documents.archive_state = 'archived') THEN 'archived' WHEN EXISTS (SELECT 1 ${INVOICE_DOCUMENTS_OF_LINE}) THEN 'attached' WHEN transactions.source_minor <= 0 OR transactions.classification IN ('income', 'refund', 'self_transfer', 'internal_transfer', 'excluded', 'tax_payment') OR EXISTS (SELECT 1 FROM categories WHERE categories.profile_id = transactions.profile_id AND categories.id = transactions.category_id AND categories.spending_type = 'personal') THEN NULL WHEN EXISTS (SELECT 1 FROM invoice_exceptions WHERE invoice_exceptions.profile_id = transactions.profile_id AND invoice_exceptions.transaction_id = transactions.id) THEN 'excepted' ELSE 'missing' END AS invoice_status`;
+
+const INVOICE_DOCUMENT_COLUMN = `(SELECT invoice_documents.id ${INVOICE_DOCUMENTS_OF_LINE} ORDER BY invoice_documents.archive_state = 'archived' DESC, invoice_documents.created_at DESC, invoice_documents.id ASC LIMIT 1) AS invoice_document_id`;
+
+const SELECT_LINE_COLUMNS = `id, profile_id, provider_account_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, raw_reference, raw_description, note, category_id, categorization, updated_at, research_status, research_summary, merchant_url, (SELECT payees.name FROM payees WHERE payees.profile_id = transactions.profile_id AND payees.id = transactions.payee_id) AS payee_name, (SELECT payees.website_url FROM payees WHERE payees.profile_id = transactions.profile_id AND payees.id = transactions.payee_id) AS payee_website_url, ${INVOICE_STATUS_COLUMN}, ${INVOICE_DOCUMENT_COLUMN}`;
 
 export const d1BankLineStoreLayer = Layer.effect(
   BankLineStore,

@@ -51,6 +51,11 @@ import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecunia } from "../pecunia/tokens.stylex.js";
 import { categoryOverviewHref } from "./entity-links.js";
+import {
+  invoiceFileHref,
+  invoiceHrefForLine,
+  renderInvoiceBadge,
+} from "./invoice-badge.js";
 import { categoryLabelOf, sharePercentOf } from "./period.js";
 import { fixedCostsStyles, pecuniaUiStyles, styles, sx } from "./styles.js";
 import type { Timeframe } from "./timeframe.js";
@@ -1205,6 +1210,32 @@ const renderMoveSelect = (
       ])
   );
 
+const renderInvoiceAction = (
+  h: FixedCostsHtml,
+  line: BankLine,
+  profileParam: string | null
+) => {
+  const fileHref = invoiceFileHref(line);
+
+  if (fileHref !== null) {
+    return h.a
+      .attr("href", fileHref)
+      .attr("rel", "noopener noreferrer")
+      .attr("target", "_blank")
+      .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+      .children("Open invoice");
+  }
+
+  if (line.invoiceStatus !== "missing") {
+    return null;
+  }
+
+  return h.a
+    .attr("href", invoiceHrefForLine(line, profileParam))
+    .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+    .children("Upload / resolve on Invoices");
+};
+
 const renderLineDetail = (
   h: FixedCostsHtml,
   model: FixedCostsModel,
@@ -1235,6 +1266,7 @@ const renderLineDetail = (
   const reviewed = Predicate.isTagged(line.review, "Reviewed");
   const queued = line.researchStatus === "requested";
   const researchUrl = line.merchantUrl ?? line.payeeWebsiteUrl;
+  const profileParam = readSearchParams().get("profile");
 
   const display = vendorDisplayOf({
     displayName: titleOf(line),
@@ -1272,6 +1304,23 @@ const renderLineDetail = (
             .children(line.note.length > 0 ? line.note : "—"),
           h.dt.class(sx(fixedCostsStyles.factLabel)).children("Status"),
           h.dd.class(sx(fixedCostsStyles.factValue)).children(line.status),
+          line.invoiceStatus === undefined
+            ? null
+            : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Invoice"),
+          line.invoiceStatus === undefined
+            ? null
+            : h.dd
+                .class(sx(fixedCostsStyles.factValue))
+                .children(
+                  h.span
+                    .class(sx(pecuniaUiStyles.actionRow))
+                    .children(
+                      renderInvoiceBadge(h, line, profileParam, {
+                        labelled: true,
+                      }),
+                      renderInvoiceAction(h, line, profileParam)
+                    )
+                ),
           h.dt.class(sx(fixedCostsStyles.factLabel)).children("ID"),
           h.dd
             .class(sx(fixedCostsStyles.factValue))
@@ -1400,8 +1449,10 @@ const renderLedger = (
   h: FixedCostsHtml,
   lines: readonly BankLine[],
   selectedId: string | null
-) =>
-  h.div.class(sx(pecuniaUiStyles.tableWrap)).children(
+) => {
+  const profileParam = readSearchParams().get("profile");
+
+  return h.div.class(sx(pecuniaUiStyles.tableWrap)).children(
     h.table.class(sx(pecuniaUiStyles.table)).children(
       h.thead.children(
         h.tr.children(
@@ -1440,9 +1491,16 @@ const renderLedger = (
               h.td
                 .class(sx(pecuniaUiStyles.tableCell))
                 .children(
-                  Predicate.isTagged(line.review, "Reviewed")
-                    ? "Reviewed"
-                    : "Awaiting"
+                  h.span
+                    .class(sx(pecuniaUiStyles.actionRow))
+                    .children(
+                      Predicate.isTagged(line.review, "Reviewed")
+                        ? "Reviewed"
+                        : "Awaiting",
+                      renderInvoiceBadge(h, line, profileParam, {
+                        newTab: true,
+                      })
+                    )
                 ),
               h.td
                 .class(
@@ -1454,6 +1512,7 @@ const renderLedger = (
       )
     )
   );
+};
 
 const chronological = (left: BankLine, right: BankLine): number =>
   left.occurredAt - right.occurredAt;

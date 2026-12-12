@@ -70,6 +70,15 @@ export const ReviewSchema = Schema.TaggedUnion({
 
 export type Review = typeof ReviewSchema.Type;
 
+export const LineInvoiceStatusSchema = Schema.Literals([
+  "archived",
+  "attached",
+  "excepted",
+  "missing",
+]);
+
+export type LineInvoiceStatus = typeof LineInvoiceStatusSchema.Type;
+
 export const BankLineSchema = Schema.Struct({
   accountId: ProviderAccountIdSchema,
   amount: AmountSchema,
@@ -77,6 +86,8 @@ export const BankLineSchema = Schema.Struct({
   category: Schema.OptionFromNullishOr(CategoryIdSchema),
   direction: DirectionSchema,
   id: BankLineIdSchema,
+  invoiceDocumentId: Schema.optionalKey(Schema.String),
+  invoiceStatus: Schema.optionalKey(LineInvoiceStatusSchema),
   merchantUrl: Schema.optionalKey(Schema.String),
   note: NoteTextSchema,
   occurredAt: TimestampMillisSchema,

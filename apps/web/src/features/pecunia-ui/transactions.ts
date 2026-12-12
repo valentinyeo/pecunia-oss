@@ -22,6 +22,7 @@ import {
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { vendorHistoryHref, vendorNameOf } from "./entity-links.js";
+import { renderInvoiceBadge } from "./invoice-badge.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
 import type { Timeframe } from "./timeframe.js";
@@ -320,6 +321,8 @@ export const TransactionsPage = Html.component({
             : []
         )
       : [];
+
+    const profileParam = readSearchParams().get("profile");
 
     return h.section
       .attr("aria-label", h.props.title)
@@ -646,9 +649,14 @@ export const TransactionsPage = Html.component({
                                 .class(lineCellClass.review)
                                 .children(
                                   h.span
-                                    .class(sx(pecuniaUiStyles.badge))
+                                    .class(sx(pecuniaUiStyles.invoiceRowBadges))
                                     .children(
-                                      reviewed ? "Reviewed" : "Awaiting"
+                                      h.span
+                                        .class(sx(pecuniaUiStyles.badge))
+                                        .children(
+                                          reviewed ? "Reviewed" : "Awaiting"
+                                        ),
+                                      renderInvoiceBadge(h, line, profileParam)
                                     )
                                 ),
                               h.td
