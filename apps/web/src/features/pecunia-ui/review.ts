@@ -12,6 +12,7 @@ import {
 } from "../../client/pecunia-ui/queries.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
+import { vendorHistoryHref, vendorNameOf } from "./entity-links.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 
 export const ReviewMessage = UiSchema.TaggedEnum({
@@ -54,6 +55,8 @@ const inboxRow = (
   const title = item.merchant.length > 0 ? item.merchant : item.description;
   const chosen = model.choices[item.id] ?? item.suggestedCategoryId ?? "";
   const remember = !model.forgotten.includes(item.id);
+  const vendor = vendorNameOf(title);
+  const titleSpan = h.span.class(sx(styles.accountName)).children(title);
 
   return h.tr.key(item.id).children(
     h.td
@@ -62,7 +65,12 @@ const inboxRow = (
     h.td
       .class(sx(pecuniaUiStyles.tableCell))
       .children(
-        h.span.class(sx(styles.accountName)).children(title),
+        vendor.length === 0
+          ? titleSpan
+          : h.a
+              .attr("href", vendorHistoryHref(vendor, { lineId: item.id }))
+              .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+              .children(titleSpan),
         item.description.length > 0 && item.description !== title
           ? h.span.class(sx(pecuniaUiStyles.rowMeta)).children(item.description)
           : null

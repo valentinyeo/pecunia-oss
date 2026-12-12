@@ -9,6 +9,7 @@ import { replaceUrlParams } from "../../client/pecunia-ui/url-state.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { horizontalShareBar, monthlyBarChart, paletteColor } from "./charts.js";
 import type { MonthlyBarPoint } from "./charts.js";
+import { transactionsSearchHref } from "./entity-links.js";
 import {
   initialPeriodOf,
   periodChoiceOf,
@@ -241,7 +242,17 @@ export const IncomePage = Html.component({
                             h.span
                               .class(sx(styles.barAmount))
                               .children(
-                                `${formatMinor(row.incomeMinor, report.totals.currency)} (${sharePercentOf(row.shareBasisPoints)})`
+                                h.a
+                                  .attr(
+                                    "href",
+                                    transactionsSearchHref(row.client.name)
+                                  )
+                                  .class(
+                                    sx(pecuniaUiStyles.linkButton, styles.focus)
+                                  )
+                                  .children(
+                                    `${formatMinor(row.incomeMinor, report.totals.currency)} (${sharePercentOf(row.shareBasisPoints)})`
+                                  )
                               )
                           )
                       )

@@ -42,6 +42,7 @@ import {
 } from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
+import { categoryOverviewHref } from "./entity-links.js";
 import { categoryLabelOf, sharePercentOf } from "./period.js";
 import { fixedCostsStyles, pecuniaUiStyles, styles, sx } from "./styles.js";
 import type { Timeframe } from "./timeframe.js";
@@ -196,8 +197,15 @@ export const fixedCostsUrlParams = (state: FixedCostsUrlState) => {
   };
 };
 
-const syncFixedCostsUrl = (state: FixedCostsUrlState) =>
-  replaceUrlParams(fixedCostsUrlParams(state));
+interface FixedCostsLinkState extends FixedCostsUrlState {
+  readonly selectedLineId: string | null;
+}
+
+const syncFixedCostsUrl = (state: FixedCostsLinkState) =>
+  replaceUrlParams({
+    ...fixedCostsUrlParams(state),
+    line: state.selectedVendor === null ? null : state.selectedLineId,
+  });
 
 type WindowState = Pick<
   FixedCostsUrlState,
@@ -1055,23 +1063,6 @@ const renderColumn = (h: FixedCostsHtml, input: ColumnInput) => {
   );
 };
 
-const categoryOverviewHref = (
-  categoryId: string,
-  categoryName: string
-): string => {
-  const params = new URLSearchParams();
-  const profile = readSearchParams().get("profile");
-
-  if (profile !== null && profile.length > 0) {
-    params.set("profile", profile);
-  }
-
-  params.set("category", categoryId);
-  params.set("categoryName", categoryName);
-
-  return `${PecuniaRoute.print(PecuniaRoute.Spending())}?${params.toString()}`;
-};
-
 const renderColumns = (
   h: FixedCostsHtml,
   model: FixedCostsModel,
@@ -1581,15 +1572,21 @@ export const FixedCostsPage = Html.component({
   },
 }).make({
   head: () => [Head.title("All expenses")],
-  init: () => ({
-    ...fixedCostsStateFromUrl(readSearchParams()),
-    dragOver: null,
-    dragVendor: null,
-    feedback: null,
-    justMovedVendor: null,
-    pendingMoves: [],
-    selectedLineId: null,
-  }),
+  init: () => {
+    const params = readSearchParams();
+    const state = fixedCostsStateFromUrl(params);
+
+    return {
+      ...state,
+      dragOver: null,
+      dragVendor: null,
+      feedback: null,
+      justMovedVendor: null,
+      pendingMoves: [],
+      selectedLineId:
+        state.selectedVendor === null ? null : textParam(params.get("line")),
+    };
+  },
   subscriptions: () => [
     HtmlSubscription.shortcuts([
       { key: "Escape", message: FixedCostsMessage.PressedEscape() },
@@ -1656,7 +1653,10 @@ export const FixedCostsPage = Html.component({
           syncFixedCostsUrl({ ...$.model, historyRange })
         );
       },
-      ClickedLine: ({ lineId }) => $.evolve({ selectedLineId: lineId }),
+      ClickedLine: ({ lineId }) =>
+        $.evolve({ selectedLineId: lineId }).run(
+          syncFixedCostsUrl({ ...$.model, selectedLineId: lineId })
+        ),
       ClickedOrder: () => {
         const order = $.model.order === "Largest" ? "Grouped" : "Largest";
 
@@ -1708,6 +1708,7 @@ export const FixedCostsPage = Html.component({
             ...$.model,
             historyRange: "AllDates",
             selectedCategory: category,
+            selectedLineId: null,
             selectedVendor: vendor,
           })
         ),

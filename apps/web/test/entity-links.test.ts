@@ -1,0 +1,98 @@
+import { describe, expect, it } from "@effect/vitest";
+import { Schema } from "effect";
+import * as Arbitrary from "effect/Arbitrary";
+
+import {
+  categoryOverviewHref,
+  counterpartyHref,
+  transactionsSearchHref,
+  vendorHistoryHref,
+  vendorNameOf,
+} from "../src/features/pecunia-ui/entity-links.js";
+import { fixedCostsStateFromUrl } from "../src/features/pecunia-ui/fixed-costs.js";
+
+const linkOf = (href: string) => {
+  const url = new URL(href, "https://demo.test");
+
+  return { params: url.searchParams, path: url.pathname };
+};
+
+describe("entity links", () => {
+  it.prop(
+    "a vendor link opens that vendor's all-time history on All expenses",
+    {
+      lineId: Arbitrary.schema(Schema.NonEmptyString),
+      vendor: Arbitrary.schema(Schema.NonEmptyString),
+    },
+    ({ lineId, vendor }) => {
+      const { params, path } = linkOf(
+        vendorHistoryHref(vendor, { lineId, profile: "demo-business" })
+      );
+
+      const state = fixedCostsStateFromUrl(params);
+
+      expect(path).toBe("/app/fixed-costs");
+      expect(params.get("profile")).toBe("demo-business");
+      expect(params.get("line")).toBe(lineId);
+      expect(state.selectedVendor).toBe(vendor);
+      expect(state.historyRange).toBe("AllDates");
+      expect(state.preset).toBe("All");
+    }
+  );
+
+  it("leaves out the profile and line when there are none", () => {
+    const { params } = linkOf(
+      vendorHistoryHref("Demo Cloud", { profile: null })
+    );
+
+    expect(params.has("profile")).toBe(false);
+    expect(params.has("line")).toBe(false);
+    expect(params.get("vendor")).toBe("Demo Cloud");
+  });
+
+  it.prop(
+    "a category link opens Spending filtered to that category",
+    {
+      categoryId: Arbitrary.schema(Schema.NonEmptyString),
+      name: Arbitrary.schema(Schema.NonEmptyString),
+    },
+    ({ categoryId, name }) => {
+      const { params, path } = linkOf(
+        categoryOverviewHref(categoryId, name, { profile: "demo-business" })
+      );
+
+      expect(path).toBe("/app/spending");
+      expect(params.get("profile")).toBe("demo-business");
+      expect(params.get("category")).toBe(categoryId);
+      expect(params.get("categoryName")).toBe(name);
+    }
+  );
+
+  it.prop(
+    "only outgoing payments open vendor history, because it lists spend only",
+    { name: Arbitrary.schema(Schema.NonEmptyString) },
+    ({ name }) => {
+      const out = linkOf(counterpartyHref(name, "out", { profile: null }));
+      const incoming = linkOf(counterpartyHref(name, "in", { profile: null }));
+
+      const transfer = linkOf(
+        counterpartyHref(name, "neutral", { profile: null })
+      );
+
+      expect(out.path).toBe("/app/fixed-costs");
+      expect(out.params.get("vendor")).toBe(name);
+      expect(incoming.path).toBe("/app/transactions");
+      expect(incoming.params.get("q")).toBe(name);
+      expect(transfer.path).toBe("/app/transactions");
+      expect(
+        linkOf(transactionsSearchHref(name, { profile: null })).params.get("q")
+      ).toBe(name);
+    }
+  );
+
+  it("names a vendor the way All expenses groups it", () => {
+    expect(vendorNameOf("Demo Cloud", "Example Ltd")).toBe("Example Ltd");
+    expect(vendorNameOf("Demo Cloud", "  ")).toBe(vendorNameOf("Demo Cloud"));
+    expect(vendorNameOf("")).toBe("");
+  });
+});

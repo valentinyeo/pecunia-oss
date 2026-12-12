@@ -33,6 +33,7 @@ import {
 } from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
+import { vendorHistoryHref, vendorNameOf } from "./entity-links.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
 import type { DateBounds, Timeframe } from "./timeframe.js";
@@ -904,6 +905,8 @@ const renderMissingOrExceptedPane = ({
     ? row.status.reason
     : null;
 
+  const vendorOfRow = vendorNameOf(row.merchant);
+
   return h.div.class(sx(pecuniaUiStyles.viewerBody)).children(
     h.div
       .class(sx(pecuniaUiStyles.viewerHead))
@@ -913,7 +916,19 @@ const renderMissingOrExceptedPane = ({
           .children(
             h.h2
               .class(sx(pecuniaUiStyles.viewerFilename))
-              .children(row.merchant),
+              .children(
+                vendorOfRow.length === 0
+                  ? row.merchant
+                  : h.a
+                      .attr(
+                        "href",
+                        vendorHistoryHref(vendorOfRow, {
+                          lineId: row.transactionId,
+                        })
+                      )
+                      .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+                      .children(row.merchant)
+              ),
             h.span
               .class(sx(pecuniaUiStyles.rowMeta))
               .children(

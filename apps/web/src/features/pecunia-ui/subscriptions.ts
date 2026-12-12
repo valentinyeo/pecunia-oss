@@ -10,13 +10,13 @@ import {
   ListSubscriptionsQuery,
   ReadTodayQuery,
 } from "../../client/pecunia-ui/queries.js";
-import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
 import {
   readSearchParams,
   replaceUrlParams,
 } from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
+import { vendorHistoryHref } from "./entity-links.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
 import type { Timeframe } from "./timeframe.js";
@@ -32,21 +32,6 @@ const frequencyLabel = (frequency: string): string =>
   frequency.length === 0
     ? frequency
     : `${frequency[0]?.toUpperCase() ?? ""}${frequency.slice(1)}`;
-
-const vendorDetailHref = (vendor: string): string => {
-  const params = new URLSearchParams();
-  const profile = readSearchParams().get("profile");
-
-  if (profile !== null && profile.length > 0) {
-    params.set("profile", profile);
-  }
-
-  params.set("window", "all");
-  params.set("vendor", vendor);
-  params.set("history", "all-dates");
-
-  return `${PecuniaRoute.print(PecuniaRoute.FixedCosts())}?${params.toString()}`;
-};
 
 const StatusFilterSchema = Schema.Literals(["Active", "Ended", "All"]);
 
@@ -423,7 +408,7 @@ export const SubscriptionsPage = Html.component({
                         .children(
                           h.div.children(
                             h.a
-                              .attr("href", vendorDetailHref(sub.payeeName))
+                              .attr("href", vendorHistoryHref(sub.payeeName))
                               .class(
                                 sx(pecuniaUiStyles.linkButton, styles.focus)
                               )

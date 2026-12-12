@@ -7,26 +7,17 @@ import {
   ListMonthsQuery,
   ReadMonthQuery,
 } from "../../client/pecunia-ui/queries.js";
-import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
-import { readSearchParams } from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { dailyBarChart, horizontalShareBar, paletteColor } from "./charts.js";
+import {
+  categoryReferenceHref,
+  paymentHref,
+  vendorHistoryHref,
+  vendorNameOf,
+} from "./entity-links.js";
 import { categoryLabelOf, sharePercentOf } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
-
-const merchantTransactionsHref = (merchant: string): string => {
-  const params = new URLSearchParams();
-  const profile = readSearchParams().get("profile");
-
-  if (profile !== null && profile.length > 0) {
-    params.set("profile", profile);
-  }
-
-  params.set("q", merchant);
-
-  return `${PecuniaRoute.print(PecuniaRoute.Transactions())}?${params.toString()}`;
-};
 
 export const MonthsMessage = UiSchema.TaggedEnum({
   IgnoredMonths: {},
@@ -241,6 +232,7 @@ export const MonthsPage = Html.component({
                         : h.ul.class(sx(styles.barList)).children(
                             statement.spendByCategory.map((row, index) => {
                               const label = categoryLabelOf(row.category);
+                              const href = categoryReferenceHref(row.category);
 
                               return h.li
                                 .key(label)
@@ -248,7 +240,19 @@ export const MonthsPage = Html.component({
                                 .children(
                                   h.span
                                     .class(sx(styles.barLabel))
-                                    .children(label),
+                                    .children(
+                                      href === null
+                                        ? label
+                                        : h.a
+                                            .attr("href", href)
+                                            .class(
+                                              sx(
+                                                pecuniaUiStyles.linkButton,
+                                                styles.focus
+                                              )
+                                            )
+                                            .children(label)
+                                    ),
                                   horizontalShareBar(
                                     h,
                                     row.shareBasisPoints,
@@ -280,8 +284,8 @@ export const MonthsPage = Html.component({
                                   h.a
                                     .attr(
                                       "href",
-                                      merchantTransactionsHref(
-                                        merchant.merchant
+                                      vendorHistoryHref(
+                                        vendorNameOf(merchant.merchant)
                                       )
                                     )
                                     .class(
@@ -318,19 +322,33 @@ export const MonthsPage = Html.component({
                           .class(sx(pecuniaUiStyles.muted))
                           .children("No counted payments in this month.")
                       : h.ul.class(sx(styles.accountList)).children(
-                          statement.payments.map((payment) =>
-                            h.li
+                          statement.payments.map((payment) => {
+                            const href = paymentHref(payment);
+
+                            const title = h.span
+                              .class(sx(styles.accountName))
+                              .children(
+                                payment.merchant.length > 0
+                                  ? payment.merchant
+                                  : payment.reference
+                              );
+
+                            return h.li
                               .key(payment.id)
                               .class(sx(styles.accountRow))
                               .children(
                                 h.div.children(
-                                  h.span
-                                    .class(sx(styles.accountName))
-                                    .children(
-                                      payment.merchant.length > 0
-                                        ? payment.merchant
-                                        : payment.reference
-                                    ),
+                                  href === null
+                                    ? title
+                                    : h.a
+                                        .attr("href", href)
+                                        .class(
+                                          sx(
+                                            pecuniaUiStyles.linkButton,
+                                            styles.focus
+                                          )
+                                        )
+                                        .children(title),
                                   h.span
                                     .class(sx(pecuniaUiStyles.rowMeta))
                                     .children(
@@ -345,8 +363,8 @@ export const MonthsPage = Html.component({
                                       payment.amount.currency
                                     )
                                   )
-                              )
-                          )
+                              );
+                          })
                         )
                   )
                 ),

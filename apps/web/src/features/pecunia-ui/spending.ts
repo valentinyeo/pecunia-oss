@@ -20,6 +20,7 @@ import {
   paletteColor,
   stackedMonthlyChart,
 } from "./charts.js";
+import { paymentHref } from "./entity-links.js";
 import {
   categoryLabelOf,
   initialPeriodOf,
@@ -370,8 +371,15 @@ export const SpendingPage = Html.component({
                                 )
                               ),
                               h.tbody.children(
-                                detail.payments.map((payment) =>
-                                  h.tr.key(payment.id).children(
+                                detail.payments.map((payment) => {
+                                  const href = paymentHref(payment);
+
+                                  const merchant =
+                                    payment.merchant.length > 0
+                                      ? payment.merchant
+                                      : payment.reference;
+
+                                  return h.tr.key(payment.id).children(
                                     h.td
                                       .class(sx(pecuniaUiStyles.tableCell))
                                       .children(
@@ -382,9 +390,17 @@ export const SpendingPage = Html.component({
                                     h.td
                                       .class(sx(pecuniaUiStyles.tableCell))
                                       .children(
-                                        payment.merchant.length > 0
-                                          ? payment.merchant
-                                          : payment.reference
+                                        href === null
+                                          ? merchant
+                                          : h.a
+                                              .attr("href", href)
+                                              .class(
+                                                sx(
+                                                  pecuniaUiStyles.linkButton,
+                                                  styles.focus
+                                                )
+                                              )
+                                              .children(merchant)
                                       ),
                                     h.td
                                       .class(
@@ -413,8 +429,8 @@ export const SpendingPage = Html.component({
                                           )
                                           .children("Confirm")
                                       )
-                                  )
-                                )
+                                  );
+                                })
                               )
                             ),
                     })

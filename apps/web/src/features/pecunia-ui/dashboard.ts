@@ -23,6 +23,7 @@ import {
   inboxBanner,
   weeklyPulse,
 } from "./control-room.js";
+import { categoryReferenceHref, paymentHref } from "./entity-links.js";
 import {
   allPeriodPresets,
   categoryLabelOf,
@@ -399,21 +400,30 @@ export const DashboardPage = Html.component({
                   )
               );
 
-            const paymentRows = data.recentPayments.map((payment) =>
-              h.li
+            const paymentRows = data.recentPayments.map((payment) => {
+              const href = paymentHref(payment);
+
+              const title = h.span
+                .class(sx(pecuniaUiStyles.rowTitle))
+                .children(
+                  payment.merchant.length > 0
+                    ? payment.merchant
+                    : payment.reference
+                );
+
+              return h.li
                 .key(payment.id)
                 .class(sx(styles.accountRow))
                 .children(
                   h.span
                     .class(sx(styles.accountName))
                     .children(
-                      h.span
-                        .class(sx(pecuniaUiStyles.rowTitle))
-                        .children(
-                          payment.merchant.length > 0
-                            ? payment.merchant
-                            : payment.reference
-                        ),
+                      href === null
+                        ? title
+                        : h.a
+                            .attr("href", href)
+                            .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+                            .children(title),
                       h.span
                         .class(sx(pecuniaUiStyles.rowMeta))
                         .children(
@@ -425,8 +435,8 @@ export const DashboardPage = Html.component({
                     .children(
                       formatMinor(payment.amount.minor, payment.amount.currency)
                     )
-                )
-            );
+                );
+            });
 
             const paymentsPanel = h.div
               .class(sx(pecuniaUiStyles.panel))
@@ -481,6 +491,7 @@ export const DashboardPage = Html.component({
                         : h.ul.class(sx(styles.barList)).children(
                             report.categories.map((row, index) => {
                               const label = categoryLabelOf(row.category);
+                              const href = categoryReferenceHref(row.category);
 
                               return h.li
                                 .key(label)
@@ -488,7 +499,19 @@ export const DashboardPage = Html.component({
                                 .children(
                                   h.span
                                     .class(sx(styles.barLabel))
-                                    .children(label),
+                                    .children(
+                                      href === null
+                                        ? label
+                                        : h.a
+                                            .attr("href", href)
+                                            .class(
+                                              sx(
+                                                pecuniaUiStyles.linkButton,
+                                                styles.focus
+                                              )
+                                            )
+                                            .children(label)
+                                    ),
                                   horizontalShareBar(
                                     h,
                                     row.shareBasisPoints,

@@ -18,6 +18,10 @@ import {
 } from "../../client/pecunia-ui/queries.js";
 import { replaceUrlParams } from "../../client/pecunia-ui/url-state.js";
 import { formatMinor } from "../pecunia/money-format.js";
+import {
+  categoryOverviewHref,
+  categoryReferenceHref,
+} from "./entity-links.js";
 import { initialPeriodOf, periodToUrlParam } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 
@@ -86,7 +90,14 @@ type CategoriesHtml = Html.H<typeof CategoriesMessage.Type>;
 
 const categoryRow = (h: CategoriesHtml, category: CategoryItem) =>
   h.tr.key(category.id).children(
-    h.td.class(sx(pecuniaUiStyles.tableCell)).children(category.name),
+    h.td
+      .class(sx(pecuniaUiStyles.tableCell))
+      .children(
+        h.a
+          .attr("href", categoryOverviewHref(category.id, category.name))
+          .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+          .children(category.name)
+      ),
     h.td.class(sx(pecuniaUiStyles.tableCell)).children(category.spendingType),
     h.td.class(sx(pecuniaUiStyles.tableCell)).children(
       h.button
@@ -329,13 +340,26 @@ export const CategoriesPage = Html.component({
                     h.tbody.children(
                       report.categories.map((row) => {
                         const label = categoryLabelOf(row.category);
+                        const href = categoryReferenceHref(row.category);
 
                         return h.tr
                           .key(label)
                           .children(
                             h.td
                               .class(sx(pecuniaUiStyles.tableCell))
-                              .children(label),
+                              .children(
+                                href === null
+                                  ? label
+                                  : h.a
+                                      .attr("href", href)
+                                      .class(
+                                        sx(
+                                          pecuniaUiStyles.linkButton,
+                                          styles.focus
+                                        )
+                                      )
+                                      .children(label)
+                              ),
                             h.td
                               .class(sx(pecuniaUiStyles.tableCell))
                               .children(

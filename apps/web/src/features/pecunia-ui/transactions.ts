@@ -23,6 +23,7 @@ import {
 } from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
+import { counterpartyHref, vendorNameOf } from "./entity-links.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
 import type { Timeframe } from "./timeframe.js";
@@ -398,6 +399,16 @@ export const TransactionsPage = Html.component({
                             line.raw.description
                           );
 
+                          const vendor = vendorNameOf(
+                            statement,
+                            line.payeeName ?? null
+                          );
+
+                          const titleSpan = h.span
+                            .attr("title", statement)
+                            .class(sx(styles.accountName))
+                            .children(title);
+
                           const isEditing = model.editingId === line.id;
 
                           const currentCategoryId = Option.getOrElse(
@@ -416,10 +427,22 @@ export const TransactionsPage = Html.component({
                               .class(sx(pecuniaUiStyles.tableCell))
                               .children(formatDay(line.valueDate)),
                             h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-                              h.span
-                                .attr("title", statement)
-                                .class(sx(styles.accountName))
-                                .children(title),
+                              vendor.length === 0
+                                ? titleSpan
+                                : h.a
+                                    .attr(
+                                      "href",
+                                      counterpartyHref(vendor, line.direction, {
+                                        lineId: line.id,
+                                      })
+                                    )
+                                    .class(
+                                      sx(
+                                        pecuniaUiStyles.linkButton,
+                                        styles.focus
+                                      )
+                                    )
+                                    .children(titleSpan),
                               processor === null
                                 ? null
                                 : h.span
