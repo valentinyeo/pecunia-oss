@@ -1016,29 +1016,7 @@ const renderColumn = (h: FixedCostsHtml, input: ColumnInput) => {
           .on("dragleave", FixedCostsMessage.LeftDropTarget({ categoryId }));
 
   return target.children(
-    h.div
-      .class(sx(fixedCostsStyles.columnTop))
-      .children(
-        h.span
-          .class(sx(fixedCostsStyles.columnAmount))
-          .children(formatMinor(category.spendMinor, report.currency)),
-        h.span
-          .class(sx(fixedCostsStyles.columnSub))
-          .children(
-            `${perMonthOf(category.spendMinor, months, report.currency)} · ${sharePercentOf(shareOfTotal(category.spendMinor, total))}`
-          )
-      ),
-    h.div.class(sx(fixedCostsStyles.well)).children(
-      h.div
-        .attr("style", `height: ${heightPercent}%`)
-        .class(sx(fixedCostsStyles.stack))
-        .children(
-          category.vendors.map((vendor, vendorIndex) =>
-            renderVendor(h, input, { vendor, vendorIndex })
-          )
-        )
-    ),
-    h.div.class(sx(fixedCostsStyles.columnFoot)).children(
+    h.div.children(
       h.div.class(sx(fixedCostsStyles.columnName)).children(
         h.span
           .attr("aria-hidden", "true")
@@ -1058,6 +1036,31 @@ const renderColumn = (h: FixedCostsHtml, input: ColumnInput) => {
         .class(sx(fixedCostsStyles.columnMeta))
         .children(
           `${vendors} ${vendors === 1 ? "vendor" : "vendors"} · ${category.transactionCount} tx`
+        )
+    ),
+    h.div
+      .class(sx(fixedCostsStyles.columnTop))
+      .children(
+        h.span
+          .class(sx(fixedCostsStyles.columnAmount))
+          .children(formatMinor(category.spendMinor, report.currency)),
+        h.span
+          .class(sx(fixedCostsStyles.columnSub))
+          .children(
+            `${perMonthOf(category.spendMinor, months, report.currency)} · ${sharePercentOf(shareOfTotal(category.spendMinor, total))}`
+          )
+      ),
+    h.div.class(sx(fixedCostsStyles.well)).children(
+      h.div
+        .attr("style", `height: ${heightPercent}%`)
+        .class(sx(fixedCostsStyles.stack))
+        .children(
+          category.vendors.toReversed().map((vendor, reversedIndex) =>
+            renderVendor(h, input, {
+              vendor,
+              vendorIndex: vendors - 1 - reversedIndex,
+            })
+          )
         )
     )
   );
