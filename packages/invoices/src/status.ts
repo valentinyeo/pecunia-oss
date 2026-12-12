@@ -120,6 +120,12 @@ export const statusRowOf = (
     ),
     status: statusOf(book, payment),
     transactionId: payment.id,
+    ...(payment.payeeName === undefined
+      ? {}
+      : { payeeName: payment.payeeName }),
+    ...(payment.rawDescription === undefined
+      ? {}
+      : { rawDescription: payment.rawDescription }),
   };
 
   return payment.spendingType === undefined

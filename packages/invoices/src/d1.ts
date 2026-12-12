@@ -82,6 +82,7 @@ const TransactionRowSchema = Schema.Struct({
   direction: DirectionSchema,
   id: TransactionIdSchema,
   payee_id: Schema.NullOr(PayeeIdSchema),
+  payee_name: Schema.NullOr(Schema.String),
   profile_id: ProfileIdSchema,
   raw_description: Schema.String,
   raw_merchant: Schema.String,
@@ -165,7 +166,7 @@ const SourceIdRowSchema = Schema.Struct({
 const BlocklistJsonSchema = Schema.fromJsonString(BlocklistSchema);
 
 const SELECT_PAYMENT_COLUMNS =
-  "t.id, t.profile_id, t.direction, t.value_date, t.source_minor, t.source_currency, t.raw_merchant, t.raw_description, t.raw_reference, t.payee_id, c.spending_type AS category_spending_type, t.classification AS tx_classification";
+  "t.id, t.profile_id, t.direction, t.value_date, t.source_minor, t.source_currency, t.raw_merchant, t.raw_description, t.raw_reference, t.payee_id, p.name AS payee_name, c.spending_type AS category_spending_type, t.classification AS tx_classification";
 
 const SELECT_DOCUMENT_COLUMNS =
   "id, profile_id, transaction_id, vendor_payee_id, document_type, document_date, amount_minor, amount_currency, original_filename, content_type, size_bytes, sha256, r2_key, source, source_ref, archive_state, archive_target_id, archive_file_id, archived_at, archive_failure_reason";
@@ -258,10 +259,19 @@ const toPayment = (
       profileId: row.profile_id,
     };
 
+    const payeeName = nonBlankOrNull(row.payee_name);
+    const rawDescription = nonBlankOrNull(row.raw_description);
+
+    const named: Payment = {
+      ...base,
+      ...(payeeName === null ? {} : { payeeName }),
+      ...(rawDescription === null ? {} : { rawDescription }),
+    };
+
     return spendingTypeOf(row).pipe(
       Option.match({
-        onNone: () => base,
-        onSome: (spendingType) => ({ ...base, spendingType }),
+        onNone: () => named,
+        onSome: (spendingType) => ({ ...named, spendingType }),
       })
     );
   });
@@ -565,7 +575,7 @@ export const d1InvoiceStoreLayer = Layer.effect(
     ) {
       const rows = yield* client
         .query(
-          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id WHERE t.profile_id = ? AND t.status != 'reversed' AND (t.direction != 'out' OR t.source_minor > 0 OR EXISTS (SELECT 1 FROM invoice_documents d WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id)) ORDER BY t.value_date DESC, t.id ASC`,
+          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id LEFT JOIN payees p ON p.id = t.payee_id AND p.profile_id = t.profile_id WHERE t.profile_id = ? AND t.status != 'reversed' AND (t.direction != 'out' OR t.source_minor > 0 OR EXISTS (SELECT 1 FROM invoice_documents d WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id)) ORDER BY t.value_date DESC, t.id ASC`,
           [profileId],
           TransactionRowSchema
         )
@@ -586,7 +596,7 @@ export const d1InvoiceStoreLayer = Layer.effect(
     ) {
       const rows = yield* client
         .query(
-          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id WHERE t.profile_id = ? AND t.id = ? AND t.status != 'reversed'`,
+          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id LEFT JOIN payees p ON p.id = t.payee_id AND p.profile_id = t.profile_id WHERE t.profile_id = ? AND t.id = ? AND t.status != 'reversed'`,
           [profileId, transactionId],
           TransactionRowSchema
         )

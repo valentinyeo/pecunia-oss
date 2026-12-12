@@ -240,7 +240,9 @@ export const PaymentSchema = Schema.Struct({
   merchant: MerchantSchema,
   paidOn: DateOnlySchema,
   payeeId: Schema.OptionFromNullishOr(PayeeIdSchema),
+  payeeName: Schema.optionalKey(Schema.String),
   profileId: ProfileIdSchema,
+  rawDescription: Schema.optionalKey(Schema.String),
   spendingType: Schema.optional(SpendingTypeSchema),
 });
 
@@ -510,6 +512,8 @@ export const InvoiceStatusRowSchema = Schema.Struct({
   merchant: MerchantSchema,
   paidOn: DateOnlySchema,
   payeeId: Schema.OptionFromNullishOr(PayeeIdSchema),
+  payeeName: Schema.optionalKey(Schema.String),
+  rawDescription: Schema.optionalKey(Schema.String),
   sourceId: Schema.OptionFromNullishOr(InvoiceSourceIdSchema),
   spendingType: Schema.optional(SpendingTypeSchema),
   status: PaymentInvoiceStatusSchema,

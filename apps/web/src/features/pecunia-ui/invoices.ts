@@ -45,6 +45,8 @@ import {
   timeframeOfParam,
   timeframeParamOf,
 } from "./timeframe.js";
+import type { VendorDisplay } from "./vendor-display.js";
+import { vendorDisplayOf } from "./vendor-display.js";
 
 const InvoiceFilterSchema = Schema.Literals([
   "All",
@@ -145,6 +147,32 @@ interface MonthSummary {
   readonly month: string;
   readonly payments: number;
 }
+
+const rowDisplayOf = (row: InvoiceStatusRow): VendorDisplay =>
+  vendorDisplayOf({
+    displayName: row.payeeName ?? row.merchant,
+    rawDescription: row.rawDescription,
+    rawMerchant: row.merchant,
+  });
+
+const paymentLabelOf = (row: InvoiceStatusRow): string => {
+  const display = rowDisplayOf(row);
+
+  return display.processorBadge === null
+    ? display.name
+    : `${display.name} (${display.processorBadge})`;
+};
+
+const matchesVendorSearch = (
+  row: InvoiceStatusRow,
+  needle: string
+): boolean => {
+  const display = rowDisplayOf(row);
+
+  return [display.name, display.processorBadge ?? "", row.merchant].some(
+    (text) => text.toLowerCase().includes(needle)
+  );
+};
 
 const isPersonalOrTransfer = (row: InvoiceStatusRow): boolean =>
   row.spendingType === "personal" || row.spendingType === "transfer";
@@ -491,7 +519,7 @@ const filterPaymentRows = (
       return true;
     }
 
-    if (row.merchant.toLowerCase().includes(needle)) {
+    if (matchesVendorSearch(row, needle)) {
       return true;
     }
 
@@ -685,7 +713,7 @@ const renderUnlinkedAttach = ({
               })
             )
             .children(
-              `Attach to ${proposedRow.merchant} (${formatDay(proposedRow.paidOn)})`
+              `Attach to ${paymentLabelOf(proposedRow)} (${formatDay(proposedRow.paidOn)})`
             )
         )
       : null,
@@ -704,7 +732,7 @@ const renderUnlinkedAttach = ({
                   .key(row.transactionId)
                   .attr("value", row.transactionId)
                   .children(
-                    `${row.merchant} · ${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
+                    `${paymentLabelOf(row)} · ${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
                   )
               )
             ),
@@ -906,7 +934,8 @@ const renderMissingOrExceptedPane = ({
     ? row.status.reason
     : null;
 
-  const vendorOfRow = vendorNameOf(row.merchant);
+  const display = rowDisplayOf(row);
+  const vendorOfRow = vendorNameOf(row.merchant, row.payeeName ?? null);
 
   return h.div.class(sx(pecuniaUiStyles.viewerBody)).children(
     h.div
@@ -919,7 +948,7 @@ const renderMissingOrExceptedPane = ({
               .class(sx(pecuniaUiStyles.viewerFilename))
               .children(
                 vendorOfRow.length === 0
-                  ? row.merchant
+                  ? display.name
                   : h.a
                       .attr(
                         "href",
@@ -927,9 +956,16 @@ const renderMissingOrExceptedPane = ({
                           lineId: row.transactionId,
                         })
                       )
+                      .attr("title", row.merchant)
                       .class(sx(pecuniaUiStyles.linkButton, styles.focus))
-                      .children(row.merchant)
+                      .children(display.name)
               ),
+            display.processorBadge === null
+              ? null
+              : h.span
+                  .attr("title", "Payment processor")
+                  .class(sx(pecuniaUiStyles.badge))
+                  .children(display.processorBadge),
             h.span
               .class(sx(pecuniaUiStyles.rowMeta))
               .children(
@@ -1057,6 +1093,7 @@ const renderPaymentRow = (
   showPersonal: boolean
 ) => {
   const spendingTag = showPersonal ? spendingTagLabelOf(row) : null;
+  const display = rowDisplayOf(row);
 
   return h.li.key(row.transactionId).children(
     h.button
@@ -1071,7 +1108,16 @@ const renderPaymentRow = (
       .on("click", InvoicesMessage.ClickedSelectRow({ id: row.transactionId }))
       .children(
         h.div.children(
-          h.span.class(sx(pecuniaUiStyles.rowTitle)).children(row.merchant),
+          h.span
+            .attr("title", row.merchant)
+            .class(sx(pecuniaUiStyles.rowTitle))
+            .children(display.name),
+          display.processorBadge === null
+            ? null
+            : h.span
+                .attr("title", "Payment processor")
+                .class(sx(pecuniaUiStyles.badge))
+                .children(display.processorBadge),
           h.span
             .class(sx(pecuniaUiStyles.rowMeta))
             .children(
@@ -1349,7 +1395,7 @@ const uploadDrawerPanel = (
               h.option
                 .key(row.transactionId)
                 .attr("value", row.transactionId)
-                .children(`${row.merchant} · ${formatDay(row.paidOn)}`)
+                .children(`${paymentLabelOf(row)} · ${formatDay(row.paidOn)}`)
             )
           )
       ),

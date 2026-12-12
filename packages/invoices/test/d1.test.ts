@@ -432,4 +432,51 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
         expect(status.missingCount).toBe(6);
       }).pipe(Effect.provide(demoD1Layer()))
   );
+
+  it.effect(
+    "names the resolved payee on invoice status rows while keeping the raw statement merchant for the processor badge",
+    () =>
+      Effect.gen(function* testPayeeNameJoin() {
+        const client = yield* SqliteClient;
+        const payeeId = "0192f0c1-009a-7000-8000-000000000001";
+        const namedTxId = "0192f0c1-009b-7000-8000-000000000001";
+        const bareTxId = "0192f0c1-009b-7000-8000-000000000002";
+
+        yield* client.execute(
+          "INSERT INTO payees (id, profile_id, name, normalized_name, kind, default_category_id, created_at, archived_at) VALUES (?, ?, 'Example Ledger Tools', 'example-ledger-tools', 'merchant', NULL, 0, NULL)",
+          [payeeId, demoProfileId]
+        );
+
+        yield* client.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', 'tx-d1-processor-named-01', 'posted', 'out', 1765288800000, '2025-12-10', 4900, 'EUR', NULL, NULL, 4900, 'EUR', NULL, NULL, 'PAYPRO*EXAMPLELEDGER', '', 'Card payment PAYPRO*EXAMPLELEDGER', '', ?, NULL, 'none', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765288800000, 1765288800000)",
+          [namedTxId, demoProfileId, payeeId]
+        );
+
+        yield* client.execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', 'tx-d1-processor-bare-01', 'posted', 'out', 1765288800000, '2025-12-10', 1200, 'EUR', NULL, NULL, 1200, 'EUR', NULL, NULL, 'Example Corner Kiosk', '', '', '', NULL, NULL, 'none', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765288800000, 1765288800000)",
+          [bareTxId, demoProfileId]
+        );
+
+        const status = yield* listInvoiceStatus.handler({
+          month: Option.none(),
+          profileId: demoProfileId,
+        });
+
+        const byId = new Map<string, InvoiceStatusRow>(
+          status.rows.map((row) => [row.transactionId, row] as const)
+        );
+
+        const named = byId.get(namedTxId);
+
+        expect(named?.payeeName).toBe("Example Ledger Tools");
+        expect(named?.merchant).toBe("PAYPRO*EXAMPLELEDGER");
+        expect(named?.rawDescription).toBe("Card payment PAYPRO*EXAMPLELEDGER");
+
+        const bare = byId.get(bareTxId);
+
+        expect(bare?.merchant).toBe("Example Corner Kiosk");
+        expect(bare?.payeeName).toBeUndefined();
+        expect(bare?.rawDescription).toBeUndefined();
+      }).pipe(Effect.provide(demoD1Layer()))
+  );
 });
