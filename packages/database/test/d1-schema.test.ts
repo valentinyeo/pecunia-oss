@@ -20,6 +20,7 @@ import {
   integerCases,
   invoiceDocumentRow,
   invoiceExceptionRow,
+  invoiceNeedsHumanRow,
   invoiceSourceRow,
   memberRow,
   nullPrimaryKeyCases,
@@ -2362,6 +2363,38 @@ it.effect("rejects an unknown research status", () =>
     });
 
     expect(message).toContain("transactions_research_status_check");
+  })
+);
+
+it.effect("rejects a needs-human blocker outside the contract", () =>
+  Effect.gen(function* rejectUnknownBlockerKind() {
+    const database = yield* migratedBook;
+
+    const message = rejectedMessage(() => {
+      runStep(
+        database,
+        insertStep("invoice_needs_human", {
+          ...invoiceNeedsHumanRow,
+          blocker_kind: "phone_call",
+        })
+      );
+    });
+
+    expect(message).toContain("invoice_needs_human_blocker_kind_check");
+  })
+);
+
+it.effect("drops a needs-human flag when its payment is deleted", () =>
+  Effect.gen(function* cascadeNeedsHuman() {
+    const database = yield* migratedBook;
+
+    runStep(database, insertStep("invoice_needs_human", invoiceNeedsHumanRow));
+
+    expect(rowCount(database, "invoice_needs_human")).toBe(1);
+
+    database.run("DELETE FROM transactions WHERE id = 'transaction-demo'");
+
+    expect(rowCount(database, "invoice_needs_human")).toBe(0);
   })
 );
 

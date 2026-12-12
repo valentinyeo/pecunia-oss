@@ -345,6 +345,16 @@ export const invoiceExceptionRow: Row = {
   transaction_id: "transaction-demo",
 };
 
+export const invoiceNeedsHumanRow: Row = {
+  action_note: "Ask the demo vendor to email the receipt.",
+  blocker_kind: "ask_contractor",
+  flagged_at: createdAt,
+  portal_url: null,
+  profile_id: "profile-demo",
+  transaction_id: "transaction-demo",
+  updated_at: createdAt,
+};
+
 export const taxProfileRow: Row = {
   created_at: createdAt,
   id: "tax-profile-demo",
@@ -617,6 +627,11 @@ export const nullPrimaryKeyCases: readonly NullPrimaryKeyCase[] = [
     column: "transaction_id",
     row: invoiceExceptionRow,
     table: "invoice_exceptions",
+  },
+  {
+    column: "transaction_id",
+    row: invoiceNeedsHumanRow,
+    table: "invoice_needs_human",
   },
   { column: "id", row: invoiceSourceRow, table: "invoice_sources" },
   { column: "id", row: platformRow, table: "investment_platforms" },

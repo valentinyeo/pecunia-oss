@@ -479,4 +479,91 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
         expect(bare?.rawDescription).toBeUndefined();
       }).pipe(Effect.provide(demoD1Layer()))
   );
+
+  it.effect(
+    "shows the collector's needs-human flag on a missing payment without moving coverage, then drops it once a PDF or an exception resolves the payment",
+    () =>
+      Effect.gen(function* testNeedsHumanFlag() {
+        const client = yield* SqliteClient;
+
+        const coffeePaymentId = yield* Schema.decodeEffect(TransactionIdSchema)(
+          "0192f0c1-0031-7ab6-8c3b-c3bb339364f8"
+        );
+
+        const railPaymentId = yield* Schema.decodeEffect(TransactionIdSchema)(
+          "0192f0c1-002b-79a6-8b1a-b1ab7e790030"
+        );
+
+        const receiptId = yield* Schema.decodeEffect(DocumentIdSchema)(
+          "0192f0c1-0038-7d36-85ce-5ceb83cb9775"
+        );
+
+        const allMonths = { month: Option.none(), profileId: demoProfileId };
+        const before = yield* listInvoiceStatus.handler(allMonths);
+
+        const coverageBefore = yield* countInvoiceCoverage.handler({
+          profileId: demoProfileId,
+        });
+
+        yield* client.execute(
+          "INSERT INTO invoice_needs_human (transaction_id, profile_id, blocker_kind, action_note, portal_url, flagged_at, updated_at) VALUES (?, ?, 'sms_2fa', 'Approve the sign-in code sent to the owner phone.', 'https://rail.example.com/receipts', 1765000000000, 1765000000000)",
+          [railPaymentId, demoProfileId]
+        );
+
+        const flagged = yield* listInvoiceStatus.handler(allMonths);
+
+        const coverageFlagged = yield* countInvoiceCoverage.handler({
+          profileId: demoProfileId,
+        });
+
+        const railRow = flagged.rows.find(
+          (row) => row.transactionId === railPaymentId
+        );
+
+        const coffeeRow = flagged.rows.find(
+          (row) => row.transactionId === coffeePaymentId
+        );
+
+        expect(railRow?.needsHuman).toEqual({
+          actionNote: "Approve the sign-in code sent to the owner phone.",
+          blockerKind: "sms_2fa",
+          flaggedAt: 1_765_000_000_000,
+          portalUrl: "https://rail.example.com/receipts",
+        });
+        expect(Predicate.isTagged(railRow?.status, "Missing")).toBe(true);
+        expect(coffeeRow?.needsHuman?.blockerKind).toBe("in_store_or_rent");
+        expect(Predicate.isTagged(coffeeRow?.status, "Missing")).toBe(true);
+        expect(flagged.missingCount).toBe(before.missingCount);
+        expect(coverageFlagged).toEqual(coverageBefore);
+        expect(flagged.rows.map((row) => row.status)).toEqual(
+          before.rows.map((row) => row.status)
+        );
+
+        yield* recordInvoiceException.handler({
+          profileId: demoProfileId,
+          reason: "Rail ticket paid in cash.",
+          transactionId: railPaymentId,
+        });
+
+        yield* attachInvoice.handler({
+          documentId: receiptId,
+          profileId: demoProfileId,
+          transactionId: coffeePaymentId,
+        });
+
+        const resolved = yield* listInvoiceStatus.handler(allMonths);
+
+        expect(
+          resolved.rows.filter((row) => row.needsHuman !== undefined)
+        ).toEqual([]);
+
+        const remaining = yield* client.query(
+          "SELECT transaction_id FROM invoice_needs_human",
+          [],
+          Schema.Struct({ transaction_id: Schema.String })
+        );
+
+        expect(remaining).toEqual([]);
+      }).pipe(Effect.provide(demoD1Layer()))
+  );
 });

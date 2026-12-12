@@ -5,15 +5,17 @@ import type {
   D1DatabaseLike,
   D1PreparedLike,
 } from "@pecunia/database/sqlite-client";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { TestClock } from "effect/testing";
 
 import {
   flagResearch,
   listPendingResearch,
+  NeedsHumanRequestSchema,
   resolveResearch,
   upsertSubscription,
+  writeNeedsHuman,
 } from "../src/live-research.js";
 import type { UpsertSubscriptionRequest } from "../src/live-research.js";
 import liveWorker from "../src/live-worker.js";
@@ -96,6 +98,20 @@ const SubscriptionRowSchema = Schema.Struct({
   typical_base_minor: Schema.Finite,
   typical_minor: Schema.Finite,
 });
+
+const NeedsHumanRowSchema = Schema.Struct({
+  action_note: Schema.String,
+  blocker_kind: Schema.String,
+  flagged_at: Schema.Finite,
+  portal_url: Schema.NullOr(Schema.String),
+  profile_id: Schema.String,
+  transaction_id: Schema.String,
+  updated_at: Schema.Finite,
+});
+
+const decodeNeedsHumanRequest = Schema.decodeUnknownEffect(
+  NeedsHumanRequestSchema
+);
 
 const withDemoBook = <A, E>(
   effect: Effect.Effect<A, E, SqliteClient | SecureRandom.SecureRandom>
@@ -318,6 +334,10 @@ describe("live Worker", () => {
             body: "{}",
             method: "POST",
           }),
+          new Request(`${origin}/app/invoices/needs-human`, {
+            body: JSON.stringify({ clear: true, transactionIds: ["demo"] }),
+            method: "POST",
+          }),
         ];
 
         for (const request of requests) {
@@ -518,6 +538,126 @@ describe("research queue and subscription write-back", () => {
             error: "BaseCurrencyMismatch",
             status: 400,
           });
+        })
+      )
+  );
+
+  it.effect(
+    "flags payments for a human in one call, keeps the first flag time on a repeat, refuses unknown payments, and clears flags on request",
+    () =>
+      withDemoBook(
+        Effect.gen(function* needsHumanRoundTrip() {
+          yield* TestClock.setTime(researchNow);
+
+          const sql = yield* SqliteClient;
+
+          const payments = yield* sql.query(
+            "SELECT id, profile_id, raw_merchant FROM transactions WHERE direction = 'out' AND id NOT IN (SELECT transaction_id FROM invoice_needs_human) ORDER BY id LIMIT 2",
+            [],
+            PaymentRowSchema
+          );
+
+          const ids = payments.map((payment) => payment.id);
+
+          expect(ids).toHaveLength(2);
+
+          expect(
+            yield* writeNeedsHuman({
+              actionNote: "  Solve the CAPTCHA on the billing page.  ",
+              blockerKind: "captcha_gate",
+              portalUrl: "https://billing.example.com/login",
+              transactionIds: [...ids, ...ids],
+            })
+          ).toEqual({ count: 2, ok: true });
+
+          yield* TestClock.setTime(researchNow + 60_000);
+
+          expect(
+            yield* writeNeedsHuman({
+              actionNote: "Accept the new terms, then download the receipt.",
+              blockerKind: "tos_accept",
+              transactionIds: ids,
+            })
+          ).toEqual({ count: 2, ok: true });
+
+          expect(
+            yield* sql.query(
+              "SELECT transaction_id, profile_id, blocker_kind, action_note, portal_url, flagged_at, updated_at FROM invoice_needs_human WHERE transaction_id IN (?, ?) ORDER BY transaction_id",
+              ids,
+              NeedsHumanRowSchema
+            )
+          ).toEqual(
+            payments.map((payment) => ({
+              action_note: "Accept the new terms, then download the receipt.",
+              blocker_kind: "tos_accept",
+              flagged_at: researchNow,
+              portal_url: null,
+              profile_id: payment.profile_id,
+              transaction_id: payment.id,
+              updated_at: researchNow + 60_000,
+            }))
+          );
+
+          const unknown = yield* Effect.flip(
+            writeNeedsHuman({
+              actionNote: "Ask the vendor for the receipt.",
+              blockerKind: "ask_contractor",
+              transactionIds: [...ids, "no-such-transaction"],
+            })
+          );
+
+          expect(unknown).toMatchObject({
+            error: "TransactionNotFound",
+            status: 404,
+          });
+
+          const blank = yield* Effect.flip(
+            writeNeedsHuman({
+              actionNote: "   ",
+              blockerKind: "login_missing",
+              transactionIds: ids,
+            })
+          );
+
+          expect(blank).toMatchObject({ error: "InvalidRequest", status: 400 });
+
+          const tooManyIds = Array.from({ length: 201 }, () => "demo-payment");
+
+          const tooMany = yield* Effect.flip(
+            writeNeedsHuman({ clear: true, transactionIds: tooManyIds })
+          );
+
+          expect(tooMany).toMatchObject({
+            error: "InvalidRequest",
+            status: 400,
+          });
+
+          const unnamedBlocker = yield* decodeNeedsHumanRequest({
+            actionNote: "Phone the vendor.",
+            blockerKind: "phone_call",
+            transactionIds: ids,
+          }).pipe(Effect.result);
+
+          expect(Result.isFailure(unnamedBlocker)).toBe(true);
+
+          const clearRequest = yield* decodeNeedsHumanRequest({
+            clear: true,
+            transactionIds: ids,
+          });
+
+          expect(yield* writeNeedsHuman(clearRequest)).toEqual({
+            cleared: true,
+            count: 2,
+            ok: true,
+          });
+
+          expect(
+            yield* sql.query(
+              "SELECT transaction_id, profile_id, blocker_kind, action_note, portal_url, flagged_at, updated_at FROM invoice_needs_human WHERE transaction_id IN (?, ?)",
+              ids,
+              NeedsHumanRowSchema
+            )
+          ).toEqual([]);
         })
       )
   );

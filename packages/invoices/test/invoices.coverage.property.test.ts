@@ -12,6 +12,7 @@ import {
   InvoiceExceptionSchema,
   InvoiceSourceSchema,
   MonthSchema,
+  NeedsHumanSchema,
   PaymentSchema,
   TimestampMillisSchema,
 } from "../src/model.js";
@@ -24,6 +25,7 @@ import type {
   InvoiceException,
   InvoiceSource,
   Month,
+  NeedsHuman,
   Payment,
   ProfileId,
   TransactionId,
@@ -522,6 +524,48 @@ it("walks every generated archive page without repeating or dropping a row", () 
           `archive/2025/03/${row.document.sha256.slice(0, 12)}-${row.document.originalFilename}`
         )
       );
+    }
+  }
+});
+
+const chaseFlag: NeedsHuman = decode(NeedsHumanSchema)({
+  actionNote: "Ask the demo vendor to email the receipt.",
+  blockerKind: "ask_contractor",
+  flaggedAt: 1_765_000_000_000,
+  portalUrl: null,
+});
+
+it("keeps status and coverage when payments are flagged for a human in 600 generated books", () => {
+  for (let index = 0; index < CASES; index += 1) {
+    const random = makeRandom(0x50_11_00_04 + index);
+    const book = bookOf(generatedBook(random, index));
+
+    const flagged: InvoiceBook = {
+      ...book,
+      payments: book.payments.map((payment) =>
+        random.chance(0.5) ? { ...payment, needsHuman: chaseFlag } : payment
+      ),
+    };
+
+    const plainRows = statusRowsOf(book);
+    const flaggedRows = statusRowsOf(flagged);
+
+    expect(coverageOf(flaggedRows)).toEqual(coverageOf(plainRows));
+    expect(missingCountOf(flaggedRows)).toBe(missingCountOf(plainRows));
+    expect(flaggedRows.map((row) => row.status)).toEqual(
+      plainRows.map((row) => row.status)
+    );
+
+    for (const row of flaggedRows) {
+      const payment = flagged.payments.find(
+        (candidate) => candidate.id === row.transactionId
+      );
+
+      const shown =
+        payment?.needsHuman !== undefined &&
+        Predicate.isTagged(row.status, "Missing");
+
+      expect(row.needsHuman !== undefined).toBe(shown);
     }
   }
 });
