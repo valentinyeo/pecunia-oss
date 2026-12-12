@@ -106,21 +106,27 @@ export const viewOf = (
     );
   }
 
-  return Result.map(costOf(subscription), (cost): SubscriptionView => ({
-    categoryId: subscription.categoryId,
-    confidence: subscription.confidence,
-    cost,
-    frequency: subscription.frequency,
-    id: subscription.id,
-    lastChargedOn: subscription.lastChargedOn,
-    nextCharge: isActiveStatus(subscription.status)
-      ? Option.some(subscription.nextExpectedOn)
-      : Option.none(),
-    occurrenceCount: subscription.occurrenceCount,
-    payeeId: subscription.payeeId,
-    payeeName: entry.payeeName,
-    status: subscription.status,
-  }));
+  return Result.map(costOf(subscription), (cost): SubscriptionView => {
+    const view: SubscriptionView = {
+      categoryId: subscription.categoryId,
+      confidence: subscription.confidence,
+      cost,
+      frequency: subscription.frequency,
+      id: subscription.id,
+      lastChargedOn: subscription.lastChargedOn,
+      nextCharge: isActiveStatus(subscription.status)
+        ? Option.some(subscription.nextExpectedOn)
+        : Option.none(),
+      occurrenceCount: subscription.occurrenceCount,
+      payeeId: subscription.payeeId,
+      payeeName: entry.payeeName,
+      status: subscription.status,
+    };
+
+    return entry.rawMerchant === undefined
+      ? view
+      : { ...view, rawMerchant: entry.rawMerchant };
+  });
 };
 
 const collect = (

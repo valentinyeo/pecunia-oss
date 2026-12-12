@@ -42,6 +42,12 @@ describe("d1SubscriptionStoreLayer against migrated demo D1 schema", () => {
         expect(initial.activeMonthly.minor).toBe(29_900);
         expect(initial.activeAnnual.minor).toBe(358_800);
 
+        const cloud = initial.subscriptions.find(
+          (view) => view.payeeName === "Demo Cloud Hosting"
+        );
+
+        expect(cloud?.rawMerchant).toBe("Demo Cloud Hosting");
+
         const cloudId = yield* Schema.decodeEffect(SubscriptionIdSchema)(
           "0192f0c1-0033-7362-801a-01a8162ef271"
         );
@@ -53,6 +59,7 @@ describe("d1SubscriptionStoreLayer against migrated demo D1 schema", () => {
         });
 
         expect(Predicate.isTagged(cancelled.status, "Cancelled")).toBe(true);
+        expect(cancelled.rawMerchant).toBe("Demo Cloud Hosting");
 
         const afterCancel = yield* listSubscriptions.handler({
           filter: SubscriptionFilterSchema.cases.Active.make({}),

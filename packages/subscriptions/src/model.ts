@@ -156,6 +156,7 @@ export type Subscription = typeof SubscriptionSchema.Type;
 
 export const SubscriptionEntrySchema = Schema.Struct({
   payeeName: PayeeNameSchema,
+  rawMerchant: Schema.optionalKey(Schema.String),
   subscription: SubscriptionSchema,
 });
 
@@ -199,6 +200,7 @@ export const SubscriptionViewSchema = Schema.Struct({
   occurrenceCount: CountSchema,
   payeeId: PayeeIdSchema,
   payeeName: PayeeNameSchema,
+  rawMerchant: Schema.optionalKey(Schema.String),
   status: StatusSchema,
 });
 

@@ -33,6 +33,7 @@ import {
   timeframeParamOf,
   windowOfTimeframe,
 } from "./timeframe.js";
+import { vendorDisplayOf } from "./vendor-display.js";
 import { workstation } from "./workstation.stylex.js";
 
 const VISIBLE_LIMIT = 100;
@@ -671,27 +672,18 @@ const renderHead = (h: VendorsHtml, model: VendorsViewModel) =>
     );
 
 const renderVendorName = (h: VendorsHtml, row: VendorRow) => {
-  const processor = parsePaymentProcessor(row.vendor);
-
-  const name = Match.value(processor).pipe(
-    Match.tag("Resolved", ({ serviceName }) => serviceName),
-    Match.orElse(() => row.vendor)
-  );
-
-  const via = Match.value(processor).pipe(
-    Match.tagsExhaustive({
-      Direct: () => null,
-      Opaque: ({ processor: processorName }) => `via ${processorName}`,
-      Resolved: ({ processor: processorName }) => `via ${processorName}`,
-    })
-  );
+  const display = vendorDisplayOf({ displayName: row.vendor });
 
   return [
     h.a
       .attr("href", vendorHistoryHref(row.vendor))
       .class(sx(vendorsStyles.link, vendorsStyles.vendorName, styles.focus))
-      .children(name),
-    via === null ? null : h.span.class(sx(vendorsStyles.subtle)).children(via),
+      .children(display.name),
+    display.processorBadge === null
+      ? null
+      : h.span
+          .class(sx(vendorsStyles.subtle))
+          .children(display.processorBadge),
     row.recurring
       ? h.span.class(sx(pecuniaUiStyles.pillMuted)).children("Recurring")
       : null,

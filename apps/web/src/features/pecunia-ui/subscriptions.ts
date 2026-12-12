@@ -28,6 +28,7 @@ import {
   timeframeOfParam,
   timeframeParamOf,
 } from "./timeframe.js";
+import { vendorDisplayOf } from "./vendor-display.js";
 
 const frequencyLabel = (frequency: string): string =>
   frequency.length === 0
@@ -404,20 +405,38 @@ export const SubscriptionsPage = Html.component({
                         "Cancelled"
                       );
 
+                      const display = vendorDisplayOf({
+                        displayName: sub.payeeName,
+                        rawMerchant: sub.rawMerchant,
+                      });
+
                       return h.li
                         .key(sub.id)
                         .class(sx(styles.accountRow))
                         .children(
                           h.div.children(
-                            h.a
-                              .attr("href", vendorHistoryHref(sub.payeeName))
-                              .class(
-                                sx(pecuniaUiStyles.linkButton, styles.focus)
-                              )
+                            h.div
+                              .class(sx(pecuniaUiStyles.actionRow))
                               .children(
-                                h.span
-                                  .class(sx(styles.accountName))
-                                  .children(sub.payeeName)
+                                h.a
+                                  .attr(
+                                    "href",
+                                    vendorHistoryHref(sub.payeeName)
+                                  )
+                                  .class(
+                                    sx(pecuniaUiStyles.linkButton, styles.focus)
+                                  )
+                                  .children(
+                                    h.span
+                                      .class(sx(styles.accountName))
+                                      .children(display.name)
+                                  ),
+                                display.processorBadge === null
+                                  ? null
+                                  : h.span
+                                      .attr("title", "Payment processor")
+                                      .class(sx(pecuniaUiStyles.badge))
+                                      .children(display.processorBadge)
                               ),
                             h.span
                               .class(sx(pecuniaUiStyles.rowMeta))

@@ -1,10 +1,6 @@
 import { Command, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import {
-  PeriodChoiceSchema,
-  parsePaymentProcessor,
-  paymentProcessorOf,
-} from "@pecunia/reporting";
+import { PeriodChoiceSchema } from "@pecunia/reporting";
 import { Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
@@ -34,6 +30,7 @@ import {
   timeframeParamOf,
   windowOfTimeframe,
 } from "./timeframe.js";
+import { vendorDisplayOf } from "./vendor-display.js";
 
 const reviewFilters: readonly {
   readonly id: typeof ReviewFilterName.Type;
@@ -422,19 +419,13 @@ export const TransactionsPage = Html.component({
                               ? line.raw.merchant
                               : line.raw.description;
 
-                          const parsed = parsePaymentProcessor(
-                            line.raw.merchant,
-                            line.raw.description
-                          );
+                          const display = vendorDisplayOf({
+                            displayName: statement,
+                            rawDescription: line.raw.description,
+                            rawMerchant: line.raw.merchant,
+                          });
 
-                          const title = Predicate.isTagged(parsed, "Resolved")
-                            ? parsed.serviceName
-                            : statement;
-
-                          const processor = paymentProcessorOf(
-                            line.raw.merchant,
-                            line.raw.description
-                          );
+                          const title = display.name;
 
                           const vendor = vendorNameOf(
                             statement,
@@ -467,12 +458,12 @@ export const TransactionsPage = Html.component({
                             .class(sx(pecuniaUiStyles.txDescHead))
                             .children(
                               merchant,
-                              processor === null
+                              display.processorBadge === null
                                 ? null
                                 : h.span
                                     .attr("title", "Payment processor")
                                     .class(sx(pecuniaUiStyles.badge))
-                                    .children(`via ${processor}`)
+                                    .children(display.processorBadge)
                             );
 
                           const isEditing = model.editingId === line.id;

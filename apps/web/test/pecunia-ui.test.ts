@@ -61,6 +61,27 @@ const demoSqliteWithPersonalExpenseLayer = (): Layer.Layer<SqliteClient> =>
     })
   ).pipe(Layer.provide(openDemoSqliteLayer()));
 
+const demoSqliteWithProcessorChargeLayer = (): Layer.Layer<SqliteClient> =>
+  Layer.effect(
+    SqliteClient,
+    Effect.gen(function* seedProcessorCharge() {
+      const client = yield* SqliteClient;
+
+      yield* client
+        .execute(
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', 'transaction-demo-processor-01', 'posted', 'out', 1765357200000, '2025-12-10', 5200, 'EUR', NULL, NULL, 5200, 'EUR', NULL, NULL, 'PayPro Global', '', 'Cloud hosting', '', ?, NULL, 'none', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765357200000, 1765357200000)",
+          [
+            "0192f0c1-0097-7000-8000-000000000001",
+            "0192f0c1-0001-702d-8484-48490b729601",
+            "0192f0c1-0009-71f7-8998-998f8330df68",
+          ]
+        )
+        .pipe(Effect.orDie);
+
+      return client;
+    })
+  ).pipe(Layer.provide(openDemoSqliteLayer()));
+
 const BULK_VENDOR = "Demo Bulk Supplier";
 
 const BULK_PAYMENT_COUNT = 230;
@@ -680,6 +701,31 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
               "Demo Cloud Hosting updated to Cancelled and saved to D1."
             );
           yield* play.expect(Locator.text("€0.00")).toExist();
+        }).pipe(Effect.provide(Layer.mergeAll(layer, TestHost.layer())));
+      })
+  );
+
+  it.effect(
+    "names the resolved payee on /app/subscriptions and shows the processor its latest charge went through",
+    () =>
+      Effect.gen(function* testSubscriptionProcessor() {
+        const layer = yield* acquireLivePecuniaLayer(
+          "/app/subscriptions",
+          demoSqliteWithProcessorChargeLayer()
+        );
+
+        yield* Effect.gen(function* driveSubscriptionProcessor() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
+          yield* play.expect(Locator.text("via PayPro Global")).toExist();
+          yield* play
+            .expect(Locator.text("via PayPro Global · service hidden"))
+            .toBeAbsent();
         }).pipe(Effect.provide(Layer.mergeAll(layer, TestHost.layer())));
       })
   );
