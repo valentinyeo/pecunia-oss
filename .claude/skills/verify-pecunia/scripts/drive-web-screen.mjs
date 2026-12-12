@@ -470,7 +470,7 @@ const screens = {
     },
   },
   subscriptions: {
-    path: "/app/subscriptions",
+    path: "/app/subscriptions?window=all",
     drive: async (page) => {
       await waitForSubscriptionRows(page, 1);
       await buttonNamed(page, "All").click();
@@ -544,7 +544,7 @@ const screens = {
     },
   },
   transactions: {
-    path: "/app/transactions",
+    path: "/app/transactions?window=all",
     drive: async (page) => {
       const listed = await waitForBodyRows(page, 12);
 
