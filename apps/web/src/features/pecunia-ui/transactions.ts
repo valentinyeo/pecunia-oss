@@ -23,7 +23,7 @@ import {
 } from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
-import { counterpartyHref, vendorNameOf } from "./entity-links.js";
+import { vendorHistoryHref, vendorNameOf } from "./entity-links.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
 import type { Timeframe } from "./timeframe.js";
@@ -427,12 +427,12 @@ export const TransactionsPage = Html.component({
                               .class(sx(pecuniaUiStyles.tableCell))
                               .children(formatDay(line.valueDate)),
                             h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-                              vendor.length === 0
+                              vendor.length === 0 || line.direction !== "out"
                                 ? titleSpan
                                 : h.a
                                     .attr(
                                       "href",
-                                      counterpartyHref(vendor, line.direction, {
+                                      vendorHistoryHref(vendor, {
                                         lineId: line.id,
                                       })
                                     )
