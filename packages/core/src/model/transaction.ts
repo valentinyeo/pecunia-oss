@@ -95,6 +95,9 @@ export const TransactionSchema = Schema.Struct({
     merchant: Schema.String,
     reference: Schema.String,
   }),
+  spendingOverride: Schema.optionalKey(
+    Schema.Literals(["business", "personal"])
+  ),
   status: Schema.Literals(["posted", "pending", "reversed"]),
   valueDate: DateOnlySchema,
 }).check(feeSharesSourceCurrency);

@@ -2366,6 +2366,52 @@ it.effect("rejects an unknown research status", () =>
   })
 );
 
+it.effect("rejects a spending override outside business or personal", () =>
+  Effect.gen(function* rejectUnknownSpendingOverride() {
+    const database = yield* migratedBook;
+
+    const message = rejectedMessage(() => {
+      runStep(
+        database,
+        insertStep("transactions", {
+          ...transactionRow,
+          external_id: "transaction-external-spending-override",
+          id: "transaction-spending-override",
+          spending_override: "shared",
+        })
+      );
+    });
+
+    expect(message).toContain("transactions_spending_override_check");
+  })
+);
+
+it.effect.each([
+  { name: "business", value: "business" },
+  { name: "personal", value: "personal" },
+  { name: "absent", value: null },
+])("stores spending override $name", ({ name, value }) =>
+  Effect.gen(function* storeSpendingOverride() {
+    const database = yield* migratedBook;
+
+    runStep(
+      database,
+      insertStep("transactions", {
+        ...transactionRow,
+        external_id: `transaction-external-override-${name}`,
+        id: `transaction-override-${name}`,
+        spending_override: value,
+      })
+    );
+
+    const [stored] = database.exec(
+      `SELECT spending_override FROM transactions WHERE id = 'transaction-override-${name}'`
+    );
+
+    expect(stored?.values).toEqual([[value]]);
+  })
+);
+
 it.effect("rejects a needs-human blocker outside the contract", () =>
   Effect.gen(function* rejectUnknownBlockerKind() {
     const database = yield* migratedBook;

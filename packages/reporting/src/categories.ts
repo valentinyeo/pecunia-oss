@@ -316,7 +316,9 @@ export const spendSplitOf = (
         categoryId === undefined ? undefined : tree.byId.get(categoryId);
 
       const bucket: SpendSplit["bucket"] =
-        category === undefined ? "uncategorised" : category.spendingType;
+        flow.transaction.spendingOverride ??
+        category?.spendingType ??
+        "uncategorised";
 
       totals.set(
         bucket,

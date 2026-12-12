@@ -37,6 +37,9 @@ const LINK_DOCUMENT_SQL =
 const PERSONAL_CATEGORY_SQL =
   "UPDATE categories SET spending_type = 'personal' WHERE id = ?";
 
+const SPENDING_OVERRIDE_SQL =
+  "UPDATE transactions SET spending_override = ? WHERE id = ?";
+
 const PERSONAL_PROFILE_SQL =
   "UPDATE profiles SET kind = 'personal' WHERE id = ?";
 
@@ -47,7 +50,7 @@ const runSql = (sql: string, params: readonly string[]) =>
     yield* client.execute(sql, params);
   });
 
-const invoiceStatesOfDemoBook = Effect.gen(function* listInvoiceStates() {
+const demoBookLines = Effect.gen(function* listDemoBookLines() {
   const search = yield* Schema.decodeEffect(SearchTextSchema)("");
 
   const page = yield* listBankLines.handler({
@@ -65,16 +68,22 @@ const invoiceStatesOfDemoBook = Effect.gen(function* listInvoiceStates() {
     search,
   });
 
-  return Object.fromEntries(
-    page.lines.map((line) => [
-      line.id,
-      {
-        document: line.invoiceDocumentId ?? null,
-        status: line.invoiceStatus ?? null,
-      },
-    ])
-  );
+  return page.lines;
 });
+
+const invoiceStatesOfDemoBook = demoBookLines.pipe(
+  Effect.map((lines) =>
+    Object.fromEntries(
+      lines.map((line) => [
+        line.id,
+        {
+          document: line.invoiceDocumentId ?? null,
+          status: line.invoiceStatus ?? null,
+        },
+      ])
+    )
+  )
+);
 
 const noInvoiceState = { document: null, status: null };
 
@@ -168,6 +177,35 @@ describe("invoice state on D1 bank lines", () => {
         for (const state of personalBook) {
           expect(state).toEqual(noInvoiceState);
         }
+      }).pipe(Effect.provide(demoD1Layer()))
+  );
+
+  it.effect(
+    "a payment marked private stops asking for an invoice, and one marked business asks again even inside a personal category",
+    () =>
+      Effect.gen(function* testSpendingOverride() {
+        yield* runSql(PERSONAL_CATEGORY_SQL, [mealsCategoryId]);
+        yield* runSql(SPENDING_OVERRIDE_SQL, ["personal", designToolId]);
+        yield* runSql(SPENDING_OVERRIDE_SQL, ["business", coffeeMissingId]);
+
+        const states = yield* invoiceStatesOfDemoBook;
+
+        expect(states[designToolId]).toEqual(noInvoiceState);
+        expect(states[coffeeMissingId]).toEqual({
+          document: null,
+          status: "missing",
+        });
+        expect(states[coffeeExceptedId]).toEqual(noInvoiceState);
+
+        const lines = yield* demoBookLines;
+
+        const overrides = Object.fromEntries(
+          lines.map((line) => [line.id, line.spendingOverride ?? null])
+        );
+
+        expect(overrides[designToolId]).toBe("personal");
+        expect(overrides[coffeeMissingId]).toBe("business");
+        expect(overrides[coffeeExceptedId]).toBeNull();
       }).pipe(Effect.provide(demoD1Layer()))
   );
 });

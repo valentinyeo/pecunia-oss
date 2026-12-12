@@ -65,6 +65,8 @@ import {
   pendingLimitOf,
   resolveResearch,
   ResolveResearchRequestSchema,
+  setSpendingOverride,
+  SpendingOverrideRequestSchema,
   upsertSubscription,
   UpsertSubscriptionRequestSchema,
   writeNeedsHuman,
@@ -75,6 +77,7 @@ import type {
   PendingResearchResult,
   ResearchFailure,
   ResolveResearchResult,
+  SpendingOverrideResult,
   UpsertSubscriptionResult,
 } from "./live-research.js";
 
@@ -717,6 +720,7 @@ type LiveJsonBody =
   | PendingResearchResult
   | ResolveResearchResult
   | SanitizedWiseSyncSummary
+  | SpendingOverrideResult
   | UpsertSubscriptionResult;
 
 const AutoMatchRequestSchema = Schema.Struct({
@@ -1886,6 +1890,10 @@ const decodeNeedsHuman = Schema.decodeEffect(
   Schema.fromJsonString(NeedsHumanRequestSchema)
 );
 
+const decodeSpendingOverride = Schema.decodeEffect(
+  Schema.fromJsonString(SpendingOverrideRequestSchema)
+);
+
 type ResearchWork<Body> = Effect.Effect<
   Body,
   ResearchFailure,
@@ -2130,6 +2138,15 @@ const routePostResearch = (
       bindings,
       decodeNeedsHuman,
       writeNeedsHuman
+    );
+  }
+
+  if (pathname === "/app/transactions/spending-override") {
+    return researchPostResponse(
+      request,
+      bindings,
+      decodeSpendingOverride,
+      setSpendingOverride
     );
   }
 

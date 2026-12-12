@@ -1,4 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
+import { BankLineStore } from "@pecunia/bank-lines";
+import type { BankLine } from "@pecunia/bank-lines";
+import { d1BankLineStoreLayer } from "@pecunia/bank-lines/d1";
+import { demoProfileId } from "@pecunia/bank-lines/demo";
 import { openDemoSqliteLayer } from "@pecunia/database/node-sqlite";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
 import type {
@@ -14,6 +18,7 @@ import {
   listPendingResearch,
   NeedsHumanRequestSchema,
   resolveResearch,
+  setSpendingOverride,
   upsertSubscription,
   writeNeedsHuman,
 } from "../src/live-research.js";
@@ -109,6 +114,15 @@ const NeedsHumanRowSchema = Schema.Struct({
   updated_at: Schema.Finite,
 });
 
+const SpendingOverrideRowSchema = Schema.Struct({
+  spending_override: Schema.NullOr(Schema.String),
+  updated_at: Schema.Finite,
+});
+
+const FlaggedPaymentRowSchema = Schema.Struct({
+  transaction_id: Schema.String,
+});
+
 const decodeNeedsHumanRequest = Schema.decodeUnknownEffect(
   NeedsHumanRequestSchema
 );
@@ -119,6 +133,14 @@ const withDemoBook = <A, E>(
   Effect.provide(
     effect,
     Layer.mergeAll(openDemoSqliteLayer(), SecureRandom.layerWebCrypto)
+  );
+
+const withDemoBankLines = <A, E>(
+  effect: Effect.Effect<A, E, BankLineStore | SqliteClient>
+): Effect.Effect<A, E> =>
+  Effect.provide(
+    effect,
+    d1BankLineStoreLayer.pipe(Layer.provideMerge(openDemoSqliteLayer()))
   );
 
 describe("live Worker", () => {
@@ -336,6 +358,13 @@ describe("live Worker", () => {
           }),
           new Request(`${origin}/app/invoices/needs-human`, {
             body: JSON.stringify({ clear: true, transactionIds: ["demo"] }),
+            method: "POST",
+          }),
+          new Request(`${origin}/app/transactions/spending-override`, {
+            body: JSON.stringify({
+              spendingOverride: "personal",
+              transactionId: "demo",
+            }),
             method: "POST",
           }),
         ];
@@ -658,6 +687,88 @@ describe("research queue and subscription write-back", () => {
               NeedsHumanRowSchema
             )
           ).toEqual([]);
+        })
+      )
+  );
+});
+
+describe("per-payment business or private override", () => {
+  const counterPaymentId = "0192f0c1-0031-7ab6-8c3b-c3bb339364f8";
+
+  const invoiceStatusOf = (lines: readonly BankLine[]) =>
+    lines.find((line) => line.id === counterPaymentId)?.invoiceStatus ?? null;
+
+  it.effect(
+    "marking a business payment private drops its Missing invoice badge and its needs-human flag, and Reset asks for the invoice again",
+    () =>
+      withDemoBankLines(
+        Effect.gen(function* spendingOverrideRoundTrip() {
+          yield* TestClock.setTime(researchNow);
+
+          const sql = yield* SqliteClient;
+          const store = yield* BankLineStore;
+
+          const invoiceStatusOfPayment = Effect.map(
+            store.lines(demoProfileId),
+            invoiceStatusOf
+          );
+
+          const flaggedPayments = sql.query(
+            "SELECT transaction_id FROM invoice_needs_human WHERE transaction_id = ?",
+            [counterPaymentId],
+            FlaggedPaymentRowSchema
+          );
+
+          expect(yield* invoiceStatusOfPayment).toBe("missing");
+          expect(yield* flaggedPayments).toHaveLength(1);
+
+          expect(
+            yield* setSpendingOverride({
+              spendingOverride: "personal",
+              transactionId: counterPaymentId,
+            })
+          ).toEqual({
+            ok: true,
+            spendingOverride: "personal",
+            transactionId: counterPaymentId,
+          });
+
+          expect(yield* invoiceStatusOfPayment).toBeNull();
+          expect(yield* flaggedPayments).toEqual([]);
+          expect(
+            yield* sql.query(
+              "SELECT spending_override, updated_at FROM transactions WHERE id = ?",
+              [counterPaymentId],
+              SpendingOverrideRowSchema
+            )
+          ).toEqual([
+            { spending_override: "personal", updated_at: researchNow },
+          ]);
+
+          expect(
+            yield* setSpendingOverride({
+              spendingOverride: null,
+              transactionId: counterPaymentId,
+            })
+          ).toEqual({
+            ok: true,
+            spendingOverride: null,
+            transactionId: counterPaymentId,
+          });
+
+          expect(yield* invoiceStatusOfPayment).toBe("missing");
+
+          const unknown = yield* Effect.flip(
+            setSpendingOverride({
+              spendingOverride: "business",
+              transactionId: "no-such-transaction",
+            })
+          );
+
+          expect(unknown).toMatchObject({
+            error: "TransactionNotFound",
+            status: 404,
+          });
         })
       )
   );

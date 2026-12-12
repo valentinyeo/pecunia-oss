@@ -79,6 +79,8 @@ export const LineInvoiceStatusSchema = Schema.Literals([
 
 export type LineInvoiceStatus = typeof LineInvoiceStatusSchema.Type;
 
+export const SpendingOverrideSchema = Schema.Literals(["business", "personal"]);
+
 export const BankLineSchema = Schema.Struct({
   accountId: ProviderAccountIdSchema,
   amount: AmountSchema,
@@ -104,6 +106,7 @@ export const BankLineSchema = Schema.Struct({
   ),
   researchSummary: Schema.optionalKey(Schema.String),
   review: ReviewSchema,
+  spendingOverride: Schema.optionalKey(SpendingOverrideSchema),
   status: StatusSchema,
   valueDate: DateOnlySchema,
 });

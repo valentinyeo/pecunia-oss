@@ -239,6 +239,15 @@ const profileWrites: readonly QueryTagName[] = ["Setup"];
 
 const invoiceWrites: readonly QueryTagName[] = ["Invoices"];
 
+const spendingOverrideWrites: readonly QueryTagName[] = [
+  "BankLines",
+  "Categories",
+  "ControlRoom",
+  "Dashboard",
+  "Invoices",
+  "Months",
+];
+
 export const PecuniaUiError = Schema.Struct({
   message: Schema.String,
 });
@@ -2509,6 +2518,70 @@ export class FlagResearchCommand extends Command.Service<FlagResearchCommand>()(
   );
 }
 
+export const SpendingOverrideChoiceSchema = Schema.NullOr(
+  Schema.Literals(["business", "personal"])
+);
+
+export type SpendingOverrideChoice = typeof SpendingOverrideChoiceSchema.Type;
+
+export const SetSpendingOverrideResponseSchema = Schema.Struct({
+  ok: Schema.Boolean,
+  spendingOverride: SpendingOverrideChoiceSchema,
+  transactionId: Schema.String,
+});
+
+export class SetSpendingOverrideCommand extends Command.Service<SetSpendingOverrideCommand>()(
+  "pecunia/SetSpendingOverride",
+  {
+    args: {
+      lineId: Schema.String,
+      spendingOverride: SpendingOverrideChoiceSchema,
+    },
+    error: PecuniaUiError,
+    invalidates: () => tagsOf(spendingOverrideWrites),
+    mode: "queue",
+    success: SetSpendingOverrideResponseSchema,
+  }
+) {
+  static readonly layer = this.toLayer(({ lineId, spendingOverride }) =>
+    Effect.gen(function* runSetSpendingOverride() {
+      const response = yield* Effect.tryPromise({
+        catch: () => ({
+          message:
+            "Could not reach /app/transactions/spending-override. Reload and try again.",
+        }),
+        try: () =>
+          // @effect-diagnostics-next-line globalFetchInEffect:off -- browser spending override posts directly to the same-origin Worker endpoint.
+          globalThis.fetch("/app/transactions/spending-override", {
+            body: JSON.stringify({ spendingOverride, transactionId: lineId }),
+            headers: { "Content-Type": "application/json" },
+            method: "POST",
+          }),
+      });
+
+      const text = yield* Effect.tryPromise({
+        catch: () => ({
+          message: "Could not read the spending override response.",
+        }),
+        try: () => response.text(),
+      });
+
+      if (!response.ok) {
+        return yield* Effect.fail({
+          message:
+            text.length > 0
+              ? `Spending override failed (${response.status}): ${text}`
+              : `Spending override failed with HTTP ${response.status}.`,
+        });
+      }
+
+      return yield* Schema.decodeEffect(
+        Schema.fromJsonString(SetSpendingOverrideResponseSchema)
+      )(text).pipe(Effect.mapError(toUiError));
+    }).pipe(afterWrite(spendingOverrideWrites))
+  );
+}
+
 export const UpsertSubscriptionStatusSchema = Schema.Literals([
   "cancelled",
   "confirmed",
@@ -2643,6 +2716,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   SetArchivePlaceCommand.layer,
   SyncDriveArchiveCommand.layer,
   FlagResearchCommand.layer,
+  SetSpendingOverrideCommand.layer,
   UpsertSubscriptionCommand.layer,
   UploadInvoiceFileCommand.layer
 );
@@ -2699,6 +2773,7 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   SetArchivePlaceCommand.toLayer(() => Effect.never),
   SyncDriveArchiveCommand.toLayer(() => Effect.never),
   FlagResearchCommand.toLayer(() => Effect.never),
+  SetSpendingOverrideCommand.toLayer(() => Effect.never),
   UpsertSubscriptionCommand.toLayer(() => Effect.never),
   UploadInvoiceFileCommand.toLayer(() => Effect.never)
 );

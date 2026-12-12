@@ -41,6 +41,17 @@ const decodeDemoResearchFlag = Schema.decodeUnknownOption(
   )
 );
 
+const decodeDemoSpendingOverride = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      spendingOverride: Schema.NullOr(
+        Schema.Literals(["business", "personal"])
+      ),
+      transactionId: Schema.NonEmptyString,
+    })
+  )
+);
+
 const rewriteAppRpc = (request: Request): Request => {
   const url = new URL(request.url);
 
@@ -175,6 +186,26 @@ export default {
           ok: true,
           researchStatus: flagged.value.flag === false ? "none" : "requested",
           transactionId: flagged.value.transactionId,
+        },
+        { status: 200 }
+      );
+    }
+
+    if (
+      url.pathname === "/app/transactions/spending-override" &&
+      request.method === "POST"
+    ) {
+      const override = decodeDemoSpendingOverride(await request.text());
+
+      if (Option.isNone(override)) {
+        return Response.json({ error: "InvalidRequest" }, { status: 400 });
+      }
+
+      return Response.json(
+        {
+          ok: true,
+          spendingOverride: override.value.spendingOverride,
+          transactionId: override.value.transactionId,
         },
         { status: 200 }
       );

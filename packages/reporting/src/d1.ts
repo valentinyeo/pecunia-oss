@@ -120,6 +120,7 @@ const TransactionRowSchema = Schema.Struct({
   rule_obligation_kind: Schema.NullOr(Schema.String),
   source_currency: Schema.String,
   source_minor: Schema.Int,
+  spending_override: Schema.NullOr(Schema.Literals(["business", "personal"])),
   status: Schema.String,
   suggested_at: Schema.NullOr(Schema.Int),
   suggestion_model: Schema.NullOr(Schema.String),
@@ -716,6 +717,7 @@ export const d1ReportSourceLayer = (
                t.counterpart_profile_id,
                t.created_at,
                t.updated_at,
+               t.spending_override,
                r.obligation_kind AS rule_obligation_kind
              FROM transactions t
              LEFT JOIN rules r
@@ -777,6 +779,9 @@ export const d1ReportSourceLayer = (
                       merchant: row.raw_merchant,
                       reference: row.raw_reference,
                     },
+                    ...(row.spending_override === null
+                      ? {}
+                      : { spendingOverride: row.spending_override }),
                     status: row.status,
                     valueDate: row.value_date,
                   }),
@@ -888,7 +893,7 @@ export const d1ReportSourceLayer = (
                  AND t.direction = 'out'
                  AND t.source_minor > 0
                  AND t.value_date >= ?
-                 AND COALESCE(c.spending_type, 'uncategorized') <> 'personal'
+                 AND COALESCE(t.spending_override, c.spending_type, 'uncategorized') <> 'personal'
                  AND t.classification NOT IN ('self_transfer', 'internal_transfer', 'excluded', 'tax_payment')
                  AND NOT EXISTS (
                    SELECT 1 FROM invoice_documents d

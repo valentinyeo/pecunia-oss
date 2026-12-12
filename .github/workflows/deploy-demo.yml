@@ -112,6 +112,11 @@ jobs:
             npx wrangler@4 d1 execute pecunia-demo --remote --yes --file packages/database/migrations/d1/20261212142000_invoice_needs_human/migration.sql
           fi
 
+          if [ "$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='transactions' AND instr(sql, 'spending_override') > 0")" = "[]" ]; then
+            echo "Applying transaction spending override migration to pecunia-demo"
+            npx wrangler@4 d1 execute pecunia-demo --remote --yes --file packages/database/migrations/d1/20261212150500_transaction_spending_override/migration.sql
+          fi
+
           profile_count="$(d1_rows "SELECT COUNT(*) AS count FROM profiles" | node -e '
             const rows = JSON.parse(require("fs").readFileSync(0, "utf8"));
             process.stdout.write(String(rows[0]?.count ?? 0));

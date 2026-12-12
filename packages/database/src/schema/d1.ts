@@ -698,6 +698,7 @@ export const Transactions = sqliteTable(
     researchedAt: integer("researched_at"),
     sourceCurrency: text("source_currency").notNull(),
     sourceMinor: integer("source_minor").notNull(),
+    spendingOverride: text("spending_override"),
     status: text("status").notNull(),
     suggestedAt: integer("suggested_at"),
     suggestionModel: text("suggestion_model"),
@@ -795,6 +796,10 @@ export const Transactions = sqliteTable(
     check(
       "transactions_research_status_check",
       sql`${table.researchStatus} IN ('none', 'requested', 'resolved')`
+    ),
+    check(
+      "transactions_spending_override_check",
+      sql`${table.spendingOverride} IS NULL OR ${table.spendingOverride} IN ('business', 'personal')`
     ),
     check(
       "transactions_direction_check",

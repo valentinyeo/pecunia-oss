@@ -34,6 +34,7 @@ import {
   saveFixedCostsSettings,
 } from "../../client/pecunia-ui/fixed-costs-prefs.js";
 import type {
+  SpendingOverrideChoice,
   SubscriptionFilterName,
   UpsertSubscriptionArgs,
 } from "../../client/pecunia-ui/queries.js";
@@ -47,6 +48,8 @@ import {
   ReadTodayQuery,
   ReassignVendorCategoryCommand,
   ReviewBankLineCommand,
+  SetSpendingOverrideCommand,
+  SpendingOverrideChoiceSchema,
   UpsertSubscriptionArgsSchema,
   UpsertSubscriptionCommand,
   UpsertSubscriptionStatusSchema,
@@ -481,6 +484,10 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   ClickedReview: { lineId: Schema.String },
   ClickedScale: {},
   ClickedScope: { scope: ScopeSchema },
+  ClickedSpendingOverride: {
+    lineId: Schema.String,
+    spendingOverride: SpendingOverrideChoiceSchema,
+  },
   ClickedVendor: { category: Schema.String, vendor: Schema.String },
   EndedDrag: {},
   EnteredDropTarget: { categoryId: Schema.String },
@@ -492,6 +499,7 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   FailedNote: { message: Schema.String },
   FailedResearch: { message: Schema.String },
   FailedReview: { message: Schema.String },
+  FailedSpendingOverride: { message: Schema.String },
   FailedSubscription: { message: Schema.String },
   LeftDropTarget: { categoryId: Schema.String },
   PoppedUrl: { prefs: Schema.NullOr(Schema.String), search: Schema.String },
@@ -508,6 +516,7 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   SucceededNote: {},
   SucceededResearch: { flag: Schema.Boolean },
   SucceededReview: {},
+  SucceededSpendingOverride: { spendingOverride: SpendingOverrideChoiceSchema },
   SucceededSubscription: { status: UpsertSubscriptionStatusSchema },
 });
 
@@ -794,6 +803,50 @@ const byVisibleSpend = (
   return left.label.localeCompare(right.label);
 };
 
+const sameNamedVendorsOf = (
+  vendors: readonly FixedCostVendor[]
+): readonly FixedCostVendor[] => {
+  const byName = new Map<string, readonly FixedCostVendor[]>();
+
+  for (const vendor of vendors) {
+    byName.set(vendor.vendor, [...(byName.get(vendor.vendor) ?? []), vendor]);
+  }
+
+  return [...byName.values()]
+    .flatMap((entries) =>
+      Option.match(mergedVendorOf(entries), {
+        onNone: () => entries,
+        onSome: (vendor) => [vendor],
+      })
+    )
+    .toSorted(byVendorSpend);
+};
+
+const oneRowPerCategoryOf = (
+  rows: readonly VisibleCategory[]
+): readonly VisibleCategory[] => {
+  const byCategory = new Map<string, VisibleCategory>();
+
+  for (const row of rows) {
+    const key = row.categoryId ?? "";
+    const seen = byCategory.get(key);
+
+    byCategory.set(
+      key,
+      seen === undefined
+        ? row
+        : {
+            ...seen,
+            spendMinor: seen.spendMinor + row.spendMinor,
+            transactionCount: seen.transactionCount + row.transactionCount,
+            vendors: sameNamedVendorsOf([...seen.vendors, ...row.vendors]),
+          }
+    );
+  }
+
+  return [...byCategory.values()];
+};
+
 const visibleCategoriesOf = (
   report: FixedCostsReport,
   scope: Scope,
@@ -801,38 +854,38 @@ const visibleCategoriesOf = (
 ): readonly VisibleCategory[] => {
   const needle = search.trim().toLowerCase();
 
-  return report.categories
-    .flatMap((category) => {
-      const label = categoryLabelOf(category.category);
+  const rows = report.categories.flatMap((category) => {
+    const label = categoryLabelOf(category.category);
 
-      const vendors = searchedVendorsOf(
-        label,
-        scopedVendorsOf(category, scope),
-        needle
-      );
+    const vendors = searchedVendorsOf(
+      label,
+      scopedVendorsOf(category, scope),
+      needle
+    );
 
-      let spendMinor = 0;
-      let transactionCount = 0;
+    let spendMinor = 0;
+    let transactionCount = 0;
 
-      for (const vendor of vendors) {
-        spendMinor += vendor.spendMinor;
-        transactionCount += vendor.transactionCount;
-      }
+    for (const vendor of vendors) {
+      spendMinor += vendor.spendMinor;
+      transactionCount += vendor.transactionCount;
+    }
 
-      return vendors.length === 0
-        ? []
-        : [
-            {
-              categoryId: categoryIdOf(category.category),
-              label,
-              spendBucket: category.spendBucket,
-              spendMinor,
-              transactionCount,
-              vendors,
-            },
-          ];
-    })
-    .toSorted(byVisibleSpend);
+    return vendors.length === 0
+      ? []
+      : [
+          {
+            categoryId: categoryIdOf(category.category),
+            label,
+            spendBucket: category.spendBucket,
+            spendMinor,
+            transactionCount,
+            vendors,
+          },
+        ];
+  });
+
+  return oneRowPerCategoryOf(rows).toSorted(byVisibleSpend);
 };
 
 const totalOf = (categories: readonly VisibleCategory[]): number => {
@@ -1281,20 +1334,109 @@ interface DetailContext {
 
 type SubscriptionStatus = UpsertSubscriptionArgs["status"];
 
+const categoryOfLine = (
+  line: BankLine,
+  context: DetailContext
+): CategoryItem | undefined => {
+  const categoryId = Option.getOrNull(line.category);
+
+  return context.categories.find((item) => item.id === categoryId);
+};
+
+const effectiveSpendingTypeOf = (
+  line: BankLine,
+  context: DetailContext
+): string | null =>
+  line.spendingOverride ?? categoryOfLine(line, context)?.spendingType ?? null;
+
 const hmrcOfLine = (
   line: BankLine,
   model: FixedCostsModel,
   context: DetailContext
-): HmrcClassification => {
-  const categoryId = Option.getOrNull(line.category);
-
-  const category = context.categories.find((item) => item.id === categoryId);
-
-  return hmrcClassificationOf({
-    categoryName: category?.name ?? model.selectedCategory,
+): HmrcClassification =>
+  hmrcClassificationOf({
+    categoryName: categoryOfLine(line, context)?.name ?? model.selectedCategory,
     profileKind: context.profileKind,
-    spendingType: category?.spendingType ?? null,
+    spendingType: effectiveSpendingTypeOf(line, context),
   });
+
+const spendingChoices: readonly {
+  readonly id: NonNullable<SpendingOverrideChoice>;
+  readonly label: string;
+}[] = [
+  { id: "business", label: "Business" },
+  { id: "personal", label: "Private" },
+];
+
+const spendingOverrideFeedbackOf = (choice: SpendingOverrideChoice): string => {
+  if (choice === null) {
+    return "Payment follows its category's business or private setting again.";
+  }
+
+  return choice === "personal"
+    ? "Payment marked private and saved to D1."
+    : "Payment marked business and saved to D1.";
+};
+
+const renderSpendingToggle = (
+  h: FixedCostsHtml,
+  line: BankLine,
+  context: DetailContext
+) => {
+  const effective = effectiveSpendingTypeOf(line, context);
+  const overridden = line.spendingOverride !== undefined;
+
+  return h.span
+    .class(sx(pecuniaUiStyles.actionRow))
+    .children(
+      h.div
+        .attr("aria-label", "Usage")
+        .attr("role", "group")
+        .class(sx(pecuniaUiStyles.segmented))
+        .children(
+          spendingChoices.map((choice) =>
+            h.button
+              .key(choice.id)
+              .attr("type", "button")
+              .attr("aria-label", `Usage: ${choice.label}`)
+              .attr("aria-pressed", String(effective === choice.id))
+              .class(
+                sx(
+                  pecuniaUiStyles.segment,
+                  effective === choice.id && pecuniaUiStyles.segmentOn
+                )
+              )
+              .on(
+                "click",
+                FixedCostsMessage.ClickedSpendingOverride({
+                  lineId: line.id,
+                  spendingOverride: choice.id,
+                })
+              )
+              .children(choice.label)
+          )
+        ),
+      overridden
+        ? h.span
+            .attr("title", "Set on this payment, not by its category")
+            .class(sx(pecuniaUiStyles.badge))
+            .children("Override")
+        : null,
+      overridden
+        ? h.button
+            .attr("type", "button")
+            .attr("title", "Use the category's default again")
+            .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+            .on(
+              "click",
+              FixedCostsMessage.ClickedSpendingOverride({
+                lineId: line.id,
+                spendingOverride: null,
+              })
+            )
+            .children("Reset")
+        : null
+    );
 };
 
 const renderHmrcFact = (h: FixedCostsHtml, hmrc: HmrcClassification) =>
@@ -1581,6 +1723,10 @@ const renderLineDetail = (
           h.dd
             .class(sx(fixedCostsStyles.factValue))
             .children(renderNoteFact(h, model, line)),
+          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Usage"),
+          h.dd
+            .class(sx(fixedCostsStyles.factValue))
+            .children(renderSpendingToggle(h, line, context)),
           h.dt.class(sx(fixedCostsStyles.factLabel)).children("HMRC"),
           h.dd
             .class(sx(fixedCostsStyles.factValue))
@@ -2249,6 +2395,21 @@ export const FixedCostsPage = Html.component({
       },
       ClickedScope: ({ scope }) =>
         $.evolve({ scope }).run(syncFixedCostsSettings({ ...$.model, scope })),
+      ClickedSpendingOverride: ({ lineId, spendingOverride }) =>
+        $.evolve({ feedback: null }).run(
+          SetSpendingOverrideCommand.make({ lineId, spendingOverride }).pipe(
+            Command.match({
+              onFailure: (error) =>
+                FixedCostsMessage.FailedSpendingOverride({
+                  message: error.message,
+                }),
+              onSuccess: () =>
+                FixedCostsMessage.SucceededSpendingOverride({
+                  spendingOverride,
+                }),
+            })
+          )
+        ),
       ClickedVendor: ({ category, vendor }) =>
         $.evolve({
           ...closedEditors,
@@ -2283,6 +2444,8 @@ export const FixedCostsPage = Html.component({
         $.evolve({ feedback: `Could not save the note: ${text}` }),
       FailedResearch: ({ message: text }) => $.evolve({ feedback: text }),
       FailedReview: ({ message: text }) => $.evolve({ feedback: text }),
+      FailedSpendingOverride: ({ message: text }) =>
+        $.evolve({ feedback: text }),
       FailedSubscription: ({ message: text }) =>
         $.evolve({ feedback: `Could not update the subscription: ${text}` }),
       LeftDropTarget: ({ categoryId }) =>
@@ -2420,6 +2583,8 @@ export const FixedCostsPage = Html.component({
         }),
       SucceededReview: () =>
         $.evolve({ feedback: "Payment marked reviewed and saved to D1." }),
+      SucceededSpendingOverride: ({ spendingOverride }) =>
+        $.evolve({ feedback: spendingOverrideFeedbackOf(spendingOverride) }),
       SucceededSubscription: ({ status }) =>
         $.evolve({
           feedback:

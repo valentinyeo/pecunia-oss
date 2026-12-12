@@ -46,6 +46,13 @@ export const FlagResearchRequestSchema = Schema.Struct({
 
 export type FlagResearchRequest = typeof FlagResearchRequestSchema.Type;
 
+export const SpendingOverrideRequestSchema = Schema.Struct({
+  spendingOverride: Schema.NullOr(Schema.Literals(["business", "personal"])),
+  transactionId: Schema.NonEmptyString,
+});
+
+export type SpendingOverrideRequest = typeof SpendingOverrideRequestSchema.Type;
+
 export const ResolveResearchRequestSchema = Schema.Struct({
   merchantUrl: Schema.optional(HttpUrlSchema),
   serviceName: Schema.optional(Schema.String),
@@ -108,6 +115,12 @@ export interface PendingResearchQuery {
 export interface FlagResearchResult {
   readonly ok: true;
   readonly researchStatus: "none" | "requested";
+  readonly transactionId: string;
+}
+
+export interface SpendingOverrideResult {
+  readonly ok: true;
+  readonly spendingOverride: SpendingOverrideRequest["spendingOverride"];
   readonly transactionId: string;
 }
 
@@ -357,6 +370,39 @@ export const flagResearch = (
       researchStatus,
       transactionId: request.transactionId,
     } satisfies FlagResearchResult;
+  });
+
+export const setSpendingOverride = (
+  request: SpendingOverrideRequest
+): Effect.Effect<SpendingOverrideResult, ResearchFailure, SqliteClient> =>
+  Effect.gen(function* setTransactionSpendingOverride() {
+    const sql = yield* SqliteClient;
+    const now = yield* Clock.currentTimeMillis;
+
+    const updated = yield* sql
+      .execute(
+        "UPDATE transactions SET spending_override = ?, updated_at = ? WHERE id = ?",
+        [request.spendingOverride, now, request.transactionId]
+      )
+      .pipe(Effect.mapError(storeUnavailable));
+
+    if (updated.changes === 0) {
+      return yield* missing("TransactionNotFound");
+    }
+
+    if (request.spendingOverride === "personal") {
+      yield* sql
+        .execute("DELETE FROM invoice_needs_human WHERE transaction_id = ?", [
+          request.transactionId,
+        ])
+        .pipe(Effect.mapError(storeUnavailable));
+    }
+
+    return {
+      ok: true,
+      spendingOverride: request.spendingOverride,
+      transactionId: request.transactionId,
+    } satisfies SpendingOverrideResult;
   });
 
 export const listPendingResearch = (

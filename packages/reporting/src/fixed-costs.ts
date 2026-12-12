@@ -283,23 +283,40 @@ const rootKeyOf = (root: Option.Option<Category>): string =>
     onSome: (category) => category.id,
   });
 
+interface BucketGroup {
+  readonly root: Option.Option<Category>;
+  readonly spendBucket: SpendBucket;
+}
+
+const UNCATEGORISED_GROUP: BucketGroup = {
+  root: Option.none(),
+  spendBucket: UNCATEGORISED_BUCKET,
+};
+
+const naturalBucketOf = (root: Option.Option<Category>): SpendBucket =>
+  Option.match(root, {
+    onNone: () => UNCATEGORISED_BUCKET,
+    onSome: (category) => category.spendingType,
+  });
+
 const categoryBucketOf = (
-  root: Option.Option<Category>,
+  group: BucketGroup,
+  key: string,
   flows: readonly Flow[],
   nameOf: VendorNamer
 ): CategoryBucket => {
   const totals = {
-    key: rootKeyOf(root),
+    key,
     minor: minorOfFlows(flows),
+    spendBucket: group.spendBucket,
     transactionCount: flows.length,
     vendors: vendorBucketsOf(flows, nameOf).toSorted(bySpendThenText),
   };
 
-  return Option.match(root, {
+  return Option.match(group.root, {
     onNone: () => ({
       ...totals,
       category: CategoryReferenceSchema.cases.Uncategorised.make({}),
-      spendBucket: UNCATEGORISED_BUCKET,
       text: "Uncategorised",
     }),
     onSome: (category) => ({
@@ -308,7 +325,6 @@ const categoryBucketOf = (
         categoryId: category.id,
         name: category.name,
       }),
-      spendBucket: category.spendingType,
       text: category.name,
     }),
   });
@@ -319,19 +335,27 @@ const bucketsOf = (
   tree: CategoryTree,
   nameOf: VendorNamer
 ): readonly CategoryBucket[] => {
-  const roots = new Map<string, Option.Option<Category>>();
+  const groups = new Map<string, BucketGroup>();
 
-  const groups = groupBy(flows, (flow) => {
+  const flowGroups = groupBy(flows, (flow) => {
     const root = rootOf(tree, flow);
-    const key = rootKeyOf(root);
+    const natural = naturalBucketOf(root);
+    const spendBucket = flow.transaction.spendingOverride ?? natural;
+    const rootKey = rootKeyOf(root);
+    const key = spendBucket === natural ? rootKey : `${rootKey}:${spendBucket}`;
 
-    roots.set(key, root);
+    groups.set(key, { root, spendBucket });
 
     return key;
   });
 
-  return [...groups.entries()].map(([key, rootFlows]) =>
-    categoryBucketOf(roots.get(key) ?? Option.none(), rootFlows, nameOf)
+  return [...flowGroups.entries()].map(([key, groupFlows]) =>
+    categoryBucketOf(
+      groups.get(key) ?? UNCATEGORISED_GROUP,
+      key,
+      groupFlows,
+      nameOf
+    )
   );
 };
 
