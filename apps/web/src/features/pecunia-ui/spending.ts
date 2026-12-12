@@ -1,6 +1,6 @@
-import { Command, Head, UiSchema } from "@effect/ui";
+import { Command, Head, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Predicate, Schema } from "effect";
+import { Predicate, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
@@ -9,6 +9,8 @@ import {
   ReviewBankLineCommand,
 } from "../../client/pecunia-ui/queries.js";
 import {
+  poppedUrlSearches,
+  pushUrlParams,
   readSearchParams,
   replaceUrlParams,
 } from "../../client/pecunia-ui/url-state.js";
@@ -21,10 +23,11 @@ import {
   stackedMonthlyChart,
 } from "./charts.js";
 import { paymentHref } from "./entity-links.js";
+import type { PeriodPreset } from "./period.js";
 import {
   categoryLabelOf,
-  initialPeriodOf,
   periodChoiceOf,
+  periodFromUrlParam,
   PeriodPresetSchema,
   periodToUrlParam,
   reportPeriodPresets,
@@ -55,12 +58,38 @@ const bucketLabelOf = (bucket: string): string => {
   return "Uncategorised";
 };
 
+export interface SpendingUrlState {
+  readonly preset: PeriodPreset;
+  readonly selectedCategoryId: string | null;
+  readonly selectedCategoryName: string | null;
+}
+
+export const spendingStateFromUrl = (
+  params: URLSearchParams
+): SpendingUrlState => {
+  const rawCategory = params.get("category")?.trim() ?? "";
+  const rawCategoryName = params.get("categoryName")?.trim() ?? "";
+  const wanted = periodFromUrlParam(params.get("period"));
+
+  return {
+    preset:
+      reportPeriodPresets.find((option) => option.id === wanted)?.id ??
+      "LastMonth",
+    selectedCategoryId: rawCategory.length > 0 ? rawCategory : null,
+    selectedCategoryName:
+      rawCategory.length > 0 && rawCategoryName.length > 0
+        ? rawCategoryName
+        : null,
+  };
+};
+
 export const SpendingMessage = UiSchema.TaggedEnum({
   ClearedCategory: {},
   ClickedCategory: { categoryId: Schema.String, name: Schema.String },
   ClickedPeriod: { preset: PeriodPresetSchema },
   ClickedReview: { lineId: Schema.String },
   FailedReview: { message: Schema.String },
+  PoppedUrl: { search: Schema.String },
   SucceededReview: {},
 });
 
@@ -101,21 +130,18 @@ export const SpendingPage = Html.component({
   },
 }).make({
   head: () => [Head.title("Spending")],
-  init: () => {
-    const params = readSearchParams();
-    const rawCategory = params.get("category")?.trim() ?? "";
-    const rawCategoryName = params.get("categoryName")?.trim() ?? "";
-
-    return {
-      feedback: null,
-      preset: initialPeriodOf(reportPeriodPresets, "LastMonth"),
-      selectedCategoryId: rawCategory.length > 0 ? rawCategory : null,
-      selectedCategoryName:
-        rawCategory.length > 0 && rawCategoryName.length > 0
-          ? rawCategoryName
-          : null,
-    };
-  },
+  init: () => ({
+    ...spendingStateFromUrl(readSearchParams()),
+    feedback: null,
+  }),
+  subscriptions: () => [
+    Subscription.make(
+      "poppedUrl",
+      poppedUrlSearches().pipe(
+        Stream.map((search) => SpendingMessage.PoppedUrl({ search }))
+      )
+    ),
+  ],
   update: ($, message) =>
     SpendingMessage.match(message, {
       ClearedCategory: () =>
@@ -124,7 +150,7 @@ export const SpendingPage = Html.component({
           selectedCategoryId: null,
           selectedCategoryName: null,
         }).run(
-          replaceUrlParams({
+          pushUrlParams({
             category: null,
             categoryName: null,
           })
@@ -135,7 +161,7 @@ export const SpendingPage = Html.component({
           selectedCategoryId: categoryId,
           selectedCategoryName: name,
         }).run(
-          replaceUrlParams({
+          pushUrlParams({
             category: categoryId,
             categoryName: name,
           })
@@ -158,6 +184,11 @@ export const SpendingPage = Html.component({
           )
         ),
       FailedReview: ({ message: text }) => $.evolve({ feedback: text }),
+      PoppedUrl: ({ search }) =>
+        $.evolve({
+          ...spendingStateFromUrl(new URLSearchParams(search)),
+          feedback: null,
+        }),
       SucceededReview: () =>
         $.evolve({ feedback: "Payment marked reviewed and saved to D1." }),
     }),

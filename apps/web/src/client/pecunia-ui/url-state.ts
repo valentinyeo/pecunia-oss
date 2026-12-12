@@ -1,5 +1,5 @@
 import { Command } from "@effect/ui";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Stream } from "effect";
 
 export type UrlParamUpdates = Readonly<
   Record<string, string | null | undefined>
@@ -44,7 +44,12 @@ export const withUrlParams = (
   return url.href;
 };
 
-export const patchUrlParams = (updates: UrlParamUpdates): boolean => {
+type HistoryWrite = "pushState" | "replaceState";
+
+const writeUrlParams = (
+  updates: UrlParamUpdates,
+  write: HistoryWrite
+): boolean => {
   try {
     if (globalThis.location === undefined || globalThis.history === undefined) {
       return false;
@@ -57,12 +62,30 @@ export const patchUrlParams = (updates: UrlParamUpdates): boolean => {
       return false;
     }
 
-    globalThis.history.replaceState(globalThis.history.state, "", next);
+    globalThis.history[write](globalThis.history.state, "", next);
 
     return true;
   } catch {
     return false;
   }
+};
+
+export const patchUrlParams = (updates: UrlParamUpdates): boolean =>
+  writeUrlParams(updates, "replaceState");
+
+export const pushUrlParamsNow = (updates: UrlParamUpdates): boolean =>
+  writeUrlParams(updates, "pushState");
+
+export const poppedUrlSearches = (): Stream.Stream<string> => {
+  const target = globalThis.window;
+
+  if (target === undefined) {
+    return Stream.empty;
+  }
+
+  return Stream.fromEventListener<PopStateEvent>(target, "popstate").pipe(
+    Stream.map(() => globalThis.location.search)
+  );
 };
 
 const ReplaceUrlParams = Command.make(
@@ -78,6 +101,20 @@ const ReplaceUrlParams = Command.make(
 export const replaceUrlParams = (
   params: Readonly<Record<string, string | null>>
 ) => ReplaceUrlParams.make({ params }).pipe(Command.asNoop);
+
+const PushUrlParams = Command.make(
+  "PushUrlParams",
+  {
+    args: {
+      params: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+    },
+  },
+  ({ params }) => Effect.sync(() => pushUrlParamsNow(params))
+);
+
+export const pushUrlParams = (
+  params: Readonly<Record<string, string | null>>
+) => PushUrlParams.make({ params }).pipe(Command.asNoop);
 
 export const profileSlugOf = (name: string): string =>
   name

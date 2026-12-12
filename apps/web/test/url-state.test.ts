@@ -9,6 +9,7 @@ import {
   patchUrlParams,
   profileParamOf,
   profileSlugOf,
+  pushUrlParamsNow,
   withUrlParams,
 } from "../src/client/pecunia-ui/url-state.js";
 import {
@@ -22,6 +23,7 @@ import {
   periodToUrlParam,
   reportPeriodPresets,
 } from "../src/features/pecunia-ui/period.js";
+import { spendingStateFromUrl } from "../src/features/pecunia-ui/spending.js";
 
 const businessId = "0192f0c1-0001-702d-8484-48490b729601";
 
@@ -32,14 +34,17 @@ const profiles = [
   { id: companyId, name: "Example Ltd" },
 ];
 
-const stubBrowserUrl = (href: string) => {
+const stubBrowserHistory = (href: string) => {
+  const pushState = vi.fn();
   const replaceState = vi.fn();
 
   vi.stubGlobal("location", { href, search: new URL(href).search });
-  vi.stubGlobal("history", { replaceState, state: { seq: 7 } });
+  vi.stubGlobal("history", { pushState, replaceState, state: { seq: 7 } });
 
-  return replaceState;
+  return { pushState, replaceState };
 };
+
+const stubBrowserUrl = (href: string) => stubBrowserHistory(href).replaceState;
 
 const fixedCostsParamsOf = (query: string) =>
   fixedCostsUrlParams(fixedCostsStateFromUrl(new URLSearchParams(query)));
@@ -143,6 +148,22 @@ describe("patching the URL", () => {
   it("does nothing on the server, where there is no location", () => {
     expect(patchUrlParams({ window: "3m" })).toBe(false);
   });
+
+  it("adds a history entry for a drill-in so browser Back returns to the list", () => {
+    const { pushState, replaceState } = stubBrowserHistory(
+      "https://demo.test/app/fixed-costs?window=3m"
+    );
+
+    expect(
+      pushUrlParamsNow({ history: "all-dates", vendor: "Demo Cloud" })
+    ).toBe(true);
+    expect(pushState).toHaveBeenCalledWith(
+      { seq: 7 },
+      "",
+      "https://demo.test/app/fixed-costs?window=3m&history=all-dates&vendor=Demo+Cloud"
+    );
+    expect(replaceState).not.toHaveBeenCalled();
+  });
 });
 
 describe("All expenses in the URL", () => {
@@ -209,6 +230,23 @@ describe("All expenses in the URL", () => {
     });
   });
 
+  it("closes the vendor and keeps the list filters when Back pops the drill-in", () => {
+    const list = "window=3m&scope=recurring&q=cloud&order=largest";
+    const drilled = fixedCostsStateFromUrl(
+      new URLSearchParams(
+        `${list}&category=Software&vendor=Demo+Cloud&history=all-dates`
+      )
+    );
+
+    expect(drilled.selectedVendor).toBe("Demo Cloud");
+    expect(fixedCostsStateFromUrl(new URLSearchParams(list))).toEqual({
+      ...drilled,
+      historyRange: "Timeframe",
+      selectedCategory: null,
+      selectedVendor: null,
+    });
+  });
+
   it("falls back to the window when a custom range runs backwards", () => {
     const state = fixedCostsStateFromUrl(
       new URLSearchParams("from=2025-03-31&to=2025-01-01&window=12m")
@@ -249,5 +287,24 @@ describe("report period in the URL", () => {
 
     expect(initialPeriodOf(allPeriodPresets, "LastMonth")).toBe("Week");
     expect(initialPeriodOf(reportPeriodPresets, "LastMonth")).toBe("LastMonth");
+  });
+});
+
+describe("Spending in the URL", () => {
+  it("closes the category and keeps the period when Back pops the drill-in", () => {
+    const drilled = spendingStateFromUrl(
+      new URLSearchParams("period=year&category=cat-1&categoryName=Software")
+    );
+
+    expect(drilled).toEqual({
+      preset: "Year",
+      selectedCategoryId: "cat-1",
+      selectedCategoryName: "Software",
+    });
+    expect(spendingStateFromUrl(new URLSearchParams("period=year"))).toEqual({
+      preset: "Year",
+      selectedCategoryId: null,
+      selectedCategoryName: null,
+    });
   });
 });

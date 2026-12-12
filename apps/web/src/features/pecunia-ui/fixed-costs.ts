@@ -1,4 +1,4 @@
-import { Command, Head, UiSchema } from "@effect/ui";
+import { Command, Head, Subscription, UiSchema } from "@effect/ui";
 import { Html, HtmlSubscription } from "@effect/ui/html";
 import type {
   BankLine,
@@ -25,7 +25,7 @@ import {
   monthsOfBound,
 } from "@pecunia/reporting";
 import * as stylex from "@stylexjs/stylex";
-import { Match, Option, Predicate, Schema } from "effect";
+import { Match, Option, Predicate, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
@@ -38,6 +38,8 @@ import {
 } from "../../client/pecunia-ui/queries.js";
 import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
 import {
+  poppedUrlSearches,
+  pushUrlParams,
   readSearchParams,
   replaceUrlParams,
 } from "../../client/pecunia-ui/url-state.js";
@@ -226,11 +228,16 @@ interface FixedCostsLinkState extends FixedCostsUrlState {
   readonly selectedLineId: string | null;
 }
 
+const fixedCostsLinkParams = (state: FixedCostsLinkState) => ({
+  ...fixedCostsUrlParams(state),
+  line: state.selectedVendor === null ? null : state.selectedLineId,
+});
+
 const syncFixedCostsUrl = (state: FixedCostsLinkState) =>
-  replaceUrlParams({
-    ...fixedCostsUrlParams(state),
-    line: state.selectedVendor === null ? null : state.selectedLineId,
-  });
+  replaceUrlParams(fixedCostsLinkParams(state));
+
+const pushFixedCostsUrl = (state: FixedCostsLinkState) =>
+  pushUrlParams(fixedCostsLinkParams(state));
 
 type WindowState = Pick<
   FixedCostsUrlState,
@@ -276,6 +283,18 @@ export const fixedCostsStateFromUrl = (
     selectedCategory:
       vendor === null ? null : textParam(params.get("category")),
     selectedVendor: vendor,
+  };
+};
+
+const fixedCostsLinkStateFromUrl = (
+  params: URLSearchParams
+): FixedCostsLinkState => {
+  const state = fixedCostsStateFromUrl(params);
+
+  return {
+    ...state,
+    selectedLineId:
+      state.selectedVendor === null ? null : textParam(params.get("line")),
   };
 };
 
@@ -367,6 +386,7 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   FailedResearch: { message: Schema.String },
   FailedReview: { message: Schema.String },
   LeftDropTarget: { categoryId: Schema.String },
+  PoppedUrl: { search: Schema.String },
   PressedEscape: {},
   RequestedMove: { categoryId: Schema.String, vendor: Schema.String },
   StartedDrag: { vendor: Schema.String },
@@ -1723,25 +1743,24 @@ export const FixedCostsPage = Html.component({
   },
 }).make({
   head: () => [Head.title("All expenses")],
-  init: () => {
-    const params = readSearchParams();
-    const state = fixedCostsStateFromUrl(params);
-
-    return {
-      ...state,
-      dragOver: null,
-      dragVendor: null,
-      feedback: null,
-      justMovedVendor: null,
-      pendingMoves: [],
-      selectedLineId:
-        state.selectedVendor === null ? null : textParam(params.get("line")),
-    };
-  },
+  init: () => ({
+    ...fixedCostsLinkStateFromUrl(readSearchParams()),
+    dragOver: null,
+    dragVendor: null,
+    feedback: null,
+    justMovedVendor: null,
+    pendingMoves: [],
+  }),
   subscriptions: () => [
     HtmlSubscription.shortcuts([
       { key: "Escape", message: FixedCostsMessage.PressedEscape() },
     ]),
+    Subscription.make(
+      "poppedUrl",
+      poppedUrlSearches().pipe(
+        Stream.map((search) => FixedCostsMessage.PoppedUrl({ search }))
+      )
+    ),
   ],
   update: ($, message) =>
     FixedCostsMessage.match(message, {
@@ -1794,7 +1813,7 @@ export const FixedCostsPage = Html.component({
           selectedVendor: null,
         };
 
-        return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));
+        return $.evolve(next).run(pushFixedCostsUrl({ ...$.model, ...next }));
       },
       ClickedHistoryRange: () => {
         const historyRange =
@@ -1865,7 +1884,7 @@ export const FixedCostsPage = Html.component({
           selectedLineId: null,
           selectedVendor: vendor,
         }).run(
-          syncFixedCostsUrl({
+          pushFixedCostsUrl({
             ...$.model,
             historyRange: "AllDates",
             selectedCategory: category,
@@ -1892,6 +1911,11 @@ export const FixedCostsPage = Html.component({
         $.model.dragOver === categoryId
           ? $.evolve({ dragOver: null })
           : $.model,
+      PoppedUrl: ({ search }) =>
+        $.evolve({
+          ...fixedCostsLinkStateFromUrl(new URLSearchParams(search)),
+          feedback: null,
+        }),
       PressedEscape: () => {
         if ($.model.selectedVendor === null) {
           return $.model;
@@ -1904,7 +1928,7 @@ export const FixedCostsPage = Html.component({
           selectedVendor: null,
         };
 
-        return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));
+        return $.evolve(next).run(pushFixedCostsUrl({ ...$.model, ...next }));
       },
       RequestedMove: ({ categoryId, vendor }) => {
         const studio = AsyncResult.isSuccess($.queries.studio)
