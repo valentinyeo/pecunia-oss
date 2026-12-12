@@ -8,7 +8,10 @@ import {
   ReadSpendingQuery,
   ReviewBankLineCommand,
 } from "../../client/pecunia-ui/queries.js";
-import { replaceUrlParams } from "../../client/pecunia-ui/url-state.js";
+import {
+  readSearchParams,
+  replaceUrlParams,
+} from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import {
@@ -97,12 +100,21 @@ export const SpendingPage = Html.component({
   },
 }).make({
   head: () => [Head.title("Spending")],
-  init: () => ({
-    feedback: null,
-    preset: initialPeriodOf(reportPeriodPresets, "LastMonth"),
-    selectedCategoryId: null,
-    selectedCategoryName: null,
-  }),
+  init: () => {
+    const params = readSearchParams();
+    const rawCategory = params.get("category")?.trim() ?? "";
+    const rawCategoryName = params.get("categoryName")?.trim() ?? "";
+
+    return {
+      feedback: null,
+      preset: initialPeriodOf(reportPeriodPresets, "LastMonth"),
+      selectedCategoryId: rawCategory.length > 0 ? rawCategory : null,
+      selectedCategoryName:
+        rawCategory.length > 0 && rawCategoryName.length > 0
+          ? rawCategoryName
+          : null,
+    };
+  },
   update: ($, message) =>
     SpendingMessage.match(message, {
       ClearedCategory: () =>
@@ -110,13 +122,23 @@ export const SpendingPage = Html.component({
           feedback: null,
           selectedCategoryId: null,
           selectedCategoryName: null,
-        }),
+        }).run(
+          replaceUrlParams({
+            category: null,
+            categoryName: null,
+          })
+        ),
       ClickedCategory: ({ categoryId, name }) =>
         $.evolve({
           feedback: null,
           selectedCategoryId: categoryId,
           selectedCategoryName: name,
-        }),
+        }).run(
+          replaceUrlParams({
+            category: categoryId,
+            categoryName: name,
+          })
+        ),
       ClickedPeriod: ({ preset }) =>
         $.evolve({ feedback: null, preset }).run(
           replaceUrlParams({ period: periodToUrlParam(preset) })
