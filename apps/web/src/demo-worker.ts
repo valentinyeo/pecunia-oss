@@ -180,6 +180,21 @@ export default {
       );
     }
 
+    if (
+      url.pathname === "/app/subscriptions/upsert" &&
+      request.method === "POST"
+    ) {
+      return Response.json(
+        {
+          action: "updated",
+          ok: true,
+          payeeId: "payee-demo",
+          subscriptionId: "subscription-demo",
+        },
+        { status: 200 }
+      );
+    }
+
     const invoiceFileId = invoiceFileIdFrom(url.pathname);
 
     if (invoiceFileId !== null && request.method === "GET") {

@@ -368,6 +368,19 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           yield* waitForIdle(() => play.root.pending());
           yield* play.expect(Locator.text("Payment history")).toExist();
           yield* play.expect(Locator.text("€52.00")).toExist();
+          yield* play.expect(Locator.text("HMRC")).toExist();
+          yield* play
+            .expect(HtmlLocator.role("group", { name: "Subscription" }))
+            .toExist();
+
+          yield* play.click(HtmlLocator.role("button", { name: "Edit note" }));
+          yield* play
+            .expect(HtmlLocator.label("Payment note"))
+            .toHaveAttribute("type", "text");
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Cancel note edit" })
+          );
+          yield* play.expect(HtmlLocator.label("Payment note")).toBeAbsent();
 
           yield* play.click(
             HtmlLocator.role("button", { name: "Back to All expenses" })

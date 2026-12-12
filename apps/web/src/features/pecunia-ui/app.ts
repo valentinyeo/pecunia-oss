@@ -45,6 +45,7 @@ import { AliasesPage } from "./aliases.js";
 import { CategoriesPage } from "./categories.js";
 import { DashboardPage } from "./dashboard.js";
 import { FixedCostsPage } from "./fixed-costs.js";
+import { hmrcProfileKindOf } from "./hmrc.js";
 import { IncomePage } from "./income.js";
 import { InvestmentsPage } from "./investments.js";
 import { InvoicesPage } from "./invoices.js";
@@ -616,6 +617,10 @@ export const PecuniaApp = Html.component({
 
     const scopeProfileIds = scopeProfileIdsOf(setup, activeProfileId);
 
+    const profileKind = hmrcProfileKindOf(
+      setup?.profiles.find((profile) => profile.id === activeProfileId)
+    );
+
     const collapsed =
       model.sidebarCollapsed ??
       (AsyncResult.isSuccess(h.queries.savedSidebar) &&
@@ -635,7 +640,7 @@ export const PecuniaApp = Html.component({
       Categories: () =>
         CategoriesPage(h, {
           key: `categories:${activeProfileId}`,
-          props: { profileId: activeProfileId },
+          props: { profileId: activeProfileId, profileKind },
         }),
       Dashboard: () =>
         DashboardPage(h, {
@@ -648,7 +653,7 @@ export const PecuniaApp = Html.component({
       FixedCosts: () =>
         FixedCostsPage(h, {
           key: `fixed-costs:${activeProfileId}`,
-          props: { profileId: activeProfileId },
+          props: { profileId: activeProfileId, profileKind },
         }),
       Income: () =>
         IncomePage(h, {

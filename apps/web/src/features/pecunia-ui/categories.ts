@@ -22,6 +22,7 @@ import {
   categoryOverviewHref,
   categoryReferenceHref,
 } from "./entity-links.js";
+import { hmrcClassificationOf } from "./hmrc.js";
 import { initialPeriodOf, periodToUrlParam } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 
@@ -88,7 +89,28 @@ export const CategoriesMessage = UiSchema.TaggedEnum({
 
 type CategoriesHtml = Html.H<typeof CategoriesMessage.Type>;
 
-const categoryRow = (h: CategoriesHtml, category: CategoryItem) =>
+const renderHmrcHint = (
+  h: CategoriesHtml,
+  category: CategoryItem,
+  profileKind: string | null
+) => {
+  const hmrc = hmrcClassificationOf({
+    categoryName: category.name,
+    profileKind,
+    spendingType: category.spendingType,
+  });
+
+  return h.p
+    .attr("title", `${hmrc.allowability}: ${hmrc.note}`)
+    .class(sx(pecuniaUiStyles.muted))
+    .children(`HMRC: ${hmrc.box}`);
+};
+
+const categoryRow = (
+  h: CategoriesHtml,
+  category: CategoryItem,
+  profileKind: string | null
+) =>
   h.tr.key(category.id).children(
     h.td
       .class(sx(pecuniaUiStyles.tableCell))
@@ -96,7 +118,8 @@ const categoryRow = (h: CategoriesHtml, category: CategoryItem) =>
         h.a
           .attr("href", categoryOverviewHref(category.id, category.name))
           .class(sx(pecuniaUiStyles.linkButton, styles.focus))
-          .children(category.name)
+          .children(category.name),
+        renderHmrcHint(h, category, profileKind)
       ),
     h.td.class(sx(pecuniaUiStyles.tableCell)).children(category.spendingType),
     h.td.class(sx(pecuniaUiStyles.tableCell)).children(
@@ -124,7 +147,10 @@ export const CategoriesPage = Html.component({
     spendingType: SpendingTypeSchema,
   }),
   name: "CategoriesPage",
-  props: Schema.Struct({ profileId: Schema.String }),
+  props: Schema.Struct({
+    profileId: Schema.String,
+    profileKind: Schema.NullOr(Schema.String),
+  }),
   queries: {
     categories: {
       args: ({ model, props }) =>
@@ -484,7 +510,7 @@ export const CategoriesPage = Html.component({
                   ),
                   h.tbody.children(
                     studio.categories.map((category) =>
-                      categoryRow(h, category)
+                      categoryRow(h, category, h.props.profileKind)
                     )
                   )
                 )

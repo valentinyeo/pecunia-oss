@@ -24,6 +24,7 @@ import {
   UNKNOWN_VENDOR,
   monthsOfBound,
 } from "@pecunia/reporting";
+import type { SubscriptionView } from "@pecunia/subscriptions";
 import * as stylex from "@stylexjs/stylex";
 import { Match, Option, Predicate, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -32,13 +33,23 @@ import {
   readStoredFixedCostsPrefs,
   saveFixedCostsSettings,
 } from "../../client/pecunia-ui/fixed-costs-prefs.js";
+import type {
+  SubscriptionFilterName,
+  UpsertSubscriptionArgs,
+} from "../../client/pecunia-ui/queries.js";
 import {
+  EditBankLineNoteCommand,
   FlagResearchCommand,
+  ListSubscriptionsQuery,
   ListVendorHistoryQuery,
   ReadFixedCostsQuery,
   ReadStudioQuery,
+  ReadTodayQuery,
   ReassignVendorCategoryCommand,
   ReviewBankLineCommand,
+  UpsertSubscriptionArgsSchema,
+  UpsertSubscriptionCommand,
+  UpsertSubscriptionStatusSchema,
 } from "../../client/pecunia-ui/queries.js";
 import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
 import {
@@ -51,6 +62,8 @@ import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecunia } from "../pecunia/tokens.stylex.js";
 import { categoryOverviewHref } from "./entity-links.js";
+import type { HmrcClassification } from "./hmrc.js";
+import { hmrcClassificationOf } from "./hmrc.js";
 import {
   invoiceFileHref,
   invoiceHrefForLine,
@@ -102,6 +115,8 @@ const COMPACT_SHARE_BASIS_POINTS = 600;
 const VENDOR_DRAG_TYPE = "application/x-pecunia-vendor";
 
 const SOURCE_DRAG_TYPE = "application/x-pecunia-category";
+
+const ALL_SUBSCRIPTIONS: typeof SubscriptionFilterName.Type = "All";
 
 const ScopeSchema = Schema.Literals([
   "All",
@@ -425,6 +440,7 @@ const PendingVendorMoveSchema = Schema.Struct({
 type PendingVendorMove = typeof PendingVendorMoveSchema.Type;
 
 const FixedCostsModelSchema = Schema.Struct({
+  cancelEndDate: Schema.NullOr(Schema.String),
   customFrom: Schema.String,
   customTo: Schema.String,
   dragOver: Schema.NullOr(Schema.String),
@@ -432,6 +448,8 @@ const FixedCostsModelSchema = Schema.Struct({
   feedback: Schema.NullOr(Schema.String),
   historyRange: HistoryRangeSchema,
   justMovedVendor: Schema.NullOr(Schema.String),
+  noteDraft: Schema.String,
+  noteLineId: Schema.NullOr(Schema.String),
   pendingMoves: Schema.Array(PendingVendorMoveSchema),
   preset: Schema.NullOr(TimeframeSchema),
   scale: ScaleSchema,
@@ -446,12 +464,18 @@ const FixedCostsModelSchema = Schema.Struct({
 type FixedCostsModel = typeof FixedCostsModelSchema.Type;
 
 export const FixedCostsMessage = UiSchema.TaggedEnum({
+  ChangedCancelEndDate: { value: Schema.String },
   ChangedFrom: { value: Schema.String },
+  ChangedNoteDraft: { value: Schema.String },
   ChangedSearch: { value: Schema.String },
   ChangedTo: { value: Schema.String },
   ClickedBack: {},
+  ClickedCancelNote: {},
+  ClickedEditNote: { lineId: Schema.String, note: Schema.String },
   ClickedHistoryRange: {},
+  ClickedKeepSubscription: {},
   ClickedLine: { lineId: Schema.String },
+  ClickedMarkCancelled: {},
   ClickedPreset: { preset: TimeframeSchema },
   ClickedResearch: { flag: Schema.Boolean, lineId: Schema.String },
   ClickedReview: { lineId: Schema.String },
@@ -465,21 +489,33 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
     message: Schema.String,
     vendor: Schema.String,
   },
+  FailedNote: { message: Schema.String },
   FailedResearch: { message: Schema.String },
   FailedReview: { message: Schema.String },
+  FailedSubscription: { message: Schema.String },
   LeftDropTarget: { categoryId: Schema.String },
   PoppedUrl: { prefs: Schema.NullOr(Schema.String), search: Schema.String },
   PressedEscape: {},
   RequestedMove: { categoryId: Schema.String, vendor: Schema.String },
+  RequestedSubscription: { args: UpsertSubscriptionArgsSchema },
   StartedDrag: { vendor: Schema.String },
+  SubmittedNote: {},
   SucceededMove: {
     categoryName: Schema.String,
     movedCount: Schema.Number,
     vendor: Schema.String,
   },
+  SucceededNote: {},
   SucceededResearch: { flag: Schema.Boolean },
   SucceededReview: {},
+  SucceededSubscription: { status: UpsertSubscriptionStatusSchema },
 });
+
+const closedEditors = {
+  cancelEndDate: null,
+  noteDraft: "",
+  noteLineId: null,
+};
 
 type FixedCostsHtml = Html.H<typeof FixedCostsMessage.Type>;
 
@@ -1236,16 +1272,259 @@ const renderInvoiceAction = (
     .children("Upload / resolve on Invoices");
 };
 
+interface DetailContext {
+  readonly categories: readonly CategoryItem[];
+  readonly profileId: string;
+  readonly profileKind: string | null;
+  readonly subscriptions: readonly SubscriptionView[] | null;
+}
+
+type SubscriptionStatus = UpsertSubscriptionArgs["status"];
+
+const hmrcOfLine = (
+  line: BankLine,
+  model: FixedCostsModel,
+  context: DetailContext
+): HmrcClassification => {
+  const categoryId = Option.getOrNull(line.category);
+
+  const category = context.categories.find((item) => item.id === categoryId);
+
+  return hmrcClassificationOf({
+    categoryName: category?.name ?? model.selectedCategory,
+    profileKind: context.profileKind,
+    spendingType: category?.spendingType ?? null,
+  });
+};
+
+const renderHmrcFact = (h: FixedCostsHtml, hmrc: HmrcClassification) =>
+  h.span
+    .attr("title", hmrc.note)
+    .class(sx(pecuniaUiStyles.actionRow))
+    .children(
+      h.span.class(sx(pecuniaUiStyles.badge)).children(hmrc.allowability),
+      hmrc.box
+    );
+
+const renderNoteForm = (h: FixedCostsHtml, draft: string) =>
+  h.form
+    .class(sx(pecuniaUiStyles.actionRow))
+    .on("submit", FixedCostsMessage.SubmittedNote())
+    .children(
+      h.input
+        .attr("aria-label", "Payment note")
+        .attr("type", "text")
+        .class(sx(pecuniaUiStyles.input, styles.focus))
+        .value(draft)
+        .on("input", ({ value }) =>
+          FixedCostsMessage.ChangedNoteDraft({ value })
+        ),
+      h.button
+        .attr("type", "submit")
+        .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary))
+        .children("Save note"),
+      h.button
+        .attr("aria-label", "Cancel note edit")
+        .attr("type", "button")
+        .class(sx(pecuniaUiStyles.button, styles.focus))
+        .on("click", FixedCostsMessage.ClickedCancelNote())
+        .children("Cancel")
+    );
+
+const renderNoteFact = (
+  h: FixedCostsHtml,
+  model: FixedCostsModel,
+  line: BankLine
+) =>
+  model.noteLineId === line.id
+    ? renderNoteForm(h, model.noteDraft)
+    : h.span
+        .class(sx(pecuniaUiStyles.actionRow))
+        .children(
+          line.note.length > 0 ? line.note : "—",
+          h.button
+            .attr("type", "button")
+            .class(sx(pecuniaUiStyles.button, styles.focus))
+            .on(
+              "click",
+              FixedCostsMessage.ClickedEditNote({
+                lineId: line.id,
+                note: line.note,
+              })
+            )
+            .children("Edit note")
+        );
+
+const matchedSubscriptionOf = (
+  subscriptions: readonly SubscriptionView[],
+  names: readonly string[]
+): SubscriptionView | undefined =>
+  subscriptions.find((subscription) =>
+    names.some((name) => isSameVendor(subscription.payeeName, name))
+  );
+
+const upsertArgsOf = (input: {
+  readonly line: BankLine;
+  readonly matched: boolean;
+  readonly notes: string | undefined;
+  readonly payeeName: string;
+  readonly profileId: string;
+  readonly status: SubscriptionStatus;
+}): UpsertSubscriptionArgs => ({
+  baseCurrency: input.line.baseAmount.currency,
+  categoryId: input.matched
+    ? undefined
+    : Option.getOrUndefined(input.line.category),
+  lastChargedOn: input.matched ? undefined : input.line.valueDate,
+  notes: input.notes,
+  payeeName: input.payeeName,
+  profileId: input.profileId,
+  status: input.status,
+  typicalBaseMinor: Math.abs(input.line.baseAmount.minor),
+  typicalCurrency: input.line.amount.currency,
+  typicalMinor: Math.abs(input.line.amount.minor),
+});
+
+const subscriptionButton = (
+  h: FixedCostsHtml,
+  label: string,
+  message: typeof FixedCostsMessage.Type
+) =>
+  h.button
+    .attr("type", "button")
+    .class(sx(pecuniaUiStyles.button, styles.focus))
+    .on("click", message)
+    .children(label);
+
+const subscriptionBadge = (h: FixedCostsHtml, label: string) =>
+  h.span.class(sx(pecuniaUiStyles.badge)).children(label);
+
+const renderCancelStrip = (
+  h: FixedCostsHtml,
+  endDate: string,
+  cancel: (notes: string | undefined) => UpsertSubscriptionArgs
+) =>
+  h.form
+    .class(sx(pecuniaUiStyles.actionRow))
+    .on(
+      "submit",
+      FixedCostsMessage.RequestedSubscription({
+        args: cancel(endDate.length === 0 ? undefined : `Ended ${endDate}`),
+      })
+    )
+    .children(
+      renderDateField(h, "End date", {
+        onChange: (value) => FixedCostsMessage.ChangedCancelEndDate({ value }),
+        value: endDate,
+      }),
+      h.button
+        .attr("type", "submit")
+        .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.buttonPrimary))
+        .children("Confirm cancel"),
+      subscriptionButton(
+        h,
+        "Keep subscription",
+        FixedCostsMessage.ClickedKeepSubscription()
+      )
+    );
+
+const isActiveSubscription = (subscription: SubscriptionView): boolean =>
+  Predicate.isTagged(subscription.status, "Detected") ||
+  Predicate.isTagged(subscription.status, "Confirmed");
+
+const renderSubscriptionControl = (
+  h: FixedCostsHtml,
+  model: FixedCostsModel,
+  input: {
+    readonly context: DetailContext;
+    readonly displayName: string;
+    readonly line: BankLine;
+  }
+) => {
+  const { context, line } = input;
+  const vendor = model.selectedVendor;
+
+  if (
+    context.subscriptions === null ||
+    vendor === null ||
+    vendor === UNKNOWN_VENDOR ||
+    line.amount.minor === 0 ||
+    line.baseAmount.minor === 0
+  ) {
+    return null;
+  }
+
+  const matched = matchedSubscriptionOf(context.subscriptions, [
+    vendor,
+    input.displayName,
+    line.payeeName ?? vendor,
+  ]);
+
+  const argsFor = (status: SubscriptionStatus, notes: string | undefined) =>
+    upsertArgsOf({
+      line,
+      matched: matched !== undefined,
+      notes,
+      payeeName: matched?.payeeName ?? line.payeeName ?? vendor,
+      profileId: context.profileId,
+      status,
+    });
+
+  const request = (status: SubscriptionStatus) =>
+    FixedCostsMessage.RequestedSubscription({
+      args: argsFor(status, undefined),
+    });
+
+  const group = h.div
+    .attr("aria-label", "Subscription")
+    .attr("role", "group")
+    .class(sx(pecuniaUiStyles.actionRow));
+
+  if (matched !== undefined && isActiveSubscription(matched)) {
+    return group.children(
+      subscriptionBadge(h, "Active subscription"),
+      model.cancelEndDate === null
+        ? subscriptionButton(
+            h,
+            "Mark cancelled",
+            FixedCostsMessage.ClickedMarkCancelled()
+          )
+        : renderCancelStrip(h, model.cancelEndDate, (notes) =>
+            argsFor("cancelled", notes)
+          )
+    );
+  }
+
+  if (
+    matched !== undefined &&
+    Predicate.isTagged(matched.status, "Cancelled")
+  ) {
+    return group.children(
+      subscriptionBadge(h, "Cancelled subscription"),
+      subscriptionButton(h, "Restore subscription", request("confirmed"))
+    );
+  }
+
+  return group.children(
+    h.span
+      .class(sx(pecuniaUiStyles.muted))
+      .children("Not tracked as a subscription"),
+    subscriptionButton(h, "Mark as subscription", request("confirmed")),
+    subscriptionButton(h, "Mark cancelled", request("cancelled"))
+  );
+};
+
 const renderLineDetail = (
   h: FixedCostsHtml,
   model: FixedCostsModel,
   detail: {
+    readonly context: DetailContext;
     readonly line: BankLine | undefined;
     readonly recurring: boolean;
     readonly targets: readonly CategoryItem[];
   }
 ) => {
-  const { line, recurring, targets } = detail;
+  const { context, line, recurring, targets } = detail;
 
   const moveField =
     model.selectedVendor === null || model.selectedVendor === UNKNOWN_VENDOR
@@ -1301,7 +1580,11 @@ const renderLineDetail = (
           h.dt.class(sx(fixedCostsStyles.factLabel)).children("Note"),
           h.dd
             .class(sx(fixedCostsStyles.factValue))
-            .children(line.note.length > 0 ? line.note : "—"),
+            .children(renderNoteFact(h, model, line)),
+          h.dt.class(sx(fixedCostsStyles.factLabel)).children("HMRC"),
+          h.dd
+            .class(sx(fixedCostsStyles.factValue))
+            .children(renderHmrcFact(h, hmrcOfLine(line, model, context))),
           h.dt.class(sx(fixedCostsStyles.factLabel)).children("Status"),
           h.dd.class(sx(fixedCostsStyles.factValue)).children(line.status),
           line.invoiceStatus === undefined
@@ -1393,6 +1676,11 @@ const renderLineDetail = (
           )
           .children(queued ? "Queued for research" : "Flag for research")
       ),
+      renderSubscriptionControl(h, model, {
+        context,
+        displayName: display.name,
+        line,
+      }),
       moveField
     );
 };
@@ -1601,6 +1889,7 @@ const renderHistory = (
   h: FixedCostsHtml,
   model: FixedCostsModel,
   input: {
+    readonly context: DetailContext;
     readonly lines: readonly BankLine[];
     readonly report: FixedCostsReport | null;
     readonly targets: readonly CategoryItem[];
@@ -1622,6 +1911,7 @@ const renderHistory = (
 
   return h.div.class(sx(fixedCostsStyles.detail)).children(
     renderLineDetail(h, model, {
+      context: input.context,
       line: selected,
       recurring: isRecurringVendor(model, input.report),
       targets: input.targets,
@@ -1763,6 +2053,7 @@ export const FixedCostsPage = Html.component({
   name: "FixedCostsPage",
   props: Schema.Struct({
     profileId: Schema.String,
+    profileKind: Schema.NullOr(Schema.String),
   }),
   queries: {
     history: {
@@ -1789,6 +2080,17 @@ export const FixedCostsPage = Html.component({
           : { profileId: props.profileId },
       query: ReadStudioQuery,
     },
+    subscriptions: {
+      args: ({ model, props }) =>
+        props.profileId.length === 0 || model.selectedVendor === null
+          ? undefined
+          : { filter: ALL_SUBSCRIPTIONS, profileId: props.profileId },
+      query: ListSubscriptionsQuery,
+    },
+    today: {
+      args: () => ({}),
+      query: ReadTodayQuery,
+    },
   },
 }).make({
   head: () => [Head.title("All expenses")],
@@ -1797,6 +2099,7 @@ export const FixedCostsPage = Html.component({
       readSearchParams(),
       fixedCostsPrefsOf(readStoredFixedCostsPrefs())
     ),
+    ...closedEditors,
     dragOver: null,
     dragVendor: null,
     feedback: null,
@@ -1821,6 +2124,7 @@ export const FixedCostsPage = Html.component({
   ],
   update: ($, message) =>
     FixedCostsMessage.match(message, {
+      ChangedCancelEndDate: ({ value }) => $.evolve({ cancelEndDate: value }),
       ChangedFrom: ({ value }) => {
         const report = AsyncResult.isSuccess($.queries.report)
           ? $.queries.report.value
@@ -1839,6 +2143,7 @@ export const FixedCostsPage = Html.component({
           syncFixedCostsSettings({ ...$.model, ...next })
         );
       },
+      ChangedNoteDraft: ({ value }) => $.evolve({ noteDraft: value }),
       ChangedSearch: ({ value }) =>
         $.evolve({ search: value }).run(
           syncFixedCostsUrl({ ...$.model, search: value })
@@ -1868,6 +2173,7 @@ export const FixedCostsPage = Html.component({
       },
       ClickedBack: () => {
         const next = {
+          ...closedEditors,
           feedback: null,
           selectedCategory: null,
           selectedLineId: null,
@@ -1876,6 +2182,9 @@ export const FixedCostsPage = Html.component({
 
         return $.evolve(next).run(pushFixedCostsUrl({ ...$.model, ...next }));
       },
+      ClickedCancelNote: () => $.evolve({ noteDraft: "", noteLineId: null }),
+      ClickedEditNote: ({ lineId, note }) =>
+        $.evolve({ feedback: null, noteDraft: note, noteLineId: lineId }),
       ClickedHistoryRange: () => {
         const historyRange =
           $.model.historyRange === "AllDates" ? "Timeframe" : "AllDates";
@@ -1884,10 +2193,18 @@ export const FixedCostsPage = Html.component({
           syncFixedCostsUrl({ ...$.model, historyRange })
         );
       },
+      ClickedKeepSubscription: () => $.evolve({ cancelEndDate: null }),
       ClickedLine: ({ lineId }) =>
-        $.evolve({ selectedLineId: lineId }).run(
+        $.evolve({ ...closedEditors, selectedLineId: lineId }).run(
           syncFixedCostsUrl({ ...$.model, selectedLineId: lineId })
         ),
+      ClickedMarkCancelled: () =>
+        $.evolve({
+          cancelEndDate: AsyncResult.isSuccess($.queries.today)
+            ? $.queries.today.value
+            : "",
+          feedback: null,
+        }),
       ClickedPreset: ({ preset }) => {
         const next = {
           customFrom: "",
@@ -1934,6 +2251,7 @@ export const FixedCostsPage = Html.component({
         $.evolve({ scope }).run(syncFixedCostsSettings({ ...$.model, scope })),
       ClickedVendor: ({ category, vendor }) =>
         $.evolve({
+          ...closedEditors,
           feedback: null,
           historyRange: "AllDates",
           selectedCategory: category,
@@ -1961,8 +2279,12 @@ export const FixedCostsPage = Html.component({
               move.categoryId !== categoryId
           ),
         }),
+      FailedNote: ({ message: text }) =>
+        $.evolve({ feedback: `Could not save the note: ${text}` }),
       FailedResearch: ({ message: text }) => $.evolve({ feedback: text }),
       FailedReview: ({ message: text }) => $.evolve({ feedback: text }),
+      FailedSubscription: ({ message: text }) =>
+        $.evolve({ feedback: `Could not update the subscription: ${text}` }),
       LeftDropTarget: ({ categoryId }) =>
         $.model.dragOver === categoryId
           ? $.evolve({ dragOver: null })
@@ -1973,6 +2295,7 @@ export const FixedCostsPage = Html.component({
             new URLSearchParams(search),
             fixedCostsPrefsOf(prefs)
           ),
+          ...closedEditors,
           feedback: null,
         }),
       PressedEscape: () => {
@@ -1981,6 +2304,7 @@ export const FixedCostsPage = Html.component({
         }
 
         const next = {
+          ...closedEditors,
           feedback: null,
           selectedCategory: null,
           selectedLineId: null,
@@ -2041,8 +2365,44 @@ export const FixedCostsPage = Html.component({
           )
         );
       },
+      RequestedSubscription: ({ args }) =>
+        $.evolve({ cancelEndDate: null, feedback: null }).run(
+          UpsertSubscriptionCommand.make(args).pipe(
+            Command.match({
+              onFailure: (error) =>
+                FixedCostsMessage.FailedSubscription({
+                  message: error.message,
+                }),
+              onSuccess: () =>
+                FixedCostsMessage.SucceededSubscription({
+                  status: args.status,
+                }),
+            })
+          )
+        ),
       StartedDrag: ({ vendor }) =>
         $.evolve({ dragVendor: vendor, justMovedVendor: null }),
+      SubmittedNote: () => {
+        const lineId = $.model.noteLineId;
+
+        if (lineId === null) {
+          return $.model;
+        }
+
+        return $.evolve({ ...closedEditors, feedback: null }).run(
+          EditBankLineNoteCommand.make({
+            lineId,
+            note: $.model.noteDraft,
+            profileId: $.props.profileId,
+          }).pipe(
+            Command.match({
+              onFailure: (error) =>
+                FixedCostsMessage.FailedNote({ message: error.message }),
+              onSuccess: () => FixedCostsMessage.SucceededNote(),
+            })
+          )
+        );
+      },
       SucceededMove: ({ categoryName, movedCount, vendor }) =>
         $.evolve({
           feedback: `Moved ${vendor} (${movedCount} transactions) to ${categoryName} and saved rule for future payments.`,
@@ -2051,6 +2411,7 @@ export const FixedCostsPage = Html.component({
               ? categoryName
               : $.model.selectedCategory,
         }),
+      SucceededNote: () => $.evolve({ feedback: "Note saved to D1." }),
       SucceededResearch: ({ flag }) =>
         $.evolve({
           feedback: flag
@@ -2059,15 +2420,33 @@ export const FixedCostsPage = Html.component({
         }),
       SucceededReview: () =>
         $.evolve({ feedback: "Payment marked reviewed and saved to D1." }),
+      SucceededSubscription: ({ status }) =>
+        $.evolve({
+          feedback:
+            status === "cancelled"
+              ? "Subscription marked cancelled."
+              : "Subscription marked active.",
+        }),
     }),
   view: (h, model) => {
     const report = AsyncResult.isSuccess(h.queries.report)
       ? applyPendingMoves(h.queries.report.value, model.pendingMoves)
       : null;
 
-    const targets = moveTargetsOf(
-      AsyncResult.isSuccess(h.queries.studio) ? h.queries.studio.value : null
-    );
+    const studio = AsyncResult.isSuccess(h.queries.studio)
+      ? h.queries.studio.value
+      : null;
+
+    const targets = moveTargetsOf(studio);
+
+    const context: DetailContext = {
+      categories: studio === null ? [] : studio.categories,
+      profileId: h.props.profileId,
+      profileKind: h.props.profileKind,
+      subscriptions: AsyncResult.isSuccess(h.queries.subscriptions)
+        ? h.queries.subscriptions.value.subscriptions
+        : null,
+    };
 
     return h.section
       .attr("aria-label", "All expenses")
@@ -2120,6 +2499,7 @@ export const FixedCostsPage = Html.component({
                     .children("Loading payment history…"),
                 onSuccess: ({ value }) =>
                   renderHistory(h, model, {
+                    context,
                     lines: value.lines,
                     report,
                     targets,

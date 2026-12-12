@@ -2509,6 +2509,88 @@ export class FlagResearchCommand extends Command.Service<FlagResearchCommand>()(
   );
 }
 
+export const UpsertSubscriptionStatusSchema = Schema.Literals([
+  "cancelled",
+  "confirmed",
+]);
+
+export const UpsertSubscriptionArgsSchema = Schema.Struct({
+  baseCurrency: Schema.String,
+  categoryId: Schema.optional(Schema.String),
+  lastChargedOn: Schema.optional(Schema.String),
+  notes: Schema.optional(Schema.String),
+  payeeName: Schema.String,
+  profileId: Schema.String,
+  status: UpsertSubscriptionStatusSchema,
+  typicalBaseMinor: Schema.Int,
+  typicalCurrency: Schema.String,
+  typicalMinor: Schema.Int,
+});
+
+export type UpsertSubscriptionArgs = typeof UpsertSubscriptionArgsSchema.Type;
+
+export const UpsertSubscriptionResponseSchema = Schema.Struct({
+  action: Schema.Literals(["created", "updated"]),
+  ok: Schema.Boolean,
+  payeeId: Schema.String,
+  subscriptionId: Schema.String,
+});
+
+const subscriptionUpsertWrites: readonly QueryTagName[] = [
+  "Subscriptions",
+  "Categories",
+  "BankLines",
+];
+
+export class UpsertSubscriptionCommand extends Command.Service<UpsertSubscriptionCommand>()(
+  "pecunia/UpsertSubscription",
+  {
+    args: UpsertSubscriptionArgsSchema.fields,
+    error: PecuniaUiError,
+    invalidates: () => tagsOf(subscriptionUpsertWrites),
+    mode: "queue",
+    success: UpsertSubscriptionResponseSchema,
+  }
+) {
+  static readonly layer = this.toLayer((args) =>
+    Effect.gen(function* runUpsertSubscription() {
+      const response = yield* Effect.tryPromise({
+        catch: () => ({
+          message:
+            "Could not reach /app/subscriptions/upsert. Reload and try again.",
+        }),
+        try: () =>
+          // @effect-diagnostics-next-line globalFetchInEffect:off -- browser subscription upsert posts directly to the same-origin Worker endpoint.
+          globalThis.fetch("/app/subscriptions/upsert", {
+            body: JSON.stringify(args),
+            headers: { "Content-Type": "application/json" },
+            method: "POST",
+          }),
+      });
+
+      const text = yield* Effect.tryPromise({
+        catch: () => ({
+          message: "Could not read the subscription update response.",
+        }),
+        try: () => response.text(),
+      });
+
+      if (!response.ok) {
+        return yield* Effect.fail({
+          message:
+            text.length > 0
+              ? `Subscription update failed (${response.status}): ${text}`
+              : `Subscription update failed with HTTP ${response.status}.`,
+        });
+      }
+
+      return yield* Schema.decodeEffect(
+        Schema.fromJsonString(UpsertSubscriptionResponseSchema)
+      )(text).pipe(Effect.mapError(toUiError));
+    }).pipe(afterWrite(subscriptionUpsertWrites))
+  );
+}
+
 export const pecuniaQueryLayer = Layer.mergeAll(
   ReadSetupQuery.layer,
   ReadTodayQuery.layer,
@@ -2561,6 +2643,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   SetArchivePlaceCommand.layer,
   SyncDriveArchiveCommand.layer,
   FlagResearchCommand.layer,
+  UpsertSubscriptionCommand.layer,
   UploadInvoiceFileCommand.layer
 );
 
@@ -2616,5 +2699,6 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   SetArchivePlaceCommand.toLayer(() => Effect.never),
   SyncDriveArchiveCommand.toLayer(() => Effect.never),
   FlagResearchCommand.toLayer(() => Effect.never),
+  UpsertSubscriptionCommand.toLayer(() => Effect.never),
   UploadInvoiceFileCommand.toLayer(() => Effect.never)
 );
