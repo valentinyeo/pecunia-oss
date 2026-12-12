@@ -1712,6 +1712,9 @@ const prepareInvoiceUpload = (
     };
   });
 
+const CLEAR_NEEDS_HUMAN_SQL =
+  "DELETE FROM invoice_needs_human WHERE profile_id = ? AND transaction_id = ?";
+
 const attachExistingUpload = (
   bindings: LiveBindings,
   upload: PreparedUpload,
@@ -1722,10 +1725,15 @@ const attachExistingUpload = (
       const attachResult = yield* Effect.gen(function* updateExistingUpload() {
         const sql = yield* SqliteClient;
 
-        return yield* sql.execute(
+        yield* sql.execute(
           "UPDATE invoice_documents SET transaction_id = ? WHERE profile_id = ? AND id = ? AND transaction_id IS NULL",
           [upload.transactionId, upload.profileId, existing.id]
         );
+
+        return yield* sql.execute(CLEAR_NEEDS_HUMAN_SQL, [
+          upload.profileId,
+          upload.transactionId,
+        ]);
       }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)), Effect.result);
 
       if (Result.isFailure(attachResult)) {
@@ -1768,7 +1776,7 @@ const persistNewUpload = (
     const insertResult = yield* Effect.gen(function* storeUploadedInvoice() {
       const sql = yield* SqliteClient;
 
-      return yield* sql.execute(
+      yield* sql.execute(
         "INSERT INTO invoice_documents (id, profile_id, transaction_id, vendor_payee_id, document_type, document_date, amount_minor, amount_currency, original_filename, content_type, size_bytes, sha256, r2_key, source, source_ref, archive_state, archive_target_id, archive_file_id, archived_at, archive_failure_reason, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unarchived', NULL, NULL, NULL, NULL, ?)",
         [
           documentId,
@@ -1788,6 +1796,11 @@ const persistNewUpload = (
           now,
         ]
       );
+
+      return yield* sql.execute(CLEAR_NEEDS_HUMAN_SQL, [
+        upload.profileId,
+        upload.transactionId,
+      ]);
     }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)), Effect.result);
 
     if (Result.isFailure(insertResult)) {

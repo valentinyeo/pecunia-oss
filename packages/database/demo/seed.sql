@@ -90,6 +90,9 @@ INSERT INTO `invoice_documents` (`id`, `profile_id`, `transaction_id`, `vendor_p
 INSERT INTO `invoice_exceptions` (`transaction_id`, `profile_id`, `reason`, `recorded_at`) VALUES
   ('0192f0c1-002a-7549-8811-8111b948c159', '0192f0c1-0001-702d-8484-48490b729601', 'Waiting for the demo vendor receipt.', 1744189200000);
 
+INSERT INTO `invoice_needs_human` (`transaction_id`, `profile_id`, `blocker_kind`, `action_note`, `portal_url`, `flagged_at`, `updated_at`) VALUES
+  ('0192f0c1-0031-7ab6-8c3b-c3bb339364f8', '0192f0c1-0001-702d-8484-48490b729601', 'in_store_or_rent', 'Paid in person at the counter. Ask the counter staff for a receipt on the next visit.', NULL, 1762250400000, 1762250400000);
+
 INSERT INTO `tax_profiles` (`id`, `profile_id`, `jurisdiction`, `year_start_month`, `year_start_day`, `primary`, `created_at`) VALUES
   ('0192f0c1-0039-797d-8f22-f226151d1f66', '0192f0c1-0001-702d-8484-48490b729601', 'GB', 4, 6, 1, 1735722000000);
 

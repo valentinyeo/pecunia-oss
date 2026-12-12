@@ -113,6 +113,27 @@ export const ExceptionReasonSchema = Schema.Trim.check(
 
 export type ExceptionReason = typeof ExceptionReasonSchema.Type;
 
+export const NeedsHumanBlockerKindSchema = Schema.Literals([
+  "account_suspended",
+  "ask_contractor",
+  "captcha_gate",
+  "in_store_or_rent",
+  "login_missing",
+  "sms_2fa",
+  "tos_accept",
+]);
+
+export type NeedsHumanBlockerKind = typeof NeedsHumanBlockerKindSchema.Type;
+
+export const NeedsHumanSchema = Schema.Struct({
+  actionNote: Schema.String,
+  blockerKind: NeedsHumanBlockerKindSchema,
+  flaggedAt: Schema.Int,
+  portalUrl: Schema.NullOr(Schema.String),
+});
+
+export type NeedsHuman = typeof NeedsHumanSchema.Type;
+
 export const DocumentTypeSchema = Schema.Literals([
   "credit_note",
   "invoice",
@@ -238,6 +259,7 @@ export const PaymentSchema = Schema.Struct({
   direction: DirectionSchema,
   id: TransactionIdSchema,
   merchant: MerchantSchema,
+  needsHuman: Schema.optionalKey(NeedsHumanSchema),
   paidOn: DateOnlySchema,
   payeeId: Schema.OptionFromNullishOr(PayeeIdSchema),
   payeeName: Schema.optionalKey(Schema.String),
@@ -510,6 +532,7 @@ export type PaymentInvoiceStatus = typeof PaymentInvoiceStatusSchema.Type;
 export const InvoiceStatusRowSchema = Schema.Struct({
   amount: AmountSchema,
   merchant: MerchantSchema,
+  needsHuman: Schema.optionalKey(NeedsHumanSchema),
   paidOn: DateOnlySchema,
   payeeId: Schema.OptionFromNullishOr(PayeeIdSchema),
   payeeName: Schema.optionalKey(Schema.String),

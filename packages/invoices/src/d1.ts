@@ -24,6 +24,7 @@ import {
   LoginHintSchema,
   MerchantSchema,
   MinorUnitsSchema,
+  NeedsHumanBlockerKindSchema,
   PayeeIdSchema,
   PortalUrlSchema,
   ProfileIdSchema,
@@ -47,6 +48,7 @@ import type {
   InvoiceSource,
   InvoiceSourceDraft,
   InvoiceSourceId,
+  NeedsHuman,
   Payment,
   ProfileId,
   SpendingType,
@@ -81,6 +83,10 @@ const TransactionRowSchema = Schema.Struct({
   category_spending_type: Schema.NullOr(CategorySpendingTypeSchema),
   direction: DirectionSchema,
   id: TransactionIdSchema,
+  needs_human_action_note: Schema.NullOr(Schema.String),
+  needs_human_blocker_kind: Schema.NullOr(NeedsHumanBlockerKindSchema),
+  needs_human_flagged_at: Schema.NullOr(Schema.Int),
+  needs_human_portal_url: Schema.NullOr(Schema.String),
   payee_id: Schema.NullOr(PayeeIdSchema),
   payee_name: Schema.NullOr(Schema.String),
   profile_id: ProfileIdSchema,
@@ -166,7 +172,13 @@ const SourceIdRowSchema = Schema.Struct({
 const BlocklistJsonSchema = Schema.fromJsonString(BlocklistSchema);
 
 const SELECT_PAYMENT_COLUMNS =
-  "t.id, t.profile_id, t.direction, t.value_date, t.source_minor, t.source_currency, t.raw_merchant, t.raw_description, t.raw_reference, t.payee_id, p.name AS payee_name, c.spending_type AS category_spending_type, t.classification AS tx_classification";
+  "t.id, t.profile_id, t.direction, t.value_date, t.source_minor, t.source_currency, t.raw_merchant, t.raw_description, t.raw_reference, t.payee_id, p.name AS payee_name, c.spending_type AS category_spending_type, t.classification AS tx_classification, nh.blocker_kind AS needs_human_blocker_kind, nh.action_note AS needs_human_action_note, nh.portal_url AS needs_human_portal_url, nh.flagged_at AS needs_human_flagged_at";
+
+const PAYMENT_JOINS =
+  "LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id LEFT JOIN payees p ON p.id = t.payee_id AND p.profile_id = t.profile_id LEFT JOIN invoice_needs_human nh ON nh.transaction_id = t.id AND nh.profile_id = t.profile_id";
+
+const CLEAR_NEEDS_HUMAN =
+  "DELETE FROM invoice_needs_human WHERE profile_id = ? AND transaction_id = ?";
 
 const SELECT_DOCUMENT_COLUMNS =
   "id, profile_id, transaction_id, vendor_payee_id, document_type, document_date, amount_minor, amount_currency, original_filename, content_type, size_bytes, sha256, r2_key, source, source_ref, archive_state, archive_target_id, archive_file_id, archived_at, archive_failure_reason";
@@ -233,6 +245,18 @@ const spendingTypeOf = (row: TransactionRow): Option.Option<SpendingType> => {
   return Option.fromNullishOr(row.category_spending_type);
 };
 
+const needsHumanOf = (row: TransactionRow): NeedsHuman | null =>
+  row.needs_human_blocker_kind === null ||
+  row.needs_human_action_note === null ||
+  row.needs_human_flagged_at === null
+    ? null
+    : {
+        actionNote: row.needs_human_action_note,
+        blockerKind: row.needs_human_blocker_kind,
+        flaggedAt: row.needs_human_flagged_at,
+        portalUrl: row.needs_human_portal_url,
+      };
+
 const toPayment = (
   operation: "payment" | "payments",
   row: TransactionRow
@@ -261,9 +285,11 @@ const toPayment = (
 
     const payeeName = nonBlankOrNull(row.payee_name);
     const rawDescription = nonBlankOrNull(row.raw_description);
+    const needsHuman = needsHumanOf(row);
 
     const named: Payment = {
       ...base,
+      ...(needsHuman === null ? {} : { needsHuman }),
       ...(payeeName === null ? {} : { payeeName }),
       ...(rawDescription === null ? {} : { rawDescription }),
     };
@@ -575,7 +601,7 @@ export const d1InvoiceStoreLayer = Layer.effect(
     ) {
       const rows = yield* client
         .query(
-          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id LEFT JOIN payees p ON p.id = t.payee_id AND p.profile_id = t.profile_id WHERE t.profile_id = ? AND t.status != 'reversed' AND (t.direction != 'out' OR t.source_minor > 0 OR EXISTS (SELECT 1 FROM invoice_documents d WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id)) ORDER BY t.value_date DESC, t.id ASC`,
+          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t ${PAYMENT_JOINS} WHERE t.profile_id = ? AND t.status != 'reversed' AND (t.direction != 'out' OR t.source_minor > 0 OR EXISTS (SELECT 1 FROM invoice_documents d WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id)) ORDER BY t.value_date DESC, t.id ASC`,
           [profileId],
           TransactionRowSchema
         )
@@ -596,7 +622,7 @@ export const d1InvoiceStoreLayer = Layer.effect(
     ) {
       const rows = yield* client
         .query(
-          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id LEFT JOIN payees p ON p.id = t.payee_id AND p.profile_id = t.profile_id WHERE t.profile_id = ? AND t.id = ? AND t.status != 'reversed'`,
+          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t ${PAYMENT_JOINS} WHERE t.profile_id = ? AND t.id = ? AND t.status != 'reversed'`,
           [profileId, transactionId],
           TransactionRowSchema
         )
@@ -768,6 +794,19 @@ export const d1InvoiceStoreLayer = Layer.effect(
             Effect.mapError(sqlFailed("saveDocument", "save invoice document"))
           );
 
+        if (Option.isSome(invoice.transactionId)) {
+          yield* client
+            .execute(CLEAR_NEEDS_HUMAN, [
+              profileId,
+              invoice.transactionId.value,
+            ])
+            .pipe(
+              Effect.mapError(
+                sqlFailed("saveDocument", "clear the needs human flag")
+              )
+            );
+        }
+
         return invoice;
       }
     );
@@ -890,6 +929,14 @@ export const d1InvoiceStoreLayer = Layer.effect(
           .pipe(
             Effect.mapError(
               sqlFailed("saveException", "save invoice exception")
+            )
+          );
+
+        yield* client
+          .execute(CLEAR_NEEDS_HUMAN, [profileId, exception.transactionId])
+          .pipe(
+            Effect.mapError(
+              sqlFailed("saveException", "clear the needs human flag")
             )
           );
 

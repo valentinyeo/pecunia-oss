@@ -728,6 +728,19 @@ const storeCandidate = (
       return "error";
     }
 
+    if (transactionId !== null) {
+      const cleared = yield* sql
+        .execute(
+          "DELETE FROM invoice_needs_human WHERE profile_id = ? AND transaction_id = ?",
+          [profileId, transactionId]
+        )
+        .pipe(Effect.result);
+
+      if (Result.isFailure(cleared)) {
+        return "error";
+      }
+    }
+
     knownSha256.add(sha256);
 
     return transactionId === null ? "downloaded" : "downloadedLinked";

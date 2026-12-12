@@ -110,6 +110,12 @@ export const statusRowOf = (
   book: InvoiceBook,
   payment: Payment
 ): InvoiceStatusRow => {
+  const status = statusOf(book, payment);
+
+  const needsHuman = Predicate.isTagged(status, "Missing")
+    ? payment.needsHuman
+    : undefined;
+
   const base: InvoiceStatusRow = {
     amount: payment.amount,
     merchant: payment.merchant,
@@ -118,8 +124,9 @@ export const statusRowOf = (
     sourceId: sourceFor(payment.merchant, book.sources).pipe(
       Option.map((source) => source.id)
     ),
-    status: statusOf(book, payment),
+    status,
     transactionId: payment.id,
+    ...(needsHuman === undefined ? {} : { needsHuman }),
     ...(payment.payeeName === undefined
       ? {}
       : { payeeName: payment.payeeName }),

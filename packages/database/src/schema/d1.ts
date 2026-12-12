@@ -1233,6 +1233,32 @@ export const InvoiceExceptions = sqliteTable(
   ]
 );
 
+export const InvoiceNeedsHuman = sqliteTable(
+  "invoice_needs_human",
+  {
+    actionNote: text("action_note").notNull(),
+    blockerKind: text("blocker_kind").notNull(),
+    flaggedAt: integer("flagged_at").notNull(),
+    portalUrl: text("portal_url"),
+    profileId: text("profile_id").notNull(),
+    transactionId: text("transaction_id").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.transactionId] }),
+    index("invoice_needs_human_profile_idx").on(table.profileId),
+    foreignKey({
+      columns: [table.transactionId],
+      foreignColumns: [Transactions.id],
+      name: "fk_invoice_needs_human_tx",
+    }).onDelete("cascade"),
+    check(
+      "invoice_needs_human_blocker_kind_check",
+      sql`${table.blockerKind} IN ('captcha_gate', 'sms_2fa', 'login_missing', 'account_suspended', 'ask_contractor', 'in_store_or_rent', 'tos_accept')`
+    ),
+  ]
+);
+
 export const TaxProfiles = sqliteTable(
   "tax_profiles",
   {

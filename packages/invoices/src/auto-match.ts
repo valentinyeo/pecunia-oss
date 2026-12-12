@@ -424,6 +424,13 @@ export const autoMatchInvoicesInD1 = (
         .pipe(Effect.mapError(sqlError("attach matched invoice document")));
 
       if (updated.changes > 0) {
+        yield* sql
+          .execute(
+            "DELETE FROM invoice_needs_human WHERE profile_id = ? AND transaction_id = ?",
+            [pair.profileId, pair.transactionId]
+          )
+          .pipe(Effect.mapError(sqlError("clear the needs human flag")));
+
         matched += 1;
       }
     }
