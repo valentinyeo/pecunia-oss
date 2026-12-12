@@ -1143,15 +1143,45 @@ const isRecurringVendor = (
       )
   );
 
+const renderMoveSelect = (
+  h: FixedCostsHtml,
+  vendor: string,
+  targets: readonly CategoryItem[]
+) =>
+  h.label.class(sx(fixedCostsStyles.moveField)).children(
+    "Move vendor to",
+    h.select
+      .attr("aria-label", "Move vendor to category")
+      .class(sx(pecuniaUiStyles.input, styles.focus))
+      .value("")
+      .on("change", ({ value }) =>
+        value === ""
+          ? undefined
+          : FixedCostsMessage.RequestedMove({ categoryId: value, vendor })
+      )
+      .children([
+        h.option.key("none").attr("value", "").children("Choose a category…"),
+        ...targets.map((target) =>
+          h.option.key(target.id).attr("value", target.id).children(target.name)
+        ),
+      ])
+  );
+
 const renderLineDetail = (
   h: FixedCostsHtml,
   model: FixedCostsModel,
   detail: {
     readonly line: BankLine | undefined;
     readonly recurring: boolean;
+    readonly targets: readonly CategoryItem[];
   }
 ) => {
-  const { line, recurring } = detail;
+  const { line, recurring, targets } = detail;
+
+  const moveField =
+    model.selectedVendor === null || model.selectedVendor === UNKNOWN_VENDOR
+      ? null
+      : renderMoveSelect(h, model.selectedVendor, targets);
 
   if (line === undefined) {
     return h.div
@@ -1159,7 +1189,8 @@ const renderLineDetail = (
       .children(
         h.p
           .class(sx(pecuniaUiStyles.muted))
-          .children("No payment to this vendor in the chosen dates.")
+          .children("No payment to this vendor in the chosen dates."),
+        moveField
       );
   }
 
@@ -1249,7 +1280,8 @@ const renderLineDetail = (
             .class(sx(pecuniaUiStyles.button, styles.focus))
             .on("click", FixedCostsMessage.ClickedReview({ lineId: line.id }))
             .children("Mark reviewed")
-    )
+    ),
+    moveField
   );
 };
 
@@ -1384,6 +1416,7 @@ const renderHistory = (
   input: {
     readonly lines: readonly BankLine[];
     readonly report: FixedCostsReport | null;
+    readonly targets: readonly CategoryItem[];
   }
 ) => {
   const bound =
@@ -1404,6 +1437,7 @@ const renderHistory = (
     renderLineDetail(h, model, {
       line: selected,
       recurring: isRecurringVendor(model, input.report),
+      targets: input.targets,
     }),
     h.div.class(sx(fixedCostsStyles.card)).children(
       h.div.class(sx(pecuniaUiStyles.cardHead)).children(
@@ -1423,36 +1457,12 @@ const renderHistory = (
             .class(sx(pecuniaUiStyles.muted))
             .children("No payment to this vendor in the chosen dates.")
         : h.div.children(
-            renderSparkline(h, lines, selectedId),
+            lines.length < 2 ? null : renderSparkline(h, lines, selectedId),
             renderLedger(h, lines, selectedId)
           )
     )
   );
 };
-
-const renderMoveSelect = (
-  h: FixedCostsHtml,
-  vendor: string,
-  targets: readonly CategoryItem[]
-) =>
-  h.label.class(sx(fixedCostsStyles.moveField)).children(
-    "Move vendor to",
-    h.select
-      .attr("aria-label", "Move vendor to category")
-      .class(sx(pecuniaUiStyles.input, styles.focus))
-      .value("")
-      .on("change", ({ value }) =>
-        value === ""
-          ? undefined
-          : FixedCostsMessage.RequestedMove({ categoryId: value, vendor })
-      )
-      .children([
-        h.option.key("none").attr("value", "").children("Choose a category…"),
-        ...targets.map((target) =>
-          h.option.key(target.id).attr("value", target.id).children(target.name)
-        ),
-      ])
-  );
 
 const renderDropBar = (
   h: FixedCostsHtml,
@@ -1496,34 +1506,68 @@ const renderDropBar = (
       )
     );
 
+const selectedCategoryIdOf = (
+  model: FixedCostsModel,
+  report: FixedCostsReport | null
+): string | null => {
+  const category = report?.categories.find(
+    (candidate) =>
+      categoryLabelOf(candidate.category) === model.selectedCategory
+  );
+
+  return category === undefined ? null : categoryIdOf(category.category);
+};
+
 const renderCrumbs = (
   h: FixedCostsHtml,
   model: FixedCostsModel,
-  targets: readonly CategoryItem[]
-) =>
-  h.div
+  report: FixedCostsReport | null
+) => {
+  const categoryName = model.selectedCategory ?? "Category";
+
+  const categoryId = selectedCategoryIdOf(model, report);
+
+  return h.div
     .class(sx(fixedCostsStyles.crumbs))
     .children(
       h.button
         .attr("type", "button")
         .attr("aria-label", "Back to All expenses")
         .attr("title", "Back to All expenses (Esc)")
-        .class(sx(pecuniaUiStyles.button, styles.focus))
+        .class(
+          sx(pecuniaUiStyles.button, fixedCostsStyles.crumbBack, styles.focus)
+        )
         .on("click", FixedCostsMessage.ClickedBack())
-        .children("← Back to All expenses"),
-      h.span
-        .class(sx(fixedCostsStyles.summary))
+        .children("← Back"),
+      h.div
+        .class(sx(fixedCostsStyles.crumbTitle))
         .children(
-          `${model.selectedCategory ?? "Category"} › ${model.selectedVendor ?? ""}`
+          categoryId === null
+            ? h.span
+                .class(sx(fixedCostsStyles.crumbCategory))
+                .children(categoryName)
+            : h.a
+                .attr("href", categoryOverviewHref(categoryId, categoryName))
+                .class(
+                  sx(
+                    pecuniaUiStyles.linkButton,
+                    fixedCostsStyles.crumbCategory,
+                    styles.focus
+                  )
+                )
+                .children(categoryName),
+          h.h1
+            .class(sx(fixedCostsStyles.crumbVendor))
+            .children(model.selectedVendor ?? "")
         ),
-      model.selectedVendor === null || model.selectedVendor === UNKNOWN_VENDOR
-        ? null
-        : renderMoveSelect(h, model.selectedVendor, targets),
       h.a
         .attr("href", PecuniaRoute.print(PecuniaRoute.Transactions()))
-        .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+        .class(
+          sx(pecuniaUiStyles.button, fixedCostsStyles.crumbAction, styles.focus)
+        )
         .children("Open in Transactions")
     );
+};
 
 const shownDatesOf = (
   model: FixedCostsModel,
@@ -1825,7 +1869,7 @@ export const FixedCostsPage = Html.component({
       .attr("aria-label", "All expenses")
       .class(sx(fixedCostsStyles.page))
       .children(
-        renderTopbar(h, model, report),
+        model.selectedVendor === null ? renderTopbar(h, model, report) : null,
         model.dragVendor === null
           ? null
           : renderDropBar(h, model.dragVendor, {
@@ -1857,7 +1901,7 @@ export const FixedCostsPage = Html.component({
                 ),
             })
           : h.div.class(sx(fixedCostsStyles.page)).children(
-              renderCrumbs(h, model, targets),
+              renderCrumbs(h, model, report),
               AsyncResult.match(h.queries.history, {
                 onFailure: ({ cause }) =>
                   h.p
@@ -1871,7 +1915,11 @@ export const FixedCostsPage = Html.component({
                     .class(sx(pecuniaUiStyles.muted))
                     .children("Loading payment history…"),
                 onSuccess: ({ value }) =>
-                  renderHistory(h, model, { lines: value.lines, report }),
+                  renderHistory(h, model, {
+                    lines: value.lines,
+                    report,
+                    targets,
+                  }),
               })
             )
       );

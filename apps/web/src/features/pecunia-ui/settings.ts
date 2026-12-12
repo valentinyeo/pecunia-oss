@@ -11,6 +11,11 @@ import {
   ReadSetupQuery,
   SaveSettingsCommand,
 } from "../../client/pecunia-ui/queries.js";
+import {
+  saveThemePreference,
+  ThemePreferenceSchema,
+  themePreferences,
+} from "../../client/pecunia-ui/theme.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 
 const SAMPLE_CSV = [
@@ -19,6 +24,7 @@ const SAMPLE_CSV = [
 ].join("\n");
 
 export const SettingsMessage = UiSchema.TaggedEnum({
+  ClickedThemePreference: { preference: ThemePreferenceSchema },
   FailedAction: { message: Schema.String },
   IgnoredSetup: {},
   LoadedSetup: {
@@ -69,6 +75,7 @@ export const SettingsPage = Html.component({
   name: "SettingsPage",
   props: Schema.Struct({
     profileId: Schema.String,
+    themePreference: ThemePreferenceSchema,
   }),
   queries: {
     setup: {
@@ -122,6 +129,8 @@ export const SettingsPage = Html.component({
   }),
   update: ($, message) =>
     SettingsMessage.match(message, {
+      ClickedThemePreference: ({ preference }) =>
+        $.run(saveThemePreference(preference)),
       FailedAction: ({ message: text }) => $.evolve({ feedback: text }),
       IgnoredSetup: () => $.model,
       LoadedSetup: ({ baseCurrency, locale, primaryProfileId, timezone }) =>
@@ -240,6 +249,39 @@ export const SettingsPage = Html.component({
         h.div
           .class(sx(pecuniaUiStyles.pageHeader))
           .children(h.h1.class(sx(styles.pageTitle)).children("Settings")),
+        h.div.class(sx(styles.card)).children(
+          h.h2.class(sx(styles.sectionTitle)).children("Appearance"),
+          h.div
+            .attr("aria-label", "Theme")
+            .attr("role", "group")
+            .class(sx(pecuniaUiStyles.segmented))
+            .children(
+              themePreferences.map((choice) =>
+                h.button
+                  .key(`theme:${choice.id}`)
+                  .attr("type", "button")
+                  .attr(
+                    "aria-pressed",
+                    String(h.props.themePreference === choice.id)
+                  )
+                  .class(
+                    sx(
+                      pecuniaUiStyles.segment,
+                      h.props.themePreference === choice.id &&
+                        pecuniaUiStyles.segmentOn,
+                      styles.focus
+                    )
+                  )
+                  .on(
+                    "click",
+                    SettingsMessage.ClickedThemePreference({
+                      preference: choice.id,
+                    })
+                  )
+                  .children(choice.label)
+              )
+            )
+        ),
         model.feedback === null
           ? null
           : h.p

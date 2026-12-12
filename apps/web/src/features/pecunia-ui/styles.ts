@@ -499,42 +499,6 @@ export const shell = stylex.create({
       "@media (max-width: 840px)": "flex",
     },
   },
-  themeButton: {
-    backgroundColor: "transparent",
-    borderColor: "transparent",
-    borderRadius: "6px",
-    borderStyle: "solid",
-    borderWidth: "1px",
-    color: pecunia.inkMuted,
-    cursor: "pointer",
-    flexGrow: 1,
-    fontFamily: fonts.sans,
-    fontSize: "0.75rem",
-    fontWeight: 500,
-    minHeight: "1.75rem",
-    paddingInline: "0.65rem",
-  },
-  themeButtonActive: {
-    backgroundColor: pecunia.surface,
-    borderColor: pecunia.rule,
-    boxShadow: workstation.panelShadow,
-    color: pecunia.ink,
-  },
-  themeGroup: {
-    backgroundColor: pecunia.chartTrack,
-    borderRadius: "8px",
-    display: "flex",
-    gap: "2px",
-    marginBlockStart: {
-      default: "auto",
-      "@media (max-width: 840px)": "0",
-    },
-    order: {
-      default: 0,
-      "@media (max-width: 840px)": 1,
-    },
-    padding: "2px",
-  },
 });
 
 export const pecuniaUiStyles = stylex.create({
@@ -1345,6 +1309,166 @@ export const pecuniaUiStyles = stylex.create({
     gap: "1rem",
     gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 18rem), 1fr))",
   },
+  txActions: {
+    gridArea: "actions",
+    marginBlockStart: {
+      default: null,
+      "@media (max-width: 840px)": "0.55rem",
+    },
+  },
+  txAmount: {
+    fontSize: {
+      default: null,
+      "@media (max-width: 840px)": "0.95rem",
+    },
+    fontWeight: {
+      default: null,
+      "@media (max-width: 840px)": 600,
+    },
+    gridArea: "amount",
+  },
+  txBody: {
+    display: {
+      default: "table-row-group",
+      "@media (max-width: 840px)": "flex",
+    },
+    flexDirection: "column",
+    gap: "0.6rem",
+  },
+  txCategory: {
+    gridArea: "category",
+    marginBlockStart: {
+      default: null,
+      "@media (max-width: 840px)": "0.55rem",
+    },
+  },
+  txCell: {
+    borderBottomWidth: {
+      default: "1px",
+      "@media (max-width: 840px)": "0",
+    },
+    display: {
+      default: "table-cell",
+      "@media (max-width: 840px)": "block",
+    },
+    minWidth: 0,
+    paddingBlock: {
+      default: "0.55rem",
+      "@media (max-width: 840px)": "0",
+    },
+    paddingInline: {
+      default: "0.6rem",
+      "@media (max-width: 840px)": "0",
+    },
+  },
+  txDate: {
+    alignSelf: "center",
+    color: {
+      default: null,
+      "@media (max-width: 840px)": pecunia.inkMuted,
+    },
+    fontSize: {
+      default: null,
+      "@media (max-width: 840px)": "0.78rem",
+    },
+    gridArea: "date",
+    marginBlockStart: {
+      default: null,
+      "@media (max-width: 840px)": "0.3rem",
+    },
+    whiteSpace: "nowrap",
+  },
+  txDesc: {
+    display: {
+      default: "table-cell",
+      "@media (max-width: 840px)": "contents",
+    },
+  },
+  txDescHead: {
+    alignItems: "center",
+    columnGap: "0.4rem",
+    display: {
+      default: "block",
+      "@media (max-width: 840px)": "flex",
+    },
+    flexWrap: "wrap",
+    gridArea: "title",
+    minWidth: 0,
+  },
+  txDescMeta: {
+    gridArea: "meta",
+    minWidth: 0,
+  },
+  txHead: {
+    display: {
+      default: "table-header-group",
+      "@media (max-width: 840px)": "none",
+    },
+  },
+  txMerchant: {
+    fontWeight: {
+      default: null,
+      "@media (max-width: 840px)": 600,
+    },
+  },
+  txReview: {
+    gridArea: "review",
+    justifySelf: "end",
+    marginBlockStart: {
+      default: null,
+      "@media (max-width: 840px)": "0.3rem",
+    },
+  },
+  txRow: {
+    backgroundColor: {
+      default: null,
+      "@media (max-width: 840px)": workstation.panel,
+    },
+    borderColor: pecunia.rule,
+    borderRadius: {
+      default: null,
+      "@media (max-width: 840px)": "10px",
+    },
+    borderStyle: {
+      default: null,
+      "@media (max-width: 840px)": "solid",
+    },
+    borderWidth: {
+      default: null,
+      "@media (max-width: 840px)": "1px",
+    },
+    columnGap: "0.75rem",
+    display: {
+      default: "table-row",
+      "@media (max-width: 840px)": "grid",
+    },
+    gridTemplateAreas:
+      '"title amount" "date review" "meta meta" "category actions"',
+    gridTemplateColumns: "minmax(0, 1fr) auto",
+    paddingBlock: {
+      default: null,
+      "@media (max-width: 840px)": "0.7rem",
+    },
+    paddingInline: {
+      default: null,
+      "@media (max-width: 840px)": "0.8rem",
+    },
+  },
+  txSelect: {
+    width: {
+      default: null,
+      "@media (max-width: 840px)": "100%",
+    },
+  },
+  txTable: {
+    borderCollapse: "collapse",
+    display: {
+      default: "table",
+      "@media (max-width: 840px)": "block",
+    },
+    fontSize: "0.875rem",
+    width: "100%",
+  },
   viewerBody: {
     display: "flex",
     flexDirection: "column",
@@ -1482,11 +1606,56 @@ export const fixedCostsStyles = stylex.create({
       "@media (max-width: 840px)": "100%",
     },
   },
+  crumbAction: {
+    alignItems: "center",
+    borderRadius: "999px",
+    display: "inline-flex",
+    gridArea: "action",
+    justifySelf: "end",
+    textDecorationLine: "none",
+  },
+  crumbBack: {
+    gridArea: "back",
+    justifySelf: "start",
+  },
+  crumbCategory: {
+    color: pecunia.inkMuted,
+    fontSize: "0.78rem",
+  },
+  crumbTitle: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.1rem",
+    gridArea: "title",
+    minWidth: 0,
+  },
+  crumbVendor: {
+    fontSize: "1.15rem",
+    fontWeight: 700,
+    letterSpacing: "-0.01em",
+    margin: 0,
+    overflowWrap: "anywhere",
+  },
   crumbs: {
     alignItems: "center",
-    display: "flex",
-    flexWrap: "wrap",
-    gap: "0.5rem 0.75rem",
+    backgroundColor: workstation.panel,
+    borderColor: pecunia.rule,
+    borderRadius: "10px",
+    borderStyle: "solid",
+    borderWidth: "1px",
+    columnGap: "0.75rem",
+    display: "grid",
+    gridTemplateAreas: {
+      default: '"back title action"',
+      "@media (max-width: 840px)": '"back action" "title title"',
+    },
+    gridTemplateColumns: {
+      default: "auto minmax(0, 1fr) auto",
+      "@media (max-width: 840px)": "minmax(0, 1fr) auto",
+    },
+    paddingBlock: "0.6rem",
+    paddingInline: "0.75rem",
+    rowGap: "0.6rem",
   },
   dateField: {
     alignItems: "center",
@@ -1627,11 +1796,15 @@ export const fixedCostsStyles = stylex.create({
     },
   },
   moveField: {
-    alignItems: "center",
+    borderTopColor: pecunia.rule,
+    borderTopStyle: "solid",
+    borderTopWidth: "1px",
     color: pecunia.inkMuted,
-    display: "inline-flex",
-    fontSize: "0.72rem",
+    display: "grid",
+    fontSize: "0.78rem",
     gap: "0.35rem",
+    paddingBlockStart: "0.65rem",
+    width: "100%",
   },
   page: {
     display: "flex",

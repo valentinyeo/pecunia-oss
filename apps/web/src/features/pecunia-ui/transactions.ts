@@ -54,6 +54,40 @@ const directionFilters: readonly {
   { id: "in", label: "In", param: "in" },
 ];
 
+const lineCellClass = {
+  actions: sx(
+    pecuniaUiStyles.tableCell,
+    pecuniaUiStyles.txCell,
+    pecuniaUiStyles.txActions
+  ),
+  amount: sx(
+    pecuniaUiStyles.tableCell,
+    pecuniaUiStyles.tableCellRight,
+    pecuniaUiStyles.txCell,
+    pecuniaUiStyles.txAmount
+  ),
+  category: sx(
+    pecuniaUiStyles.tableCell,
+    pecuniaUiStyles.txCell,
+    pecuniaUiStyles.txCategory
+  ),
+  date: sx(
+    pecuniaUiStyles.tableCell,
+    pecuniaUiStyles.txCell,
+    pecuniaUiStyles.txDate
+  ),
+  description: sx(
+    pecuniaUiStyles.tableCell,
+    pecuniaUiStyles.txCell,
+    pecuniaUiStyles.txDesc
+  ),
+  review: sx(
+    pecuniaUiStyles.tableCell,
+    pecuniaUiStyles.txCell,
+    pecuniaUiStyles.txReview
+  ),
+};
+
 interface TransactionFilters {
   readonly direction: typeof DirectionFilterName.Type;
   readonly review: typeof ReviewFilterName.Type;
@@ -345,35 +379,37 @@ export const TransactionsPage = Html.component({
                       "No bank line matches this search, filter or time frame."
                     )
                 : h.div.class(sx(pecuniaUiStyles.tableWrap)).children(
-                    h.table.class(sx(pecuniaUiStyles.table)).children(
-                      h.thead.children(
-                        h.tr.children(
-                          h.th
-                            .class(sx(pecuniaUiStyles.tableHeader))
-                            .children("Date"),
-                          h.th
-                            .class(sx(pecuniaUiStyles.tableHeader))
-                            .children("Description"),
-                          h.th
-                            .class(sx(pecuniaUiStyles.tableHeader))
-                            .children("Category"),
-                          h.th
-                            .class(sx(pecuniaUiStyles.tableHeader))
-                            .children("Review"),
-                          h.th
-                            .class(
-                              sx(
-                                pecuniaUiStyles.tableHeader,
-                                pecuniaUiStyles.tableCellRight
+                    h.table.class(sx(pecuniaUiStyles.txTable)).children(
+                      h.thead
+                        .class(sx(pecuniaUiStyles.txHead))
+                        .children(
+                          h.tr.children(
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Date"),
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Description"),
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Category"),
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Review"),
+                            h.th
+                              .class(
+                                sx(
+                                  pecuniaUiStyles.tableHeader,
+                                  pecuniaUiStyles.tableCellRight
+                                )
                               )
-                            )
-                            .children("Amount"),
-                          h.th
-                            .class(sx(pecuniaUiStyles.tableHeader))
-                            .children("Actions")
-                        )
-                      ),
-                      h.tbody.children(
+                              .children("Amount"),
+                            h.th
+                              .class(sx(pecuniaUiStyles.tableHeader))
+                              .children("Actions")
+                          )
+                        ),
+                      h.tbody.class(sx(pecuniaUiStyles.txBody)).children(
                         page.lines.map((line) => {
                           const reviewed = Predicate.isTagged(
                             line.review,
@@ -406,8 +442,37 @@ export const TransactionsPage = Html.component({
 
                           const titleSpan = h.span
                             .attr("title", statement)
-                            .class(sx(styles.accountName))
+                            .class(
+                              sx(styles.accountName, pecuniaUiStyles.txMerchant)
+                            )
                             .children(title);
+
+                          const merchant =
+                            vendor.length === 0 || line.direction !== "out"
+                              ? titleSpan
+                              : h.a
+                                  .attr(
+                                    "href",
+                                    vendorHistoryHref(vendor, {
+                                      lineId: line.id,
+                                    })
+                                  )
+                                  .class(
+                                    sx(pecuniaUiStyles.linkButton, styles.focus)
+                                  )
+                                  .children(titleSpan);
+
+                          const merchantHead = h.div
+                            .class(sx(pecuniaUiStyles.txDescHead))
+                            .children(
+                              merchant,
+                              processor === null
+                                ? null
+                                : h.span
+                                    .attr("title", "Payment processor")
+                                    .class(sx(pecuniaUiStyles.badge))
+                                    .children(`via ${processor}`)
+                            );
 
                           const isEditing = model.editingId === line.id;
 
@@ -422,33 +487,9 @@ export const TransactionsPage = Html.component({
                               (option) => option.id === currentCategoryId
                             );
 
-                          return h.tr.key(line.id).children(
-                            h.td
-                              .class(sx(pecuniaUiStyles.tableCell))
-                              .children(formatDay(line.valueDate)),
-                            h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-                              vendor.length === 0 || line.direction !== "out"
-                                ? titleSpan
-                                : h.a
-                                    .attr(
-                                      "href",
-                                      vendorHistoryHref(vendor, {
-                                        lineId: line.id,
-                                      })
-                                    )
-                                    .class(
-                                      sx(
-                                        pecuniaUiStyles.linkButton,
-                                        styles.focus
-                                      )
-                                    )
-                                    .children(titleSpan),
-                              processor === null
-                                ? null
-                                : h.span
-                                    .attr("title", "Payment processor")
-                                    .class(sx(pecuniaUiStyles.badge))
-                                    .children(`via ${processor}`),
+                          const merchantMeta = h.div
+                            .class(sx(pecuniaUiStyles.txDescMeta))
+                            .children(
                               line.raw.description.length > 0 &&
                                 line.raw.description !== title
                                 ? h.span
@@ -497,82 +538,95 @@ export const TransactionsPage = Html.component({
                                         .children("Cancel")
                                     )
                                 : null
-                            ),
-                            h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-                              h.select
-                                .attr("aria-label", `Category for ${title}`)
-                                .class(sx(pecuniaUiStyles.profileSelect))
-                                .value(currentCategoryId)
-                                .on("change", ({ value }) =>
-                                  TransactionsMessage.ChangedCategory({
-                                    categoryId: value,
-                                    lineId: line.id,
-                                  })
-                                )
-                                .children(
-                                  h.option
-                                    .attr("value", "")
-                                    .children("Uncategorised"),
-                                  hasCurrentInOptions
-                                    ? null
-                                    : h.option
-                                        .attr("value", currentCategoryId)
-                                        .children("Assigned category"),
-                                  ...categoryOptions.map((option) =>
-                                    h.option
-                                      .key(option.id)
-                                      .attr("value", option.id)
-                                      .children(option.name)
-                                  )
-                                )
-                            ),
-                            h.td
-                              .class(sx(pecuniaUiStyles.tableCell))
-                              .children(
-                                h.span
-                                  .class(sx(pecuniaUiStyles.badge))
-                                  .children(reviewed ? "Reviewed" : "Awaiting")
-                              ),
-                            h.td
-                              .class(
-                                sx(
-                                  pecuniaUiStyles.tableCell,
-                                  pecuniaUiStyles.tableCellRight
-                                )
-                              )
-                              .children(
-                                `${line.direction === "out" ? "-" : ""}${formatMinor(line.amount.minor, line.amount.currency)}`
-                              ),
-                            h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-                              h.div
-                                .class(sx(pecuniaUiStyles.actionRow))
-                                .children(
-                                  h.button
-                                    .attr("type", "button")
-                                    .class(sx(pecuniaUiStyles.button))
-                                    .on(
-                                      "click",
-                                      TransactionsMessage.ClickedEdit({
-                                        lineId: line.id,
-                                        note: line.note,
-                                      })
+                            );
+
+                          return h.tr
+                            .key(line.id)
+                            .class(sx(pecuniaUiStyles.txRow))
+                            .children(
+                              h.td
+                                .class(lineCellClass.date)
+                                .children(formatDay(line.valueDate)),
+                              h.td
+                                .class(lineCellClass.description)
+                                .children(merchantHead, merchantMeta),
+                              h.td.class(lineCellClass.category).children(
+                                h.select
+                                  .attr("aria-label", `Category for ${title}`)
+                                  .class(
+                                    sx(
+                                      pecuniaUiStyles.profileSelect,
+                                      pecuniaUiStyles.txSelect
                                     )
-                                    .children("Edit note"),
-                                  reviewed
-                                    ? null
-                                    : h.button
-                                        .attr("type", "button")
-                                        .class(sx(pecuniaUiStyles.button))
-                                        .on(
-                                          "click",
-                                          TransactionsMessage.ClickedReview({
-                                            lineId: line.id,
-                                          })
-                                        )
-                                        .children("Confirm")
-                                )
-                            )
-                          );
+                                  )
+                                  .value(currentCategoryId)
+                                  .on("change", ({ value }) =>
+                                    TransactionsMessage.ChangedCategory({
+                                      categoryId: value,
+                                      lineId: line.id,
+                                    })
+                                  )
+                                  .children(
+                                    h.option
+                                      .attr("value", "")
+                                      .children("Uncategorised"),
+                                    hasCurrentInOptions
+                                      ? null
+                                      : h.option
+                                          .attr("value", currentCategoryId)
+                                          .children("Assigned category"),
+                                    ...categoryOptions.map((option) =>
+                                      h.option
+                                        .key(option.id)
+                                        .attr("value", option.id)
+                                        .children(option.name)
+                                    )
+                                  )
+                              ),
+                              h.td
+                                .class(lineCellClass.review)
+                                .children(
+                                  h.span
+                                    .class(sx(pecuniaUiStyles.badge))
+                                    .children(
+                                      reviewed ? "Reviewed" : "Awaiting"
+                                    )
+                                ),
+                              h.td
+                                .class(lineCellClass.amount)
+                                .children(
+                                  `${line.direction === "out" ? "-" : ""}${formatMinor(line.amount.minor, line.amount.currency)}`
+                                ),
+                              h.td.class(lineCellClass.actions).children(
+                                h.div
+                                  .class(sx(pecuniaUiStyles.actionRow))
+                                  .children(
+                                    h.button
+                                      .attr("type", "button")
+                                      .class(sx(pecuniaUiStyles.button))
+                                      .on(
+                                        "click",
+                                        TransactionsMessage.ClickedEdit({
+                                          lineId: line.id,
+                                          note: line.note,
+                                        })
+                                      )
+                                      .children("Edit note"),
+                                    reviewed
+                                      ? null
+                                      : h.button
+                                          .attr("type", "button")
+                                          .class(sx(pecuniaUiStyles.button))
+                                          .on(
+                                            "click",
+                                            TransactionsMessage.ClickedReview({
+                                              lineId: line.id,
+                                            })
+                                          )
+                                          .children("Confirm")
+                                  )
+                              )
+                            );
                         })
                       )
                     )

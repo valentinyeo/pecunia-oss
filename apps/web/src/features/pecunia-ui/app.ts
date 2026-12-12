@@ -1,7 +1,7 @@
 import { Command, Head, Router, Subscription, UiSchema } from "@effect/ui";
 import { Html, HtmlHead, HtmlSubscription } from "@effect/ui/html";
 import type { Setup } from "@pecunia/settings/contracts";
-import { Effect, Predicate, Schema, Stream } from "effect";
+import { Effect, Option, Predicate, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
@@ -22,6 +22,18 @@ import {
   routeTitle,
 } from "../../client/pecunia-ui/route.js";
 import type { PecuniaRouteValue } from "../../client/pecunia-ui/route.js";
+import {
+  decodeThemePreference,
+  readStoredThemePreference,
+  readSystemDark,
+  resolveTheme,
+  storedThemeChanges,
+  SYSTEM_DARK_QUERY,
+  THEME_CHANGE_EVENT,
+  THEME_STORAGE_KEY,
+  ThemePreferenceSchema,
+} from "../../client/pecunia-ui/theme.js";
+import type { ResolvedTheme } from "../../client/pecunia-ui/theme.js";
 import {
   hrefWithProfile,
   matchProfileParam,
@@ -54,8 +66,6 @@ import {
 import { SubscriptionsPage } from "./subscriptions.js";
 import { TransactionsPage } from "./transactions.js";
 
-const ThemeSchema = Schema.Literals(["dark", "light"]);
-
 const BrowserProfileSchema = Schema.Struct({
   storedProfileId: Schema.NullOr(Schema.String),
   urlProfileParam: Schema.NullOr(Schema.String),
@@ -65,8 +75,9 @@ type BrowserProfile = typeof BrowserProfileSchema.Type;
 
 export const PecuniaAppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: PecuniaRoute },
+  ChangedSystemDark: { dark: Schema.Boolean },
+  ChangedThemePreference: { preference: ThemePreferenceSchema },
   ClickedBackToDashboard: {},
-  ClickedTheme: { theme: ThemeSchema },
   IgnoredSavedProfile: {},
   IgnoredSavedSidebar: {},
   ReadBrowserProfile: { browserProfile: BrowserProfileSchema },
@@ -75,8 +86,6 @@ export const PecuniaAppMessage = UiSchema.TaggedEnum({
 });
 
 type PecuniaHtml = Html.H<typeof PecuniaAppMessage.Type>;
-
-type Theme = typeof ThemeSchema.Type;
 
 export const rememberedProfileOf = (
   setup: Setup | null,
@@ -153,7 +162,7 @@ const scopeProfileIdsOf = (
           .filter((id) => id !== activeProfileId),
       ].join(",");
 
-const frameClassOf = (theme: Theme, collapsed: boolean): string => {
+const frameClassOf = (theme: ResolvedTheme, collapsed: boolean): string => {
   const dark = theme === "dark";
 
   return sx(
@@ -333,29 +342,6 @@ const SidebarNav = Html.component({
   },
 });
 
-const renderThemeGroup = (h: PecuniaHtml, theme: Theme) =>
-  h.div
-    .attr("aria-label", "Theme")
-    .attr("role", "group")
-    .class(sx(shell.themeGroup))
-    .children(
-      (["light", "dark"] as const).map((themeOption) =>
-        h.button
-          .key(themeOption)
-          .attr("type", "button")
-          .attr("aria-pressed", String(theme === themeOption))
-          .class(
-            sx(
-              shell.themeButton,
-              theme === themeOption && shell.themeButtonActive,
-              styles.focus
-            )
-          )
-          .on("click", PecuniaAppMessage.ClickedTheme({ theme: themeOption }))
-          .children(themeOption === "light" ? "Light" : "Dark")
-      )
-    );
-
 interface SidebarInput {
   readonly activeProfileId: string;
   readonly collapsed: boolean;
@@ -363,7 +349,6 @@ interface SidebarInput {
   readonly profileParam: string | null;
   readonly route: PecuniaRouteValue;
   readonly setup: Setup | null;
-  readonly theme: Theme;
 }
 
 const renderSidebar = ({
@@ -373,7 +358,6 @@ const renderSidebar = ({
   profileParam,
   route,
   setup,
-  theme,
 }: SidebarInput) =>
   h.div.class(sx(shell.sidebar, collapsed && shell.sidebarHidden)).children(
     h.div.class(sx(shell.brandRow)).children(
@@ -409,8 +393,7 @@ const renderSidebar = ({
             ?.kind === "personal",
         profileParam,
       },
-    }),
-    renderThemeGroup(h, theme)
+    })
   );
 
 const activeProfileNameOf = (
@@ -458,7 +441,8 @@ export const PecuniaApp = Html.component({
     route: PecuniaRoute,
     selectedProfileId: Schema.NullOr(Schema.String),
     sidebarCollapsed: Schema.NullOr(Schema.Boolean),
-    theme: ThemeSchema,
+    systemDark: Schema.Boolean,
+    themePreference: ThemePreferenceSchema,
   }),
   name: "PecuniaApp",
   props: Schema.Struct({
@@ -488,7 +472,8 @@ export const PecuniaApp = Html.component({
     route: props.route,
     selectedProfileId: null,
     sidebarCollapsed: null,
-    theme: "light",
+    systemDark: readSystemDark(),
+    themePreference: readStoredThemePreference(),
   }),
   subscriptions: ({ model, queries }) => {
     const setup = AsyncResult.isSuccess(queries.setup)
@@ -532,6 +517,33 @@ export const PecuniaApp = Html.component({
           )
         )
       ),
+      Subscription.make(
+        "themePreference",
+        Stream.fromEffect(
+          Effect.sync(() =>
+            PecuniaAppMessage.ChangedThemePreference({
+              preference: readStoredThemePreference(),
+            })
+          )
+        )
+      ),
+      Subscription.make("themeStorage", THEME_STORAGE_KEY, (key) =>
+        storedThemeChanges(key).pipe(
+          Stream.map((preference) =>
+            PecuniaAppMessage.ChangedThemePreference({ preference })
+          )
+        )
+      ),
+      HtmlSubscription.onCustomEvent(THEME_CHANGE_EVENT, ({ detail }) =>
+        Option.match(decodeThemePreference(detail), {
+          onNone: () => undefined,
+          onSome: (preference) =>
+            PecuniaAppMessage.ChangedThemePreference({ preference }),
+        })
+      ),
+      HtmlSubscription.onMediaQuery(SYSTEM_DARK_QUERY, (dark) =>
+        PecuniaAppMessage.ChangedSystemDark({ dark })
+      ),
       profileParam === null
         ? null
         : Subscription.make("profileUrl", profileParam, (param) =>
@@ -544,13 +556,15 @@ export const PecuniaApp = Html.component({
   update: ($, message) =>
     PecuniaAppMessage.match(message, {
       ChangedRoute: ({ route }) => $.evolve({ route }),
+      ChangedSystemDark: ({ dark }) => $.evolve({ systemDark: dark }),
+      ChangedThemePreference: ({ preference }) =>
+        $.evolve({ themePreference: preference }),
       ClickedBackToDashboard: () =>
         $.run(
           Router.push(PecuniaRoute, PecuniaRoute.Dashboard()).pipe(
             Command.asNoop
           )
         ),
-      ClickedTheme: ({ theme }) => $.evolve({ theme }),
       IgnoredSavedProfile: () => $.model,
       IgnoredSavedSidebar: () => $.model,
       ReadBrowserProfile: ({ browserProfile }) => $.evolve({ browserProfile }),
@@ -607,6 +621,8 @@ export const PecuniaApp = Html.component({
         h.queries.savedSidebar.value);
 
     const currentPath = PecuniaRoute.printPath(model.route);
+
+    const theme = resolveTheme(model.themePreference, model.systemDark);
 
     const activeScreen = PecuniaRoute.match(model.route, {
       Aliases: () =>
@@ -689,7 +705,10 @@ export const PecuniaApp = Html.component({
       Settings: () =>
         SettingsPage(h, {
           key: `settings:${activeProfileId}`,
-          props: { profileId: activeProfileId },
+          props: {
+            profileId: activeProfileId,
+            themePreference: model.themePreference,
+          },
         }),
       Spending: () =>
         SpendingPage(h, {
@@ -713,8 +732,8 @@ export const PecuniaApp = Html.component({
     });
 
     return h.div
-      .attr("data-theme", model.theme)
-      .class(frameClassOf(model.theme, collapsed))
+      .attr("data-theme", theme)
+      .class(frameClassOf(theme, collapsed))
       .children(
         renderSidebar({
           activeProfileId,
@@ -723,7 +742,6 @@ export const PecuniaApp = Html.component({
           profileParam,
           route: model.route,
           setup,
-          theme: model.theme,
         }),
         h.main
           .class(

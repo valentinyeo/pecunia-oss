@@ -149,17 +149,13 @@ jobs:
                 }
 
                 for (const theme of themes) {
-                  const targetLabel = theme === "dark" ? "Dark" : "Light";
-                  const btn = page.locator("button", { hasText: new RegExp(`^${targetLabel}$`) }).first();
-                  if (await btn.count()) {
-                    await btn.click();
-                    await page.waitForFunction(
-                      (t) => document.querySelector(`[data-theme="${t}"]`) !== null,
-                      theme,
-                      { timeout: 5000 }
-                    );
-                    await page.waitForTimeout(150);
-                  }
+                  await page.emulateMedia({ colorScheme: theme });
+                  await page.waitForFunction(
+                    (t) => document.querySelector(`[data-theme="${t}"]`) !== null,
+                    theme,
+                    { timeout: 5000 }
+                  );
+                  await page.waitForTimeout(150);
 
                   const metrics = await page.evaluate(
                     ({ routeId, vpWidth, vpHeight }) => {
