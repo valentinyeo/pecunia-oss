@@ -1565,7 +1565,7 @@ const renderHistory = (
             .children("No payment to this vendor in the chosen dates.")
         : h.div.children(
             lines.length < 2 ? null : renderSparkline(h, lines, selectedId),
-            renderLedger(h, lines, selectedId)
+            renderLedger(h, lines.toReversed(), selectedId)
           )
     )
   );
