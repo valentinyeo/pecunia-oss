@@ -29,6 +29,10 @@ import { Match, Option, Predicate, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
+  readStoredFixedCostsPrefs,
+  saveFixedCostsSettings,
+} from "../../client/pecunia-ui/fixed-costs-prefs.js";
+import {
   FlagResearchCommand,
   ListVendorHistoryQuery,
   ReadFixedCostsQuery,
@@ -102,10 +106,6 @@ const ScopeSchema = Schema.Literals([
 ]);
 
 type Scope = typeof ScopeSchema.Type;
-
-const OrderSchema = Schema.Literals(["Grouped", "Largest"]);
-
-type Order = typeof OrderSchema.Type;
 
 const ScaleSchema = Schema.Literals(["Proportional", "Full"]);
 
@@ -182,7 +182,6 @@ export interface FixedCostsUrlState {
   readonly customFrom: string;
   readonly customTo: string;
   readonly historyRange: HistoryRange;
-  readonly order: Order;
   readonly preset: Timeframe | null;
   readonly scale: Scale;
   readonly scope: Scope;
@@ -216,7 +215,6 @@ export const fixedCostsUrlParams = (state: FixedCostsUrlState) => {
         : drilled
           ? "all-dates"
           : null,
-    order: state.order.toLowerCase(),
     q: textParam(state.search),
     scale: state.scale.toLowerCase(),
     scope: scopes.find((option) => option.id === state.scope)?.param ?? null,
@@ -239,46 +237,126 @@ const syncFixedCostsUrl = (state: FixedCostsLinkState) =>
 const pushFixedCostsUrl = (state: FixedCostsLinkState) =>
   pushUrlParams(fixedCostsLinkParams(state));
 
+const FixedCostsPrefsSchema = Schema.Struct({
+  customFrom: Schema.String,
+  customTo: Schema.String,
+  preset: Schema.NullOr(TimeframeSchema),
+  scale: ScaleSchema,
+  scope: ScopeSchema,
+});
+
+export type FixedCostsPrefs = typeof FixedCostsPrefsSchema.Type;
+
+export const DEFAULT_FIXED_COSTS_PREFS: FixedCostsPrefs = {
+  customFrom: "",
+  customTo: "",
+  preset: DEFAULT_TIMEFRAME,
+  scale: "Proportional",
+  scope: "All",
+};
+
+const decodeFixedCostsPrefs = Schema.decodeUnknownOption(
+  Schema.fromJsonString(FixedCostsPrefsSchema)
+);
+
+export const fixedCostsPrefsOf = (stored: string | null): FixedCostsPrefs =>
+  Option.getOrElse(
+    decodeFixedCostsPrefs(stored),
+    (): FixedCostsPrefs => DEFAULT_FIXED_COSTS_PREFS
+  );
+
+const prefsOfState = (state: FixedCostsUrlState): FixedCostsPrefs => ({
+  customFrom: state.customFrom,
+  customTo: state.customTo,
+  preset: state.preset,
+  scale: state.scale,
+  scope: state.scope,
+});
+
+const syncFixedCostsSettings = (state: FixedCostsLinkState) =>
+  saveFixedCostsSettings(
+    fixedCostsLinkParams(state),
+    JSON.stringify(prefsOfState(state))
+  );
+
 type WindowState = Pick<
   FixedCostsUrlState,
   "customFrom" | "customTo" | "preset" | "window"
 >;
 
-const windowStateOf = (params: URLSearchParams): WindowState => {
-  const from = params.get("from") ?? "";
-  const to = params.get("to") ?? "";
+const presetWindowStateOf = (preset: Timeframe): WindowState => ({
+  customFrom: "",
+  customTo: "",
+  preset,
+  window: windowOfTimeframe(preset),
+});
+
+const customWindowStateOf = (
+  from: string,
+  to: string
+): WindowState | null => {
   const custom = customWindowOf(from, to);
 
-  if (custom !== null) {
-    return { customFrom: from, customTo: to, preset: null, window: custom };
+  return custom === null
+    ? null
+    : { customFrom: from, customTo: to, preset: null, window: custom };
+};
+
+const savedWindowStateOf = (saved: FixedCostsPrefs): WindowState => {
+  if (saved.preset !== null) {
+    return presetWindowStateOf(saved.preset);
   }
 
-  const preset = timeframeOfParam(params.get("window")) ?? DEFAULT_TIMEFRAME;
+  return (
+    customWindowStateOf(saved.customFrom, saved.customTo) ??
+    presetWindowStateOf(DEFAULT_TIMEFRAME)
+  );
+};
 
-  return {
-    customFrom: "",
-    customTo: "",
-    preset,
-    window: windowOfTimeframe(preset),
-  };
+const windowStateOf = (
+  params: URLSearchParams,
+  saved: FixedCostsPrefs
+): WindowState => {
+  const custom = customWindowStateOf(
+    params.get("from") ?? "",
+    params.get("to") ?? ""
+  );
+
+  if (custom !== null) {
+    return custom;
+  }
+
+  const preset = timeframeOfParam(params.get("window"));
+
+  return preset === null
+    ? savedWindowStateOf(saved)
+    : presetWindowStateOf(preset);
+};
+
+const scaleOfParam = (raw: string | null): Scale | null => {
+  if (raw === "full") {
+    return "Full";
+  }
+
+  return raw === "proportional" ? "Proportional" : null;
 };
 
 export const fixedCostsStateFromUrl = (
-  params: URLSearchParams
+  params: URLSearchParams,
+  saved: FixedCostsPrefs = DEFAULT_FIXED_COSTS_PREFS
 ): FixedCostsUrlState => {
   const vendor = textParam(params.get("vendor"));
 
   return {
-    ...windowStateOf(params),
+    ...windowStateOf(params, saved),
     historyRange:
       vendor !== null && params.get("history") !== "timeframe"
         ? "AllDates"
         : "Timeframe",
-    order: params.get("order") === "largest" ? "Largest" : "Grouped",
-    scale: params.get("scale") === "full" ? "Full" : "Proportional",
+    scale: scaleOfParam(params.get("scale")) ?? saved.scale,
     scope:
       scopes.find((option) => option.param === params.get("scope"))?.id ??
-      "All",
+      saved.scope,
     search: params.get("q") ?? "",
     selectedCategory:
       vendor === null ? null : textParam(params.get("category")),
@@ -287,9 +365,10 @@ export const fixedCostsStateFromUrl = (
 };
 
 const fixedCostsLinkStateFromUrl = (
-  params: URLSearchParams
+  params: URLSearchParams,
+  saved: FixedCostsPrefs
 ): FixedCostsLinkState => {
-  const state = fixedCostsStateFromUrl(params);
+  const state = fixedCostsStateFromUrl(params, saved);
 
   return {
     ...state,
@@ -348,7 +427,6 @@ const FixedCostsModelSchema = Schema.Struct({
   feedback: Schema.NullOr(Schema.String),
   historyRange: HistoryRangeSchema,
   justMovedVendor: Schema.NullOr(Schema.String),
-  order: OrderSchema,
   pendingMoves: Schema.Array(PendingVendorMoveSchema),
   preset: Schema.NullOr(TimeframeSchema),
   scale: ScaleSchema,
@@ -369,7 +447,6 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   ClickedBack: {},
   ClickedHistoryRange: {},
   ClickedLine: { lineId: Schema.String },
-  ClickedOrder: {},
   ClickedPreset: { preset: TimeframeSchema },
   ClickedResearch: { flag: Schema.Boolean, lineId: Schema.String },
   ClickedReview: { lineId: Schema.String },
@@ -386,7 +463,7 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   FailedResearch: { message: Schema.String },
   FailedReview: { message: Schema.String },
   LeftDropTarget: { categoryId: Schema.String },
-  PoppedUrl: { search: Schema.String },
+  PoppedUrl: { prefs: Schema.NullOr(Schema.String), search: Schema.String },
   PressedEscape: {},
   RequestedMove: { categoryId: Schema.String, vendor: Schema.String },
   StartedDrag: { vendor: Schema.String },
@@ -665,66 +742,6 @@ const searchedVendorsOf = (
     ? vendors
     : vendors.filter((vendor) => vendor.vendor.toLowerCase().includes(needle));
 
-const categoryClusterRank = new Map<string, number>([
-  ["software & saas", 10],
-  ["software", 10],
-  ["ai", 11],
-  ["marketing", 12],
-  ["ads", 13],
-  ["phone & internet", 14],
-  ["hardware & gadgets", 15],
-  ["staff", 20],
-  ["education", 21],
-  ["bank fees", 22],
-  ["postage", 23],
-  ["tax", 24],
-  ["rent", 25],
-  ["general", 26],
-  ["groceries", 40],
-  ["eating out", 41],
-  ["takeaways", 42],
-  ["travel", 50],
-  ["transport", 51],
-  ["home", 60],
-  ["utilities", 61],
-  ["shopping", 62],
-  ["health & beauty", 63],
-  ["bjj", 64],
-  ["entertainment", 65],
-  ["xxx", 66],
-  ["savings & investments", 80],
-  ["transfers", 81],
-  ["internal transfer", 82],
-  ["uncategorised", 90],
-]);
-
-const clusterRankOf = (category: VisibleCategory): number => {
-  if (category.categoryId === null) {
-    return 90;
-  }
-
-  const normalized = category.label
-    .trim()
-    .toLowerCase()
-    .replaceAll(/\s+/gu, " ");
-
-  const known = categoryClusterRank.get(normalized);
-
-  if (known !== undefined) {
-    return known;
-  }
-
-  if (category.spendBucket === "business") {
-    return 29;
-  }
-
-  if (category.spendBucket === "mixed") {
-    return 35;
-  }
-
-  return 69;
-};
-
 const byVisibleSpend = (
   left: VisibleCategory,
   right: VisibleCategory
@@ -736,24 +753,10 @@ const byVisibleSpend = (
   return left.label.localeCompare(right.label);
 };
 
-const byClusteredOrder = (
-  left: VisibleCategory,
-  right: VisibleCategory
-): number => {
-  const rankDiff = clusterRankOf(left) - clusterRankOf(right);
-
-  if (rankDiff !== 0) {
-    return rankDiff;
-  }
-
-  return byVisibleSpend(left, right);
-};
-
 const visibleCategoriesOf = (
   report: FixedCostsReport,
   scope: Scope,
-  search: string,
-  order: Order
+  search: string
 ): readonly VisibleCategory[] => {
   const needle = search.trim().toLowerCase();
 
@@ -788,7 +791,7 @@ const visibleCategoriesOf = (
             },
           ];
     })
-    .toSorted(order === "Largest" ? byVisibleSpend : byClusteredOrder);
+    .toSorted(byVisibleSpend);
 };
 
 const totalOf = (categories: readonly VisibleCategory[]): number => {
@@ -886,7 +889,7 @@ const renderTopbar = (
   const categories =
     report === null
       ? []
-      : visibleCategoriesOf(report, model.scope, model.search, model.order);
+      : visibleCategoriesOf(report, model.scope, model.search);
 
   return h.div.class(sx(fixedCostsStyles.topbar)).children(
     h.div
@@ -918,14 +921,6 @@ const renderTopbar = (
         messageOf: (scope) => FixedCostsMessage.ClickedScope({ scope }),
         options: scopes,
       }),
-      h.button
-        .attr("type", "button")
-        .attr("aria-pressed", String(model.order === "Largest"))
-        .class(sx(pecuniaUiStyles.button, styles.focus))
-        .on("click", FixedCostsMessage.ClickedOrder())
-        .children(
-          model.order === "Largest" ? "Order: Largest" : "Order: Grouped"
-        ),
       h.button
         .attr("type", "button")
         .attr("aria-pressed", String(model.scale === "Full"))
@@ -1119,12 +1114,7 @@ const renderColumns = (
   model: FixedCostsModel,
   report: FixedCostsReport
 ) => {
-  const categories = visibleCategoriesOf(
-    report,
-    model.scope,
-    model.search,
-    model.order
-  );
+  const categories = visibleCategoriesOf(report, model.scope, model.search);
 
   if (categories.length === 0) {
     return h.p
@@ -1744,7 +1734,10 @@ export const FixedCostsPage = Html.component({
 }).make({
   head: () => [Head.title("All expenses")],
   init: () => ({
-    ...fixedCostsLinkStateFromUrl(readSearchParams()),
+    ...fixedCostsLinkStateFromUrl(
+      readSearchParams(),
+      fixedCostsPrefsOf(readStoredFixedCostsPrefs())
+    ),
     dragOver: null,
     dragVendor: null,
     feedback: null,
@@ -1758,7 +1751,12 @@ export const FixedCostsPage = Html.component({
     Subscription.make(
       "poppedUrl",
       poppedUrlSearches().pipe(
-        Stream.map((search) => FixedCostsMessage.PoppedUrl({ search }))
+        Stream.map((search) =>
+          FixedCostsMessage.PoppedUrl({
+            prefs: readStoredFixedCostsPrefs(),
+            search,
+          })
+        )
       )
     ),
   ],
@@ -1778,7 +1776,9 @@ export const FixedCostsPage = Html.component({
 
         const next = { customFrom: value, customTo: to, preset: null, window };
 
-        return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));
+        return $.evolve(next).run(
+          syncFixedCostsSettings({ ...$.model, ...next })
+        );
       },
       ChangedSearch: ({ value }) =>
         $.evolve({ search: value }).run(
@@ -1803,7 +1803,9 @@ export const FixedCostsPage = Html.component({
           window,
         };
 
-        return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));
+        return $.evolve(next).run(
+          syncFixedCostsSettings({ ...$.model, ...next })
+        );
       },
       ClickedBack: () => {
         const next = {
@@ -1827,13 +1829,6 @@ export const FixedCostsPage = Html.component({
         $.evolve({ selectedLineId: lineId }).run(
           syncFixedCostsUrl({ ...$.model, selectedLineId: lineId })
         ),
-      ClickedOrder: () => {
-        const order = $.model.order === "Largest" ? "Grouped" : "Largest";
-
-        return $.evolve({ order }).run(
-          syncFixedCostsUrl({ ...$.model, order })
-        );
-      },
       ClickedPreset: ({ preset }) => {
         const next = {
           customFrom: "",
@@ -1842,7 +1837,9 @@ export const FixedCostsPage = Html.component({
           window: windowOfTimeframe(preset),
         };
 
-        return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));
+        return $.evolve(next).run(
+          syncFixedCostsSettings({ ...$.model, ...next })
+        );
       },
       ClickedResearch: ({ flag, lineId }) =>
         $.evolve({ feedback: null }).run(
@@ -1871,11 +1868,11 @@ export const FixedCostsPage = Html.component({
         const scale = $.model.scale === "Full" ? "Proportional" : "Full";
 
         return $.evolve({ scale }).run(
-          syncFixedCostsUrl({ ...$.model, scale })
+          syncFixedCostsSettings({ ...$.model, scale })
         );
       },
       ClickedScope: ({ scope }) =>
-        $.evolve({ scope }).run(syncFixedCostsUrl({ ...$.model, scope })),
+        $.evolve({ scope }).run(syncFixedCostsSettings({ ...$.model, scope })),
       ClickedVendor: ({ category, vendor }) =>
         $.evolve({
           feedback: null,
@@ -1911,9 +1908,12 @@ export const FixedCostsPage = Html.component({
         $.model.dragOver === categoryId
           ? $.evolve({ dragOver: null })
           : $.model,
-      PoppedUrl: ({ search }) =>
+      PoppedUrl: ({ prefs, search }) =>
         $.evolve({
-          ...fixedCostsLinkStateFromUrl(new URLSearchParams(search)),
+          ...fixedCostsLinkStateFromUrl(
+            new URLSearchParams(search),
+            fixedCostsPrefsOf(prefs)
+          ),
           feedback: null,
         }),
       PressedEscape: () => {

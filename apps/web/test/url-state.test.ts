@@ -172,7 +172,6 @@ describe("All expenses in the URL", () => {
 
     expect(state.preset).toBe("LastMonth");
     expect(state.scope).toBe("All");
-    expect(state.order).toBe("Grouped");
     expect(state.scale).toBe("Proportional");
     expect(state.historyRange).toBe("Timeframe");
     expect(state.selectedVendor).toBeNull();
@@ -191,7 +190,6 @@ describe("All expenses in the URL", () => {
       category: null,
       from: null,
       history: null,
-      order: "grouped",
       q: "cloud",
       scale: "proportional",
       scope: "recurring",
@@ -204,7 +202,7 @@ describe("All expenses in the URL", () => {
   it("restores a custom date range and an open vendor drilldown", () => {
     const state = fixedCostsStateFromUrl(
       new URLSearchParams(
-        "from=2025-01-01&to=2025-03-31&category=Software&vendor=Demo+Cloud&history=all-dates&order=largest&scale=full"
+        "from=2025-01-01&to=2025-03-31&category=Software&vendor=Demo+Cloud&history=all-dates&scale=full"
       )
     );
 
@@ -220,7 +218,6 @@ describe("All expenses in the URL", () => {
       category: "Software",
       from: "2025-01-01",
       history: "all-dates",
-      order: "largest",
       q: null,
       scale: "full",
       scope: "all",
@@ -231,7 +228,7 @@ describe("All expenses in the URL", () => {
   });
 
   it("closes the vendor and keeps the list filters when Back pops the drill-in", () => {
-    const list = "window=3m&scope=recurring&q=cloud&order=largest";
+    const list = "window=3m&scope=recurring&q=cloud";
     const drilled = fixedCostsStateFromUrl(
       new URLSearchParams(
         `${list}&category=Software&vendor=Demo+Cloud&history=all-dates`
