@@ -224,9 +224,9 @@ const SidebarNav = Html.component({
   model: Schema.Struct({}),
   name: "SidebarNav",
   props: Schema.Struct({
+    activePath: Schema.String,
     activeProfileId: Schema.String,
     profileParam: Schema.NullOr(Schema.String),
-    route: PecuniaRoute,
   }),
   queries: {
     coverage: {
@@ -250,7 +250,7 @@ const SidebarNav = Html.component({
     SidebarNavMessage.match(message, {
       Ignored: () => $,
     }),
-  view: (h, _model, props) => {
+  view: (h) => {
     const inbox = AsyncResult.isSuccess(h.queries.studio)
       ? h.queries.studio.value.inbox.length
       : 0;
@@ -274,11 +274,8 @@ const SidebarNav = Html.component({
                   .filter((item) => item.section === heading)
                   .map((item) => {
                     const path = PecuniaRoute.print(item.route);
-                    const href = hrefWithProfile(path, props.profileParam);
-                    const active = Predicate.isTagged(
-                      props.route,
-                      item.route._tag
-                    );
+                    const href = hrefWithProfile(path, h.props.profileParam);
+                    const active = path === h.props.activePath;
                     const badge = navBadgeOf(item.route, {
                       inbox,
                       missingInvoices,
@@ -384,9 +381,9 @@ const renderSidebar = ({
     SidebarNav(h, {
       key: `sidebar-nav:${activeProfileId}`,
       props: {
+        activePath: PecuniaRoute.print(route),
         activeProfileId,
         profileParam,
-        route,
       },
     }),
     renderThemeGroup(h, theme)
