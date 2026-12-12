@@ -1,11 +1,16 @@
 import { normalizeName } from "@pecunia/bank-lines";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
+import { NeedsHumanBlockerKindSchema } from "@pecunia/invoices";
 import { Clock, Data, DateTime, Effect, Option, Schema } from "effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 export const DEFAULT_PENDING_RESEARCH_LIMIT = 100;
 
 export const MAX_PENDING_RESEARCH_LIMIT = 500;
+
+export const MAX_NEEDS_HUMAN_TRANSACTIONS = 200;
+
+const NEEDS_HUMAN_CHUNK = 50;
 
 const HttpUrlSchema = Schema.String.check(
   Schema.isPattern(/^https?:\/\/\S+$/u)
@@ -72,6 +77,29 @@ export const UpsertSubscriptionRequestSchema = Schema.Struct({
 export type UpsertSubscriptionRequest =
   typeof UpsertSubscriptionRequestSchema.Type;
 
+const NeedsHumanTransactionIdsSchema = Schema.Array(Schema.NonEmptyString);
+
+export const FlagNeedsHumanRequestSchema = Schema.Struct({
+  actionNote: Schema.String,
+  blockerKind: NeedsHumanBlockerKindSchema,
+  portalUrl: Schema.optional(HttpUrlSchema),
+  transactionIds: NeedsHumanTransactionIdsSchema,
+});
+
+export type FlagNeedsHumanRequest = typeof FlagNeedsHumanRequestSchema.Type;
+
+export const ClearNeedsHumanRequestSchema = Schema.Struct({
+  clear: Schema.Literal(true),
+  transactionIds: NeedsHumanTransactionIdsSchema,
+});
+
+export const NeedsHumanRequestSchema = Schema.Union([
+  ClearNeedsHumanRequestSchema,
+  FlagNeedsHumanRequestSchema,
+]);
+
+export type NeedsHumanRequest = typeof NeedsHumanRequestSchema.Type;
+
 export interface PendingResearchQuery {
   readonly limit: number;
   readonly profileId: string | null;
@@ -124,6 +152,12 @@ export interface UpsertSubscriptionResult {
   readonly subscriptionId: string;
 }
 
+export interface NeedsHumanResult {
+  readonly cleared?: boolean;
+  readonly count: number;
+  readonly ok: true;
+}
+
 export class ResearchFailure extends Data.TaggedError("ResearchFailure")<{
   readonly error: string;
   readonly status: 400 | 404 | 502;
@@ -141,6 +175,11 @@ const storeUnavailable = () =>
 const IdRowSchema = Schema.Struct({ id: Schema.String });
 
 const TransactionProfileRowSchema = Schema.Struct({
+  profile_id: Schema.String,
+});
+
+const TransactionOwnerRowSchema = Schema.Struct({
+  id: Schema.String,
   profile_id: Schema.String,
 });
 
@@ -189,6 +228,9 @@ const INSERT_SUBSCRIPTION =
 
 const UPDATE_SUBSCRIPTION =
   "UPDATE subscriptions SET frequency = ?, typical_minor = ?, typical_currency = ?, typical_base_minor = ?, base_currency = ?, status = ?, status_changed_at = ?, last_charged_on = ?, next_expected_on = ?, category_id = ?, notes = ?, updated_at = ? WHERE profile_id = ? AND id = ?";
+
+const UPSERT_NEEDS_HUMAN =
+  "INSERT INTO invoice_needs_human (transaction_id, profile_id, blocker_kind, action_note, portal_url, flagged_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (transaction_id) DO UPDATE SET profile_id = excluded.profile_id, blocker_kind = excluded.blocker_kind, action_note = excluded.action_note, portal_url = excluded.portal_url, updated_at = excluded.updated_at";
 
 const frequencySteps = {
   annual: { months: 12 },
@@ -624,4 +666,107 @@ export const upsertSubscription = (
       payeeId,
       subscriptionId: existing.id,
     } satisfies UpsertSubscriptionResult;
+  });
+
+const placeholdersOf = (count: number): string =>
+  Array.from({ length: count }, () => "?").join(", ");
+
+const chunksOf = (ids: readonly string[]): readonly (readonly string[])[] => {
+  const count = Math.ceil(ids.length / NEEDS_HUMAN_CHUNK);
+
+  return Array.from({ length: count }, (_, index) =>
+    ids.slice(index * NEEDS_HUMAN_CHUNK, (index + 1) * NEEDS_HUMAN_CHUNK)
+  );
+};
+
+const clearNeedsHuman = (
+  ids: readonly string[]
+): Effect.Effect<NeedsHumanResult, ResearchFailure, SqliteClient> =>
+  Effect.gen(function* clearNeedsHumanFlags() {
+    const sql = yield* SqliteClient;
+
+    const results = yield* sql
+      .batch(
+        chunksOf(ids).map((chunk) => ({
+          params: chunk,
+          sql: `DELETE FROM invoice_needs_human WHERE transaction_id IN (${placeholdersOf(chunk.length)})`,
+        }))
+      )
+      .pipe(Effect.mapError(storeUnavailable));
+
+    return {
+      cleared: true,
+      count: results.reduce((total, result) => total + result.changes, 0),
+      ok: true,
+    } satisfies NeedsHumanResult;
+  });
+
+const flagNeedsHuman = (
+  request: FlagNeedsHumanRequest,
+  ids: readonly string[]
+): Effect.Effect<NeedsHumanResult, ResearchFailure, SqliteClient> =>
+  Effect.gen(function* flagNeedsHumanTransactions() {
+    const actionNote = request.actionNote.trim();
+
+    if (actionNote.length === 0) {
+      return yield* rejected("InvalidRequest");
+    }
+
+    const sql = yield* SqliteClient;
+
+    const pages = yield* Effect.forEach(chunksOf(ids), (chunk) =>
+      sql
+        .query(
+          `SELECT id, profile_id FROM transactions WHERE id IN (${placeholdersOf(chunk.length)})`,
+          chunk,
+          TransactionOwnerRowSchema
+        )
+        .pipe(Effect.mapError(storeUnavailable))
+    );
+
+    const found = pages.flat();
+
+    if (found.length !== ids.length) {
+      return yield* missing("TransactionNotFound");
+    }
+
+    const now = yield* Clock.currentTimeMillis;
+
+    yield* sql
+      .batch(
+        found.map((transaction) => ({
+          params: [
+            transaction.id,
+            transaction.profile_id,
+            request.blockerKind,
+            actionNote,
+            request.portalUrl ?? null,
+            now,
+            now,
+          ],
+          sql: UPSERT_NEEDS_HUMAN,
+        }))
+      )
+      .pipe(Effect.mapError(storeUnavailable));
+
+    return { count: found.length, ok: true } satisfies NeedsHumanResult;
+  });
+
+export const writeNeedsHuman = (
+  request: NeedsHumanRequest
+): Effect.Effect<NeedsHumanResult, ResearchFailure, SqliteClient> =>
+  Effect.gen(function* writeNeedsHumanFlags() {
+    const requested = request.transactionIds.length;
+
+    if (requested === 0 || requested > MAX_NEEDS_HUMAN_TRANSACTIONS) {
+      return yield* rejected("InvalidRequest");
+    }
+
+    const ids = [...new Set(request.transactionIds)];
+
+    if ("clear" in request) {
+      return yield* clearNeedsHuman(ids);
+    }
+
+    return yield* flagNeedsHuman(request, ids);
   });

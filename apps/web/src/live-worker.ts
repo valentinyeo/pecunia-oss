@@ -61,14 +61,17 @@ import {
   flagResearch,
   FlagResearchRequestSchema,
   listPendingResearch,
+  NeedsHumanRequestSchema,
   pendingLimitOf,
   resolveResearch,
   ResolveResearchRequestSchema,
   upsertSubscription,
   UpsertSubscriptionRequestSchema,
+  writeNeedsHuman,
 } from "./live-research.js";
 import type {
   FlagResearchResult,
+  NeedsHumanResult,
   PendingResearchResult,
   ResearchFailure,
   ResolveResearchResult,
@@ -710,6 +713,7 @@ type LiveJsonBody =
   | InvoiceUploadBody
   | LiveErrorBody
   | LivePriceRefreshSummary
+  | NeedsHumanResult
   | PendingResearchResult
   | ResolveResearchResult
   | SanitizedWiseSyncSummary
@@ -1878,6 +1882,10 @@ const decodeUpsertSubscription = Schema.decodeEffect(
   Schema.fromJsonString(UpsertSubscriptionRequestSchema)
 );
 
+const decodeNeedsHuman = Schema.decodeEffect(
+  Schema.fromJsonString(NeedsHumanRequestSchema)
+);
+
 type ResearchWork<Body> = Effect.Effect<
   Body,
   ResearchFailure,
@@ -2113,6 +2121,15 @@ const routePostResearch = (
       bindings,
       decodeUpsertSubscription,
       upsertSubscription
+    );
+  }
+
+  if (pathname === "/app/invoices/needs-human") {
+    return researchPostResponse(
+      request,
+      bindings,
+      decodeNeedsHuman,
+      writeNeedsHuman
     );
   }
 
