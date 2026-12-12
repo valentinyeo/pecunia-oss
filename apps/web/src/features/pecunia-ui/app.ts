@@ -65,6 +65,7 @@ import {
 } from "./styles.js";
 import { SubscriptionsPage } from "./subscriptions.js";
 import { TransactionsPage } from "./transactions.js";
+import { VendorsPage } from "./vendors.js";
 
 const BrowserProfileSchema = Schema.Struct({
   storedProfileId: Schema.NullOr(Schema.String),
@@ -728,6 +729,11 @@ export const PecuniaApp = Html.component({
             profileId: activeProfileId,
             title: "Transactions",
           },
+        }),
+      Vendors: () =>
+        VendorsPage(h, {
+          key: `vendors:${activeProfileId}`,
+          props: { profileId: activeProfileId },
         }),
     });
 

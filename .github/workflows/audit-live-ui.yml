@@ -61,6 +61,7 @@ jobs:
             { id: "subscriptions", path: "/app/subscriptions", expectText: "Subscriptions" },
             { id: "investments", path: "/app/investments", expectText: "Investments" },
             { id: "spending", path: "/app/spending", expectText: "Spending" },
+            { id: "vendors", path: "/app/vendors", expectText: "Vendors" },
             { id: "fixed-costs", path: "/app/fixed-costs", expectText: "All expenses" },
             { id: "income", path: "/app/income", expectText: "Income" },
             { id: "months", path: "/app/months", expectText: "Monthly" },

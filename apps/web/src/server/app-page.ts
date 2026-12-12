@@ -21,6 +21,7 @@ export const appPrerenderPaths = [
   "/app/spending",
   "/app/subscriptions",
   "/app/transactions",
+  "/app/vendors",
 ] as const;
 
 const routeOf = (request: Request) => {

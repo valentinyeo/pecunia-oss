@@ -19,6 +19,7 @@ export const PecuniaRoute = Route.union({
   Spending: Route.make("/app/spending"),
   Subscriptions: Route.make("/app/subscriptions"),
   Transactions: Route.make("/app/transactions"),
+  Vendors: Route.make("/app/vendors"),
 });
 
 export type PecuniaRouteValue = typeof PecuniaRoute.Type;
@@ -56,6 +57,7 @@ export const navItems: readonly NavItem[] = [
     route: PecuniaRoute.FixedCosts(),
     section: "Analytics",
   },
+  { label: "Vendors", route: PecuniaRoute.Vendors(), section: "Analytics" },
   { label: "Spending", route: PecuniaRoute.Spending(), section: "Analytics" },
   { label: "Income", route: PecuniaRoute.Income(), section: "Analytics" },
   { label: "Monthly", route: PecuniaRoute.Months(), section: "Analytics" },
@@ -93,4 +95,5 @@ export const routeTitle = (route: PecuniaRouteValue): string =>
     Spending: () => "Spending",
     Subscriptions: () => "Subscriptions",
     Transactions: () => "Transactions",
+    Vendors: () => "Vendors",
   });
