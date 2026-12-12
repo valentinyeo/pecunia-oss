@@ -38,6 +38,7 @@ import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
 import type { DateBounds, Timeframe } from "./timeframe.js";
 import {
+  DEFAULT_TIMEFRAME,
   TimeframeSchema,
   dateBoundsOf,
   isWithinBounds,
@@ -276,7 +277,7 @@ const rowsInTimeframeOf = (
 const boundsOf = (timeframe: Timeframe, today: DateOnly | null) =>
   today === null ? null : dateBoundsOf(timeframe, today);
 
-const monthChoiceOfTimeframe = (timeframe: Timeframe): string | null =>
+const monthChoiceOfTimeframe = (timeframe: Timeframe) =>
   timeframe === "All" ? null : ALL_MONTHS;
 
 const rowsInMonthOf = (
@@ -1814,7 +1815,8 @@ export const InvoicesPage = Html.component({
   head: () => [Head.title("Invoices")],
   init: () => {
     const params = readSearchParams();
-    const timeframe = timeframeOfParam(params.get("window")) ?? "All";
+    const timeframe =
+      timeframeOfParam(params.get("window")) ?? DEFAULT_TIMEFRAME;
 
     return {
       attachDocPick: "",

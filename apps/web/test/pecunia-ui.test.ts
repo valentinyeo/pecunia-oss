@@ -664,6 +664,11 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           );
 
           yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(
+              HtmlLocator.role("button", { name: "Time frame: Last Month" })
+            )
+            .toHaveAttribute("aria-pressed", "true");
           yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
           yield* play.expect(Locator.text("€3,588.00")).toExist();
 
@@ -680,7 +685,7 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
   );
 
   it.effect(
-    "edits a bank line note on /app/transactions and persists it in D1",
+    "opens /app/transactions on Last Month, then edits an older bank line note under All and persists it in D1",
     () =>
       Effect.gen(function* testTransactionsPlay() {
         const layer = yield* acquireLivePecuniaLayer("/app/transactions");
@@ -691,6 +696,17 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             Router.props(PecuniaRoute)
           );
 
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(
+              HtmlLocator.role("button", { name: "Time frame: Last Month" })
+            )
+            .toHaveAttribute("aria-pressed", "true");
+          yield* play.expect(Locator.text("Demo Rail")).toBeAbsent();
+
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: All" })
+          );
           yield* waitForIdle(() => play.root.pending());
           yield* play.expect(Locator.text("Demo Rail")).toExist();
 
@@ -764,7 +780,7 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
   );
 
   it.effect(
-    "opens /app/invoices on the latest month, filters with count pills, expands the PDF viewer, collapses the sidebar, and records an exception in D1",
+    "opens /app/invoices on Last Month, shows the latest month under All, filters with count pills, expands the PDF viewer, collapses the sidebar, and records an exception in D1",
     () =>
       Effect.gen(function* testInvoicesPlay() {
         const ssrLayer = yield* acquireLivePecuniaLayer("/app/invoices");
@@ -776,7 +792,6 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
         ).pipe(Effect.provide(ssrLayer));
 
         expect(rendered.html).toContain("Invoices");
-        expect(rendered.html).toContain("Demo Cloud Hosting");
         expect(rendered.html).toContain("Missing");
         expect(rendered.html).toContain("Collapse sidebar");
         expect(rendered.html).not.toContain("Demo Rail");
@@ -789,6 +804,15 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             Router.props(PecuniaRoute)
           );
 
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(
+              HtmlLocator.role("button", { name: "Time frame: Last Month" })
+            )
+            .toHaveAttribute("aria-pressed", "true");
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: All" })
+          );
           yield* waitForIdle(() => play.root.pending());
           yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
           yield* play.expect(Locator.text("Demo Rail")).toBeAbsent();
@@ -885,6 +909,10 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           );
 
           yield* waitForIdle(() => play.root.pending());
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: All" })
+          );
+          yield* waitForIdle(() => play.root.pending());
           yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
           yield* play.expect(Locator.text("Demo Supermarket")).toBeAbsent();
           yield* play
@@ -929,6 +957,10 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             Router.props(PecuniaRoute)
           );
 
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: All" })
+          );
           yield* waitForIdle(() => play.root.pending());
           yield* play
             .expect(Locator.text("Drive archive: 1/2 archived"))

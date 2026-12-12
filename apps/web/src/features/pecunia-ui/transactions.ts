@@ -28,6 +28,7 @@ import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
 import type { Timeframe } from "./timeframe.js";
 import {
+  DEFAULT_TIMEFRAME,
   TimeframeSchema,
   timeframeOfParam,
   timeframeParamOf,
@@ -190,7 +191,7 @@ export const TransactionsPage = Html.component({
       noteDraft: "",
       review: reviewOfParam(params.get("review")) ?? props.initialReview,
       search: params.get("q") ?? "",
-      timeframe: timeframeOfParam(params.get("window")) ?? "All",
+      timeframe: timeframeOfParam(params.get("window")) ?? DEFAULT_TIMEFRAME,
     };
   },
   update: ($, message) =>

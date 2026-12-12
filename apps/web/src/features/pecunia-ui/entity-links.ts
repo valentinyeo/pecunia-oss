@@ -70,6 +70,7 @@ export const transactionsSearchHref = (
   hrefOf(PecuniaRoute.print(PecuniaRoute.Transactions()), [
     ["profile", profileOf(options)],
     ["q", query],
+    ["window", "all"],
   ]);
 
 export const counterpartyHref = (

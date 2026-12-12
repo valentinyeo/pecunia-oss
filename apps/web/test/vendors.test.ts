@@ -31,7 +31,7 @@ const UrlStateSchema = Schema.Struct({
 
 const defaults = {
   dir: "desc",
-  preset: "All",
+  preset: "LastMonth",
   scope: "all",
   search: "",
   sort: "spend",
@@ -164,7 +164,7 @@ describe("vendors page", () => {
     }
   );
 
-  it("a bare link opens the lifetime leaderboard, biggest first", () => {
+  it("a bare link opens last month's leaderboard, biggest first", () => {
     expect(vendorsStateFromUrl(new URLSearchParams())).toEqual(defaults);
   });
 

@@ -83,6 +83,7 @@ describe("entity links", () => {
       expect(out.params.get("vendor")).toBe(name);
       expect(incoming.path).toBe("/app/transactions");
       expect(incoming.params.get("q")).toBe(name);
+      expect(incoming.params.get("window")).toBe("all");
       expect(transfer.path).toBe("/app/transactions");
       expect(
         linkOf(transactionsSearchHref(name, { profile: null })).params.get("q")

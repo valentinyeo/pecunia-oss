@@ -21,6 +21,7 @@ import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
 import type { Timeframe } from "./timeframe.js";
 import {
+  DEFAULT_TIMEFRAME,
   TimeframeSchema,
   dateBoundsOf,
   isWithinBounds,
@@ -205,7 +206,7 @@ export const SubscriptionsPage = Html.component({
       feedback: null,
       filter: statusFilterOfParam(params.get("filter")) ?? "Active",
       sort: sortOrderOfParam(params.get("sort")) ?? "Largest",
-      timeframe: timeframeOfParam(params.get("window")) ?? "All",
+      timeframe: timeframeOfParam(params.get("window")) ?? DEFAULT_TIMEFRAME,
     };
   },
   update: ($, message) =>
@@ -351,8 +352,9 @@ export const SubscriptionsPage = Html.component({
               .class(sx(pecuniaUiStyles.muted))
               .children("Loading repeat payments…"),
           onSuccess: ({ value: page }) => {
-            const charged = page.subscriptions.filter((sub) =>
-              isWithinBounds(bounds, sub.lastChargedOn)
+            const charged = page.subscriptions.filter(
+              (sub) =>
+                isActive(sub) || isWithinBounds(bounds, sub.lastChargedOn)
             );
 
             const shown = sortSubscriptions(

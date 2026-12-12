@@ -3,7 +3,7 @@ import {
   FixedCostsWindowSchema,
   resolveFixedCostsWindow,
 } from "@pecunia/reporting";
-import { Match, Schema } from "effect";
+import { Match, Predicate, Schema } from "effect";
 
 const windows = FixedCostsWindowSchema.cases;
 
@@ -34,6 +34,8 @@ export const timeframes: readonly {
 ];
 
 export const TIMEFRAME_LABEL = "Time frame";
+
+export const DEFAULT_TIMEFRAME = "LastMonth";
 
 export const windowOfTimeframe = (timeframe: Timeframe): FixedCostsWindow =>
   Match.value(timeframe).pipe(
@@ -67,7 +69,9 @@ export const dateBoundsOf = (
 ): DateBounds | null => {
   const bound = resolveFixedCostsWindow(windowOfTimeframe(timeframe), today);
 
-  return bound._tag === "Between" ? { from: bound.from, to: bound.to } : null;
+  return Predicate.isTagged(bound, "Between")
+    ? { from: bound.from, to: bound.to }
+    : null;
 };
 
 export const isWithinBounds = (

@@ -49,6 +49,7 @@ import { categoryLabelOf, sharePercentOf } from "./period.js";
 import { fixedCostsStyles, pecuniaUiStyles, styles, sx } from "./styles.js";
 import type { Timeframe } from "./timeframe.js";
 import {
+  DEFAULT_TIMEFRAME,
   TIMEFRAME_LABEL,
   TimeframeSchema,
   timeframeOfParam,
@@ -244,7 +245,7 @@ const windowStateOf = (params: URLSearchParams): WindowState => {
     return { customFrom: from, customTo: to, preset: null, window: custom };
   }
 
-  const preset = timeframeOfParam(params.get("window")) ?? "LastMonth";
+  const preset = timeframeOfParam(params.get("window")) ?? DEFAULT_TIMEFRAME;
 
   return {
     customFrom: "",

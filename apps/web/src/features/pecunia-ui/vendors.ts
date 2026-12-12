@@ -27,6 +27,7 @@ import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
 import type { Timeframe } from "./timeframe.js";
 import {
+  DEFAULT_TIMEFRAME,
   TimeframeSchema,
   timeframeOfParam,
   timeframeParamOf,
@@ -108,7 +109,7 @@ export const vendorsStateFromUrl = (
 
   return {
     dir: isSortDir(rawDir) ? rawDir : defaultDirOf(sort),
-    preset: timeframeOfParam(params.get("window")) ?? "All",
+    preset: timeframeOfParam(params.get("window")) ?? DEFAULT_TIMEFRAME,
     scope: isVendorScope(rawScope) ? rawScope : "all",
     search: params.get("q") ?? "",
     sort,
@@ -122,7 +123,8 @@ export const vendorsUrlParams = (
   q: state.search.length === 0 ? null : state.search,
   scope: state.scope === "all" ? null : state.scope,
   sort: state.sort === "spend" ? null : state.sort,
-  window: state.preset === "All" ? null : timeframeParamOf(state.preset),
+  window:
+    state.preset === DEFAULT_TIMEFRAME ? null : timeframeParamOf(state.preset),
 });
 
 export const nextSortOf = (
