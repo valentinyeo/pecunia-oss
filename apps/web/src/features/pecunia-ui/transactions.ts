@@ -1,5 +1,6 @@
 import { Command, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
+import type { BankLine } from "@pecunia/bank-lines/model";
 import { PeriodChoiceSchema } from "@pecunia/reporting";
 import { Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -8,6 +9,7 @@ import {
   DirectionFilterName,
   EditBankLineCategoryCommand,
   EditBankLineNoteCommand,
+  FlagResearchCommand,
   ListBankLinesQuery,
   ReadCategoriesQuery,
   ReviewBankLineCommand,
@@ -88,6 +90,7 @@ const lineCellClass = {
 
 interface TransactionFilters {
   readonly direction: typeof DirectionFilterName.Type;
+  readonly researchOnly: boolean;
   readonly review: typeof ReviewFilterName.Type;
   readonly search: string;
   readonly timeframe: Timeframe;
@@ -105,8 +108,17 @@ const directionOfParam = (raw: string | null) =>
 const reviewOfParam = (raw: string | null) =>
   reviewFilters.find((choice) => choice.param === raw)?.id;
 
+const visibleLinesOf = (
+  lines: readonly BankLine[],
+  filters: Pick<TransactionFilters, "researchOnly">
+): readonly BankLine[] =>
+  filters.researchOnly
+    ? lines.filter((line) => line.researchStatus === "requested")
+    : lines;
+
 const syncTransactionsUrl = ({
   direction,
+  researchOnly,
   review,
   search,
   timeframe,
@@ -114,6 +126,7 @@ const syncTransactionsUrl = ({
   replaceUrlParams({
     flow: directionParamOf(direction),
     q: search,
+    research: researchOnly ? "1" : null,
     review: reviewParamOf(review),
     window: timeframeParamOf(timeframe),
   });
@@ -124,6 +137,8 @@ export const TransactionsMessage = UiSchema.TaggedEnum({
   ClickedDirection: { direction: DirectionFilterName },
   ClickedEdit: { lineId: Schema.String, note: Schema.String },
   ClickedFilter: { review: ReviewFilterName },
+  ClickedResearch: { flag: Schema.Boolean, lineId: Schema.String },
+  ClickedResearchFilter: {},
   ClickedReview: { lineId: Schema.String },
   ClickedTimeframe: { timeframe: TimeframeSchema },
   FailedMutation: { message: Schema.String },
@@ -140,6 +155,7 @@ export const TransactionsPage = Html.component({
     editingId: Schema.NullOr(Schema.String),
     feedback: Schema.NullOr(Schema.String),
     noteDraft: Schema.String,
+    researchOnly: Schema.Boolean,
     review: ReviewFilterName,
     search: Schema.String,
     timeframe: TimeframeSchema,
@@ -186,6 +202,7 @@ export const TransactionsPage = Html.component({
       editingId: null,
       feedback: null,
       noteDraft: "",
+      researchOnly: params.get("research") === "1",
       review: reviewOfParam(params.get("review")) ?? props.initialReview,
       search: params.get("q") ?? "",
       timeframe: timeframeOfParam(params.get("window")) ?? DEFAULT_TIMEFRAME,
@@ -221,6 +238,28 @@ export const TransactionsPage = Html.component({
         $.evolve({ feedback: null, review }).run(
           syncTransactionsUrl({ ...$.model, review })
         ),
+      ClickedResearch: ({ flag, lineId }) =>
+        $.evolve({ feedback: null }).run(
+          FlagResearchCommand.make({ flag, lineId }).pipe(
+            Command.match({
+              onFailure: (error) =>
+                TransactionsMessage.FailedMutation({ message: error.message }),
+              onSuccess: () =>
+                TransactionsMessage.SucceededMutation({
+                  message: flag
+                    ? "Queued for research."
+                    : "Removed from the research queue.",
+                }),
+            })
+          )
+        ),
+      ClickedResearchFilter: () => {
+        const researchOnly = !$.model.researchOnly;
+
+        return $.evolve({ feedback: null, researchOnly }).run(
+          syncTransactionsUrl({ ...$.model, researchOnly })
+        );
+      },
       ClickedReview: ({ lineId }) =>
         $.evolve({ feedback: null }).run(
           ReviewBankLineCommand.make({
@@ -355,6 +394,23 @@ export const TransactionsPage = Html.component({
                     .children(choice.label)
                 )
               ),
+            h.div
+              .attr("aria-label", "Research")
+              .attr("role", "group")
+              .class(sx(pecuniaUiStyles.segmented))
+              .children(
+                h.button
+                  .attr("type", "button")
+                  .attr("aria-pressed", String(model.researchOnly))
+                  .class(
+                    sx(
+                      pecuniaUiStyles.segment,
+                      model.researchOnly && pecuniaUiStyles.segmentOn
+                    )
+                  )
+                  .on("click", TransactionsMessage.ClickedResearchFilter())
+                  .children("Needs research")
+              ),
             timeframeControl(h, model.timeframe, (timeframe) =>
               TransactionsMessage.ClickedTimeframe({ timeframe })
             )
@@ -370,11 +426,13 @@ export const TransactionsPage = Html.component({
                 .class(sx(pecuniaUiStyles.muted, pecuniaUiStyles.panelBody))
                 .children("Loading bank lines…"),
             onSuccess: ({ value: page }) =>
-              page.lines.length === 0
+              visibleLinesOf(page.lines, model).length === 0
                 ? h.p
                     .class(sx(pecuniaUiStyles.muted, pecuniaUiStyles.panelBody))
                     .children(
-                      "No bank line matches this search, filter or time frame."
+                      model.researchOnly
+                        ? "No bank line in this view is queued for research."
+                        : "No bank line matches this search, filter or time frame."
                     )
                 : h.div.class(sx(pecuniaUiStyles.tableWrap)).children(
                     h.table.class(sx(pecuniaUiStyles.txTable)).children(
@@ -408,11 +466,13 @@ export const TransactionsPage = Html.component({
                           )
                         ),
                       h.tbody.class(sx(pecuniaUiStyles.txBody)).children(
-                        page.lines.map((line) => {
+                        visibleLinesOf(page.lines, model).map((line) => {
                           const reviewed = Predicate.isTagged(
                             line.review,
                             "Reviewed"
                           );
+
+                          const queued = line.researchStatus === "requested";
 
                           const statement =
                             line.raw.merchant.length > 0
@@ -493,6 +553,13 @@ export const TransactionsPage = Html.component({
                                     .class(sx(pecuniaUiStyles.rowMeta))
                                     .children(`Note: ${line.note}`)
                                 : null,
+                              line.researchSummary === undefined
+                                ? null
+                                : h.span
+                                    .class(sx(pecuniaUiStyles.researchSummary))
+                                    .children(
+                                      `Research: ${line.researchSummary}`
+                                    ),
                               isEditing
                                 ? h.form
                                     .class(sx(pecuniaUiStyles.actionRow))
@@ -604,6 +671,18 @@ export const TransactionsPage = Html.component({
                                         })
                                       )
                                       .children("Edit note"),
+                                    h.button
+                                      .attr("type", "button")
+                                      .attr("aria-pressed", String(queued))
+                                      .class(sx(pecuniaUiStyles.button))
+                                      .on(
+                                        "click",
+                                        TransactionsMessage.ClickedResearch({
+                                          flag: !queued,
+                                          lineId: line.id,
+                                        })
+                                      )
+                                      .children(queued ? "Queued" : "Research"),
                                     reviewed
                                       ? null
                                       : h.button

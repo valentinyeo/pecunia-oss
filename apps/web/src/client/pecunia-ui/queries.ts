@@ -2452,6 +2452,63 @@ export class AutoMatchInvoicesCommand extends Command.Service<AutoMatchInvoicesC
   );
 }
 
+export const FlagResearchResponseSchema = Schema.Struct({
+  ok: Schema.Boolean,
+  researchStatus: Schema.Literals(["none", "requested"]),
+  transactionId: Schema.String,
+});
+
+export class FlagResearchCommand extends Command.Service<FlagResearchCommand>()(
+  "pecunia/FlagResearch",
+  {
+    args: {
+      flag: Schema.Boolean,
+      lineId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: () => tagsOf(bankLineReads),
+    mode: "queue",
+    success: FlagResearchResponseSchema,
+  }
+) {
+  static readonly layer = this.toLayer(({ flag, lineId }) =>
+    Effect.gen(function* runFlagResearch() {
+      const response = yield* Effect.tryPromise({
+        catch: () => ({
+          message: "Could not reach /app/research/flag. Reload and try again.",
+        }),
+        try: () =>
+          // @effect-diagnostics-next-line globalFetchInEffect:off -- browser research flag posts directly to the same-origin Worker endpoint.
+          globalThis.fetch("/app/research/flag", {
+            body: JSON.stringify({ flag, transactionId: lineId }),
+            headers: { "Content-Type": "application/json" },
+            method: "POST",
+          }),
+      });
+
+      const text = yield* Effect.tryPromise({
+        catch: () => ({
+          message: "Could not read the research flag response.",
+        }),
+        try: () => response.text(),
+      });
+
+      if (!response.ok) {
+        return yield* Effect.fail({
+          message:
+            text.length > 0
+              ? `Research flag failed (${response.status}): ${text}`
+              : `Research flag failed with HTTP ${response.status}.`,
+        });
+      }
+
+      return yield* Schema.decodeEffect(
+        Schema.fromJsonString(FlagResearchResponseSchema)
+      )(text).pipe(Effect.mapError(toUiError));
+    }).pipe(afterWrite(bankLineReads))
+  );
+}
+
 export const pecuniaQueryLayer = Layer.mergeAll(
   ReadSetupQuery.layer,
   ReadTodayQuery.layer,
@@ -2503,6 +2560,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   RemoveInvoiceDocumentCommand.layer,
   SetArchivePlaceCommand.layer,
   SyncDriveArchiveCommand.layer,
+  FlagResearchCommand.layer,
   UploadInvoiceFileCommand.layer
 );
 
@@ -2557,5 +2615,6 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   RemoveInvoiceDocumentCommand.toLayer(() => Effect.never),
   SetArchivePlaceCommand.toLayer(() => Effect.never),
   SyncDriveArchiveCommand.toLayer(() => Effect.never),
+  FlagResearchCommand.toLayer(() => Effect.never),
   UploadInvoiceFileCommand.toLayer(() => Effect.never)
 );

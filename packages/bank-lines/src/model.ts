@@ -77,15 +77,21 @@ export const BankLineSchema = Schema.Struct({
   category: Schema.OptionFromNullishOr(CategoryIdSchema),
   direction: DirectionSchema,
   id: BankLineIdSchema,
+  merchantUrl: Schema.optionalKey(Schema.String),
   note: NoteTextSchema,
   occurredAt: TimestampMillisSchema,
   payeeName: Schema.optionalKey(Schema.String),
+  payeeWebsiteUrl: Schema.optionalKey(Schema.String),
   profileId: ProfileIdSchema,
   raw: Schema.Struct({
     description: Schema.String.check(Schema.isMaxLength(NOTE_MAX_LENGTH)),
     merchant: Schema.String.check(Schema.isMaxLength(NOTE_MAX_LENGTH)),
     reference: Schema.String.check(Schema.isMaxLength(NOTE_MAX_LENGTH)),
   }),
+  researchStatus: Schema.optionalKey(
+    Schema.Literals(["none", "requested", "resolved"])
+  ),
+  researchSummary: Schema.optionalKey(Schema.String),
   review: ReviewSchema,
   status: StatusSchema,
   valueDate: DateOnlySchema,

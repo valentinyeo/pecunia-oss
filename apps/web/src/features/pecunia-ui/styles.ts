@@ -1135,6 +1135,12 @@ export const pecuniaUiStyles = stylex.create({
     minWidth: 0,
     paddingInline: "0.5rem",
   },
+  researchSummary: {
+    color: pecunia.inkMuted,
+    display: "block",
+    fontSize: "0.78rem",
+    overflowWrap: "anywhere",
+  },
   rowMeta: {
     color: pecunia.inkMuted,
     display: "block",

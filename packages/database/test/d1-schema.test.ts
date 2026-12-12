@@ -2345,6 +2345,26 @@ it.effect("rejects a base currency that differs from the profile's", () =>
   })
 );
 
+it.effect("rejects an unknown research status", () =>
+  Effect.gen(function* rejectUnknownResearchStatus() {
+    const database = yield* migratedBook;
+
+    const message = rejectedMessage(() => {
+      runStep(
+        database,
+        insertStep("transactions", {
+          ...transactionRow,
+          external_id: "transaction-external-research-status",
+          id: "transaction-research-status",
+          research_status: "pending",
+        })
+      );
+    });
+
+    expect(message).toContain("transactions_research_status_check");
+  })
+);
+
 it.effect(
   "rejects a subscription base currency that differs from the profile's",
   () =>

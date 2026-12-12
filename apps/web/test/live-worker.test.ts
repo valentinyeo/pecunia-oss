@@ -1,10 +1,21 @@
 import { describe, expect, it } from "@effect/vitest";
+import { openDemoSqliteLayer } from "@pecunia/database/node-sqlite";
+import { SqliteClient } from "@pecunia/database/sqlite-client";
 import type {
   D1DatabaseLike,
   D1PreparedLike,
 } from "@pecunia/database/sqlite-client";
-import { Effect, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import { TestClock } from "effect/testing";
 
+import {
+  flagResearch,
+  listPendingResearch,
+  resolveResearch,
+  upsertSubscription,
+} from "../src/live-research.js";
+import type { UpsertSubscriptionRequest } from "../src/live-research.js";
 import liveWorker from "../src/live-worker.js";
 
 const emptyStatement: D1PreparedLike = {
@@ -44,6 +55,54 @@ const readErrorBody = (response: Response) =>
     Effect.flatMap(
       Schema.decodeUnknownEffect(Schema.fromJsonString(ErrorBodySchema))
     )
+  );
+
+const UUID_V7 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+const researchNow = 1_765_000_000_000;
+
+const PaymentRowSchema = Schema.Struct({
+  id: Schema.String,
+  profile_id: Schema.String,
+  raw_merchant: Schema.String,
+});
+
+const ResearchedRowSchema = Schema.Struct({
+  merchant_url: Schema.NullOr(Schema.String),
+  payee_id: Schema.NullOr(Schema.String),
+  raw_merchant: Schema.String,
+  research_status: Schema.String,
+  research_summary: Schema.NullOr(Schema.String),
+  researched_at: Schema.NullOr(Schema.Finite),
+});
+
+const PayeeRowSchema = Schema.Struct({
+  name: Schema.String,
+  website_url: Schema.NullOr(Schema.String),
+});
+
+const ProfileRowSchema = Schema.Struct({
+  base_currency: Schema.String,
+  id: Schema.String,
+});
+
+const SubscriptionRowSchema = Schema.Struct({
+  frequency: Schema.String,
+  id: Schema.String,
+  next_expected_on: Schema.String,
+  status: Schema.String,
+  status_changed_at: Schema.Finite,
+  typical_base_minor: Schema.Finite,
+  typical_minor: Schema.Finite,
+});
+
+const withDemoBook = <A, E>(
+  effect: Effect.Effect<A, E, SqliteClient | SecureRandom.SecureRandom>
+): Effect.Effect<A, E> =>
+  Effect.provide(
+    effect,
+    Layer.mergeAll(openDemoSqliteLayer(), SecureRandom.layerWebCrypto)
   );
 
 describe("live Worker", () => {
@@ -239,5 +298,227 @@ describe("live Worker", () => {
           reason: "missing",
         });
       })
+  );
+
+  it.effect(
+    "refuses the research queue and subscription upsert without an Access token",
+    () =>
+      Effect.gen(function* rejectResearchRoutes() {
+        const requests = [
+          new Request(`${origin}/app/research/flag`, {
+            body: "{}",
+            method: "POST",
+          }),
+          new Request(`${origin}/app/research/pending`),
+          new Request(`${origin}/app/research/resolve`, {
+            body: "{}",
+            method: "POST",
+          }),
+          new Request(`${origin}/app/subscriptions/upsert`, {
+            body: "{}",
+            method: "POST",
+          }),
+        ];
+
+        for (const request of requests) {
+          const response = yield* send(request);
+
+          expect(response.status).toBe(401);
+          expect(yield* readErrorBody(response)).toEqual({
+            error: "Unauthenticated",
+            reason: "missing",
+          });
+        }
+      })
+  );
+});
+
+describe("research queue and subscription write-back", () => {
+  it.effect(
+    "queues a payment, hands it to the collector, and records its answer without losing the bank's merchant text",
+    () =>
+      withDemoBook(
+        Effect.gen(function* researchRoundTrip() {
+          yield* TestClock.setTime(researchNow);
+
+          const sql = yield* SqliteClient;
+
+          const payments = yield* sql.query(
+            "SELECT id, profile_id, raw_merchant FROM transactions WHERE direction = 'out' ORDER BY occurred_at DESC, id DESC LIMIT 1",
+            [],
+            PaymentRowSchema
+          );
+
+          const payment = yield* Effect.fromNullishOr(payments.at(0));
+
+          expect(yield* flagResearch({ transactionId: payment.id })).toEqual({
+            ok: true,
+            researchStatus: "requested",
+            transactionId: payment.id,
+          });
+
+          const queued = yield* listPendingResearch({
+            limit: 100,
+            profileId: payment.profile_id,
+          });
+
+          expect(queued.items.map((item) => item.id)).toEqual([payment.id]);
+          expect(queued.items.at(0)).toMatchObject({
+            profileId: payment.profile_id,
+            rawMerchant: payment.raw_merchant,
+            researchStatus: "requested",
+          });
+
+          const resolved = yield* resolveResearch({
+            merchantUrl: "https://billing.example.com/receipts/demo",
+            serviceName: "Example Research Service",
+            summary: "Yearly plan for a made-up research tool.",
+            transactionId: payment.id,
+            websiteUrl: "https://research.example.com",
+          });
+
+          expect(resolved.researchStatus).toBe("resolved");
+          expect(resolved.payeeId).toMatch(UUID_V7);
+
+          expect(
+            yield* sql.query(
+              "SELECT research_status, research_summary, researched_at, merchant_url, payee_id, raw_merchant FROM transactions WHERE id = ?",
+              [payment.id],
+              ResearchedRowSchema
+            )
+          ).toEqual([
+            {
+              merchant_url: "https://billing.example.com/receipts/demo",
+              payee_id: resolved.payeeId,
+              raw_merchant: payment.raw_merchant,
+              research_status: "resolved",
+              research_summary: "Yearly plan for a made-up research tool.",
+              researched_at: researchNow,
+            },
+          ]);
+
+          expect(
+            yield* sql.query(
+              "SELECT name, website_url FROM payees WHERE id = ?",
+              [resolved.payeeId],
+              PayeeRowSchema
+            )
+          ).toEqual([
+            {
+              name: "Example Research Service",
+              website_url: "https://research.example.com",
+            },
+          ]);
+
+          const remaining = yield* listPendingResearch({
+            limit: 100,
+            profileId: null,
+          });
+
+          expect(remaining.items.map((item) => item.id)).not.toContain(
+            payment.id
+          );
+
+          const unknown = yield* Effect.flip(
+            flagResearch({ transactionId: "no-such-transaction" })
+          );
+
+          expect(unknown).toMatchObject({
+            error: "TransactionNotFound",
+            status: 404,
+          });
+        })
+      )
+  );
+
+  it.effect(
+    "creates a subscription once and updates the same row when the collector reports it again",
+    () =>
+      withDemoBook(
+        Effect.gen(function* upsertRoundTrip() {
+          yield* TestClock.setTime(researchNow);
+
+          const sql = yield* SqliteClient;
+
+          const profiles = yield* sql.query(
+            "SELECT id, base_currency FROM profiles ORDER BY id LIMIT 1",
+            [],
+            ProfileRowSchema
+          );
+
+          const profile = yield* Effect.fromNullishOr(profiles.at(0));
+
+          const reported = {
+            baseCurrency: profile.base_currency,
+            frequency: "yearly",
+            lastChargedOn: "2026-11-01",
+            payeeName: "Example Research Tool",
+            profileId: profile.id,
+            typicalBaseMinor: 1200,
+            typicalCurrency: profile.base_currency,
+            typicalMinor: 1200,
+            websiteUrl: "https://tool.example.com",
+          } satisfies UpsertSubscriptionRequest;
+
+          const created = yield* upsertSubscription(reported);
+
+          expect(created.action).toBe("created");
+          expect(created.subscriptionId).toMatch(UUID_V7);
+          expect(created.payeeId).toMatch(UUID_V7);
+
+          yield* TestClock.setTime(researchNow + 60_000);
+
+          const confirmed = {
+            ...reported,
+            status: "confirmed",
+            typicalBaseMinor: 1500,
+            typicalMinor: 1500,
+          } satisfies UpsertSubscriptionRequest;
+
+          expect(yield* upsertSubscription(confirmed)).toEqual({
+            action: "updated",
+            ok: true,
+            payeeId: created.payeeId,
+            subscriptionId: created.subscriptionId,
+          });
+
+          yield* TestClock.setTime(researchNow + 120_000);
+
+          expect((yield* upsertSubscription(confirmed)).action).toBe("updated");
+
+          expect(
+            yield* sql.query(
+              "SELECT id, frequency, status, status_changed_at, typical_minor, typical_base_minor, next_expected_on FROM subscriptions WHERE profile_id = ? AND payee_id = ?",
+              [profile.id, created.payeeId],
+              SubscriptionRowSchema
+            )
+          ).toEqual([
+            {
+              frequency: "annual",
+              id: created.subscriptionId,
+              next_expected_on: "2027-11-01",
+              status: "confirmed",
+              status_changed_at: researchNow + 60_000,
+              typical_base_minor: 1500,
+              typical_minor: 1500,
+            },
+          ]);
+
+          const otherCurrency = profile.base_currency === "EUR" ? "GBP" : "EUR";
+
+          const mismatch = yield* Effect.flip(
+            upsertSubscription({
+              ...reported,
+              baseCurrency: otherCurrency,
+              typicalCurrency: otherCurrency,
+            })
+          );
+
+          expect(mismatch).toMatchObject({
+            error: "BaseCurrencyMismatch",
+            status: 400,
+          });
+        })
+      )
   );
 });

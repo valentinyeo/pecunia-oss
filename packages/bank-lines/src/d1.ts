@@ -55,14 +55,18 @@ const TransactionRowSchema = Schema.Struct({
   category_id: Schema.NullOr(CategoryIdSchema),
   direction: DirectionSchema,
   id: BankLineIdSchema,
+  merchant_url: Schema.NullOr(Schema.String),
   note: NoteTextSchema,
   occurred_at: TimestampMillisSchema,
   payee_name: Schema.NullOr(Schema.String),
+  payee_website_url: Schema.NullOr(Schema.String),
   profile_id: ProfileIdSchema,
   provider_account_id: ProviderAccountIdSchema,
   raw_description: NoteTextSchema,
   raw_merchant: NoteTextSchema,
   raw_reference: NoteTextSchema,
+  research_status: Schema.Literals(["none", "requested", "resolved"]),
+  research_summary: Schema.NullOr(Schema.String),
   source_currency: CurrencyCodeSchema,
   source_minor: MinorUnitsSchema,
   status: StatusSchema,
@@ -82,6 +86,9 @@ const storeFailed =
     });
 
 const decodeAmount = Schema.decodeResult(AmountSchema);
+
+const presentTextOf = (value: string | null): string | null =>
+  value === null || value.trim().length === 0 ? null : value;
 
 const toBankLine = (
   row: TransactionRow
@@ -142,9 +149,27 @@ const toBankLine = (
       valueDate: row.value_date,
     };
 
-    return row.payee_name === null
-      ? line
-      : { ...line, payeeName: row.payee_name };
+    const merchantUrl = presentTextOf(row.merchant_url);
+    const payeeWebsiteUrl = presentTextOf(row.payee_website_url);
+    const researchSummary = presentTextOf(row.research_summary);
+
+    const withPayee =
+      row.payee_name === null ? line : { ...line, payeeName: row.payee_name };
+
+    const withWebsite =
+      payeeWebsiteUrl === null ? withPayee : { ...withPayee, payeeWebsiteUrl };
+
+    const withMerchantUrl =
+      merchantUrl === null ? withWebsite : { ...withWebsite, merchantUrl };
+
+    const withStatus =
+      row.research_status === "none"
+        ? withMerchantUrl
+        : { ...withMerchantUrl, researchStatus: row.research_status };
+
+    return researchSummary === null
+      ? withStatus
+      : { ...withStatus, researchSummary };
   });
 
 const StoredCategorySchema = Schema.Struct({
@@ -333,7 +358,7 @@ const statementOf = (
   );
 
 const SELECT_LINE_COLUMNS =
-  "id, profile_id, provider_account_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, raw_reference, raw_description, note, category_id, categorization, updated_at, (SELECT payees.name FROM payees WHERE payees.profile_id = transactions.profile_id AND payees.id = transactions.payee_id) AS payee_name";
+  "id, profile_id, provider_account_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, raw_reference, raw_description, note, category_id, categorization, updated_at, research_status, research_summary, merchant_url, (SELECT payees.name FROM payees WHERE payees.profile_id = transactions.profile_id AND payees.id = transactions.payee_id) AS payee_name, (SELECT payees.website_url FROM payees WHERE payees.profile_id = transactions.profile_id AND payees.id = transactions.payee_id) AS payee_website_url";
 
 export const d1BankLineStoreLayer = Layer.effect(
   BankLineStore,

@@ -132,6 +132,12 @@ jobs:
             quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "packages/database/migrations/d1/20261204231500_account_balances/migration.sql"
           fi
 
+          research_column="$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='transactions' AND instr(sql, 'research_status') > 0")"
+          if [ "$research_column" = "[]" ]; then
+            echo "Applying research and vendor meta migration"
+            quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "packages/database/migrations/d1/20261212134000_research_and_vendor_meta/migration.sql"
+          fi
+
           quiet npx wrangler@4 deploy -c "$deploy_config"
           echo "Worker deployed."
 

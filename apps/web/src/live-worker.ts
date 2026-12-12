@@ -46,6 +46,7 @@ import {
   Result,
   Schema,
 } from "effect";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import { Base64, Hex } from "effect/encoding";
 import {
   FetchHttpClient,
@@ -56,6 +57,23 @@ import {
 
 import { categorizePendingInD1 } from "./live-categorize.js";
 import type { CategorizeD1Summary } from "./live-categorize.js";
+import {
+  flagResearch,
+  FlagResearchRequestSchema,
+  listPendingResearch,
+  pendingLimitOf,
+  resolveResearch,
+  ResolveResearchRequestSchema,
+  upsertSubscription,
+  UpsertSubscriptionRequestSchema,
+} from "./live-research.js";
+import type {
+  FlagResearchResult,
+  PendingResearchResult,
+  ResearchFailure,
+  ResolveResearchResult,
+  UpsertSubscriptionResult,
+} from "./live-research.js";
 
 interface FetcherLike {
   readonly fetch: (request: Request) => Promise<Response>;
@@ -686,12 +704,16 @@ type LiveJsonBody =
   | AutoMatchSummary
   | CategorizeD1Summary
   | DriveMirrorSummary
+  | FlagResearchResult
   | FreeAgentBackfillSummary
   | FreeAgentD1SyncSummary
   | InvoiceUploadBody
   | LiveErrorBody
   | LivePriceRefreshSummary
-  | SanitizedWiseSyncSummary;
+  | PendingResearchResult
+  | ResolveResearchResult
+  | SanitizedWiseSyncSummary
+  | UpsertSubscriptionResult;
 
 const AutoMatchRequestSchema = Schema.Struct({
   profileId: Schema.optional(Schema.NonEmptyString),
@@ -1831,6 +1853,114 @@ const invoiceUploadResponse = (
     return yield* persistNewUpload(bindings, bucket, upload);
   });
 
+const decodeFlagResearch = Schema.decodeEffect(
+  Schema.fromJsonString(FlagResearchRequestSchema)
+);
+
+const decodeResolveResearch = Schema.decodeEffect(
+  Schema.fromJsonString(ResolveResearchRequestSchema)
+);
+
+const decodeUpsertSubscription = Schema.decodeEffect(
+  Schema.fromJsonString(UpsertSubscriptionRequestSchema)
+);
+
+type ResearchWork<Body> = Effect.Effect<
+  Body,
+  ResearchFailure,
+  SqliteClient | SecureRandom.SecureRandom
+>;
+
+const researchBodyOf = <Body, DecodeError>(
+  request: Request,
+  decode: (text: string) => Effect.Effect<Body, DecodeError>
+): Effect.Effect<Option.Option<Body>> =>
+  Effect.gen(function* readResearchBody() {
+    const bodyText = yield* Effect.tryPromise({
+      catch: () => "BodyReadFailed" as const,
+      try: () => request.text(),
+    }).pipe(Effect.result);
+
+    if (Result.isFailure(bodyText)) {
+      return Option.none();
+    }
+
+    const decoded = yield* decode(bodyText.success).pipe(Effect.result);
+
+    return Result.isFailure(decoded)
+      ? Option.none()
+      : Option.some(decoded.success);
+  });
+
+const researchResponse = <Body extends LiveJsonBody>(
+  bindings: LiveBindings,
+  work: ResearchWork<Body>
+): Effect.Effect<Response> =>
+  work.pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        d1SqliteClientLayer(bindings.DB),
+        SecureRandom.layerWebCrypto
+      )
+    ),
+    Effect.match({
+      onFailure: (failure) =>
+        jsonResponse({ error: failure.error }, failure.status),
+      onSuccess: (body) => jsonResponse(body, 200),
+    })
+  );
+
+const researchPostResponse = <Input, DecodeError, Body extends LiveJsonBody>(
+  request: Request,
+  bindings: LiveBindings,
+  decode: (text: string) => Effect.Effect<Input, DecodeError>,
+  run: (input: Input) => ResearchWork<Body>
+): Effect.Effect<Response> =>
+  Effect.gen(function* handleResearchPost() {
+    const refused = yield* accessRefusal(request, bindings);
+
+    if (Option.isSome(refused)) {
+      return refused.value;
+    }
+
+    const body = yield* researchBodyOf(request, decode);
+
+    if (Option.isNone(body)) {
+      return jsonResponse({ error: "InvalidRequest" }, 400);
+    }
+
+    return yield* researchResponse(bindings, run(body.value));
+  });
+
+const pendingResearchResponse = (
+  request: Request,
+  bindings: LiveBindings,
+  url: URL
+): Effect.Effect<Response> =>
+  Effect.gen(function* handlePendingResearch() {
+    const refused = yield* accessRefusal(request, bindings);
+
+    if (Option.isSome(refused)) {
+      return refused.value;
+    }
+
+    const limit = pendingLimitOf(url.searchParams.get("limit"));
+
+    if (Option.isNone(limit)) {
+      return jsonResponse({ error: "InvalidRequest" }, 400);
+    }
+
+    const profileId = url.searchParams.get("profileId") ?? "";
+
+    return yield* researchResponse(
+      bindings,
+      listPendingResearch({
+        limit: limit.value,
+        profileId: profileId.length === 0 ? null : profileId,
+      })
+    );
+  });
+
 const scheduledWiseSync = (bindings: LiveBindings, wiseToken: string) =>
   runWiseSync(bindings, wiseToken).pipe(
     Effect.matchEffect({
@@ -1941,6 +2071,41 @@ const routePostSync = (
   return null;
 };
 
+const routePostResearch = (
+  pathname: string,
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> | null => {
+  if (pathname === "/app/research/flag") {
+    return researchPostResponse(
+      request,
+      bindings,
+      decodeFlagResearch,
+      flagResearch
+    );
+  }
+
+  if (pathname === "/app/research/resolve") {
+    return researchPostResponse(
+      request,
+      bindings,
+      decodeResolveResearch,
+      resolveResearch
+    );
+  }
+
+  if (pathname === "/app/subscriptions/upsert") {
+    return researchPostResponse(
+      request,
+      bindings,
+      decodeUpsertSubscription,
+      upsertSubscription
+    );
+  }
+
+  return null;
+};
+
 export default {
   // @effect-diagnostics-next-line asyncFunction:off -- Cloudflare Worker fetch boundary returns a Promise.
   async fetch(request: Request, env: LiveEnv): Promise<Response> {
@@ -1968,7 +2133,9 @@ export default {
     }
 
     if (request.method === "POST") {
-      const syncEffect = routePostSync(url.pathname, request, bindings);
+      const syncEffect =
+        routePostSync(url.pathname, request, bindings) ??
+        routePostResearch(url.pathname, request, bindings);
 
       if (syncEffect !== null) {
         return await Effect.runPromise(
@@ -1983,6 +2150,12 @@ export default {
           )
         );
       }
+    }
+
+    if (url.pathname === "/app/research/pending" && request.method === "GET") {
+      return await Effect.runPromise(
+        pendingResearchResponse(request, bindings, url)
+      );
     }
 
     const invoiceFileId = invoiceFileIdFrom(url.pathname);

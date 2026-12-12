@@ -32,6 +32,15 @@ const decodeDemoEnv = Schema.decodeUnknownOption(
   })
 );
 
+const decodeDemoResearchFlag = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      flag: Schema.optional(Schema.Boolean),
+      transactionId: Schema.NonEmptyString,
+    })
+  )
+);
+
 const rewriteAppRpc = (request: Request): Request => {
   const url = new URL(request.url);
 
@@ -149,6 +158,23 @@ export default {
           matched: 0,
           remainingUnlinked: 0,
           skippedAmbiguous: 0,
+        },
+        { status: 200 }
+      );
+    }
+
+    if (url.pathname === "/app/research/flag" && request.method === "POST") {
+      const flagged = decodeDemoResearchFlag(await request.text());
+
+      if (Option.isNone(flagged)) {
+        return Response.json({ error: "InvalidRequest" }, { status: 400 });
+      }
+
+      return Response.json(
+        {
+          ok: true,
+          researchStatus: flagged.value.flag === false ? "none" : "requested",
+          transactionId: flagged.value.transactionId,
         },
         { status: 200 }
       );

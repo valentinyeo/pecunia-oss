@@ -101,6 +101,8 @@ export type {
   TimestampMillis,
 } from "./model.js";
 
+export { normalizeName } from "./rule-match.js";
+
 export {
   readScopeOf,
   ReadScopeSchema,

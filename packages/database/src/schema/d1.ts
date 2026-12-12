@@ -423,6 +423,7 @@ export const Payees = sqliteTable(
     profileId: text("profile_id")
       .notNull()
       .references(() => Profiles.id),
+    websiteUrl: text("website_url"),
   },
   (table) => [
     primaryKey({ columns: [table.id] }),
@@ -679,6 +680,7 @@ export const Transactions = sqliteTable(
     feeMinor: integer("fee_minor"),
     id: text("id").notNull(),
     importRunId: text("import_run_id"),
+    merchantUrl: text("merchant_url"),
     note: text("note").notNull().default(""),
     occurredAt: integer("occurred_at").notNull(),
     payeeId: text("payee_id"),
@@ -691,6 +693,9 @@ export const Transactions = sqliteTable(
     rawDescription: text("raw_description").notNull().default(""),
     rawMerchant: text("raw_merchant").notNull().default(""),
     rawReference: text("raw_reference").notNull().default(""),
+    researchStatus: text("research_status").notNull().default("none"),
+    researchSummary: text("research_summary"),
+    researchedAt: integer("researched_at"),
     sourceCurrency: text("source_currency").notNull(),
     sourceMinor: integer("source_minor").notNull(),
     status: text("status").notNull(),
@@ -777,6 +782,7 @@ export const Transactions = sqliteTable(
       table.createdAt,
       table.feeMinor,
       table.occurredAt,
+      table.researchedAt,
       table.sourceMinor,
       table.suggestedAt,
       table.updatedAt,
@@ -785,6 +791,10 @@ export const Transactions = sqliteTable(
     check(
       "transactions_status_check",
       sql`${table.status} IN ('posted', 'pending', 'reversed')`
+    ),
+    check(
+      "transactions_research_status_check",
+      sql`${table.researchStatus} IN ('none', 'requested', 'resolved')`
     ),
     check(
       "transactions_direction_check",

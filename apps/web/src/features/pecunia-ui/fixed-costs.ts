@@ -29,6 +29,7 @@ import { Match, Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
+  FlagResearchCommand,
   ListVendorHistoryQuery,
   ReadFixedCostsQuery,
   ReadStudioQuery,
@@ -351,6 +352,7 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   ClickedLine: { lineId: Schema.String },
   ClickedOrder: {},
   ClickedPreset: { preset: TimeframeSchema },
+  ClickedResearch: { flag: Schema.Boolean, lineId: Schema.String },
   ClickedReview: { lineId: Schema.String },
   ClickedScale: {},
   ClickedScope: { scope: ScopeSchema },
@@ -362,6 +364,7 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
     message: Schema.String,
     vendor: Schema.String,
   },
+  FailedResearch: { message: Schema.String },
   FailedReview: { message: Schema.String },
   LeftDropTarget: { categoryId: Schema.String },
   PressedEscape: {},
@@ -372,6 +375,7 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
     movedCount: Schema.Number,
     vendor: Schema.String,
   },
+  SucceededResearch: { flag: Schema.Boolean },
   SucceededReview: {},
 });
 
@@ -1219,6 +1223,8 @@ const renderLineDetail = (
   }
 
   const reviewed = Predicate.isTagged(line.review, "Reviewed");
+  const queued = line.researchStatus === "requested";
+  const researchUrl = line.merchantUrl ?? line.payeeWebsiteUrl;
 
   const display = vendorDisplayOf({
     displayName: titleOf(line),
@@ -1267,7 +1273,30 @@ const renderLineDetail = (
             ? null
             : h.dd
                 .class(sx(fixedCostsStyles.factValue))
-                .children(display.processorFact)
+                .children(display.processorFact),
+          line.researchSummary === undefined
+            ? null
+            : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Research"),
+          line.researchSummary === undefined
+            ? null
+            : h.dd
+                .class(sx(fixedCostsStyles.factValue))
+                .children(line.researchSummary),
+          researchUrl === undefined
+            ? null
+            : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Website"),
+          researchUrl === undefined
+            ? null
+            : h.dd
+                .class(sx(fixedCostsStyles.factValue))
+                .children(
+                  h.a
+                    .attr("href", researchUrl)
+                    .attr("rel", "noopener noreferrer")
+                    .attr("target", "_blank")
+                    .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+                    .children(researchUrl)
+                )
         ),
       h.div.class(sx(pecuniaUiStyles.actionRow)).children(
         h.span
@@ -1291,7 +1320,19 @@ const renderLineDetail = (
               .attr("type", "button")
               .class(sx(pecuniaUiStyles.button, styles.focus))
               .on("click", FixedCostsMessage.ClickedReview({ lineId: line.id }))
-              .children("Mark reviewed")
+              .children("Mark reviewed"),
+        h.button
+          .attr("type", "button")
+          .attr("aria-pressed", String(queued))
+          .class(sx(pecuniaUiStyles.button, styles.focus))
+          .on(
+            "click",
+            FixedCostsMessage.ClickedResearch({
+              flag: !queued,
+              lineId: line.id,
+            })
+          )
+          .children(queued ? "Queued for research" : "Flag for research")
       ),
       moveField
     );
@@ -1784,6 +1825,16 @@ export const FixedCostsPage = Html.component({
 
         return $.evolve(next).run(syncFixedCostsUrl({ ...$.model, ...next }));
       },
+      ClickedResearch: ({ flag, lineId }) =>
+        $.evolve({ feedback: null }).run(
+          FlagResearchCommand.make({ flag, lineId }).pipe(
+            Command.match({
+              onFailure: (error) =>
+                FixedCostsMessage.FailedResearch({ message: error.message }),
+              onSuccess: () => FixedCostsMessage.SucceededResearch({ flag }),
+            })
+          )
+        ),
       ClickedReview: ({ lineId }) =>
         $.evolve({ feedback: null }).run(
           ReviewBankLineCommand.make({
@@ -1835,6 +1886,7 @@ export const FixedCostsPage = Html.component({
               move.categoryId !== categoryId
           ),
         }),
+      FailedResearch: ({ message: text }) => $.evolve({ feedback: text }),
       FailedReview: ({ message: text }) => $.evolve({ feedback: text }),
       LeftDropTarget: ({ categoryId }) =>
         $.model.dragOver === categoryId
@@ -1915,6 +1967,12 @@ export const FixedCostsPage = Html.component({
             $.model.selectedVendor === vendor
               ? categoryName
               : $.model.selectedCategory,
+        }),
+      SucceededResearch: ({ flag }) =>
+        $.evolve({
+          feedback: flag
+            ? "Payment queued for research."
+            : "Payment removed from the research queue.",
         }),
       SucceededReview: () =>
         $.evolve({ feedback: "Payment marked reviewed and saved to D1." }),
