@@ -1447,9 +1447,11 @@ export const fixedCostsStyles = stylex.create({
   columnName: {
     alignItems: "center",
     display: "flex",
-    fontSize: "0.8rem",
+    fontSize: "1.125rem",
     fontWeight: 700,
-    gap: "0.35rem",
+    gap: "0.45rem",
+    letterSpacing: "-0.02em",
+    lineHeight: 1.25,
     minWidth: 0,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -1610,7 +1612,10 @@ export const fixedCostsStyles = stylex.create({
   },
   grid: {
     display: "grid",
-    gap: "0.75rem",
+    gap: {
+      default: "0.9rem",
+      "@media (max-width: 840px)": "1.5rem",
+    },
     gridTemplateColumns: {
       default: "repeat(auto-fit, minmax(11rem, 1fr))",
       "@media (max-width: 840px)":
@@ -1721,8 +1726,8 @@ export const fixedCostsStyles = stylex.create({
   swatch: {
     borderRadius: "3px",
     flexShrink: 0,
-    height: "10px",
-    width: "10px",
+    height: "12px",
+    width: "12px",
   },
   title: {
     fontSize: "1rem",
