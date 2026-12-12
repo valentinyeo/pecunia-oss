@@ -6,9 +6,12 @@ import type {
   InvoiceDocument,
   InvoiceStatusRow,
   MatchProposal,
+  NeedsHuman,
+  NeedsHumanBlockerKind,
   PaymentInvoiceStatus,
 } from "@pecunia/invoices";
 import type { DateOnly } from "@pecunia/reporting";
+import * as stylex from "@stylexjs/stylex";
 import { Match, Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
@@ -33,6 +36,7 @@ import {
 } from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
+import { pecunia } from "../pecunia/tokens.stylex.js";
 import { vendorHistoryHref, vendorNameOf } from "./entity-links.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
@@ -47,6 +51,71 @@ import {
 } from "./timeframe.js";
 import type { VendorDisplay } from "./vendor-display.js";
 import { vendorDisplayOf } from "./vendor-display.js";
+import { workstation } from "./workstation.stylex.js";
+
+const needsHumanStyles = stylex.create({
+  badge: {
+    backgroundColor: workstation.warningBg,
+    borderColor: workstation.warning,
+    borderRadius: "999px",
+    borderStyle: "solid",
+    borderWidth: "1px",
+    color: workstation.warning,
+    display: "inline-block",
+    fontSize: "0.75rem",
+    fontWeight: 700,
+    paddingBlock: "0.1rem",
+    paddingInline: "0.5rem",
+    whiteSpace: "nowrap",
+  },
+  callout: {
+    backgroundColor: workstation.warningBg,
+    borderColor: workstation.warning,
+    borderRadius: "8px",
+    borderStyle: "solid",
+    borderWidth: "1px",
+    boxSizing: "border-box",
+    color: pecunia.ink,
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.4rem",
+    maxWidth: "100%",
+    minWidth: 0,
+    overflowWrap: "anywhere",
+    paddingBlock: "0.75rem",
+    paddingInline: "0.85rem",
+  },
+  kind: {
+    fontWeight: 600,
+    margin: 0,
+  },
+  note: {
+    margin: 0,
+  },
+  title: {
+    color: workstation.warning,
+    fontSize: "0.75rem",
+    fontWeight: 700,
+    letterSpacing: "0.04em",
+    margin: 0,
+    textTransform: "uppercase",
+  },
+});
+
+const blockerLabels: Readonly<Record<NeedsHumanBlockerKind, string>> = {
+  account_suspended: "Account suspended",
+  ask_contractor: "Ask contractor",
+  captcha_gate: "CAPTCHA blocked",
+  in_store_or_rent: "In-store / standing rent",
+  login_missing: "Login missing",
+  sms_2fa: "SMS 2FA required",
+  tos_accept: "Accept terms",
+};
+
+const portalHrefOf = (portalUrl: string | null): string | null =>
+  portalUrl !== null && /^https?:\/\/\S+$/iu.test(portalUrl)
+    ? portalUrl
+    : null;
 
 const InvoiceFilterSchema = Schema.Literals([
   "All",
@@ -54,6 +123,7 @@ const InvoiceFilterSchema = Schema.Literals([
   "Excepted",
   "Invoiced",
   "Missing",
+  "NeedsHuman",
   "Unlinked",
 ]);
 
@@ -62,13 +132,15 @@ type InvoiceFilter = typeof InvoiceFilterSchema.Type;
 const filterChoices: readonly {
   readonly id: InvoiceFilter;
   readonly label: string;
+  readonly param: string;
 }[] = [
-  { id: "All", label: "All" },
-  { id: "Missing", label: "Missing" },
-  { id: "Invoiced", label: "Invoiced" },
-  { id: "Archived", label: "Archived" },
-  { id: "Excepted", label: "Excepted" },
-  { id: "Unlinked", label: "Unlinked PDFs" },
+  { id: "All", label: "All", param: "all" },
+  { id: "Missing", label: "Missing", param: "missing" },
+  { id: "Invoiced", label: "Invoiced", param: "invoiced" },
+  { id: "Archived", label: "Archived", param: "archived" },
+  { id: "Excepted", label: "Excepted", param: "excepted" },
+  { id: "Unlinked", label: "Unlinked PDFs", param: "unlinked" },
+  { id: "NeedsHuman", label: "Needs human", param: "needs-human" },
 ];
 
 interface InvoiceUrlState {
@@ -78,11 +150,14 @@ interface InvoiceUrlState {
 }
 
 const filterOfParam = (raw: string | null): InvoiceFilter =>
-  filterChoices.find((choice) => choice.id.toLowerCase() === raw)?.id ?? "All";
+  filterChoices.find((choice) => choice.param === raw)?.id ?? "All";
+
+const filterParamOf = (filter: InvoiceFilter): string =>
+  filterChoices.find((choice) => choice.id === filter)?.param ?? "all";
 
 const syncInvoicesUrl = ({ filter, search, showPersonal }: InvoiceUrlState) =>
   replaceUrlParams({
-    filter: filter.toLowerCase(),
+    filter: filterParamOf(filter),
     personal: showPersonal ? "1" : null,
     q: search,
   });
@@ -328,6 +403,7 @@ const countsOf = (
   Excepted: countTagged(rows, "Excepted"),
   Invoiced: countTagged(rows, "Invoiced"),
   Missing: countTagged(rows, "Missing"),
+  NeedsHuman: rows.filter((row) => row.needsHuman !== undefined).length,
   Unlinked: unlinkedCount,
 });
 
@@ -474,6 +550,10 @@ const matchesPaymentFilter = (
 
   if (filter === "Excepted") {
     return Predicate.isTagged(row.status, "Excepted");
+  }
+
+  if (filter === "NeedsHuman") {
+    return row.needsHuman !== undefined;
   }
 
   return false;
@@ -906,6 +986,29 @@ interface MissingPaneInput {
   readonly unlinkedDocs: readonly InvoiceDocument[];
 }
 
+const renderNeedsHumanCallout = (h: InvoicesHtml, needsHuman: NeedsHuman) => {
+  const portalHref = portalHrefOf(needsHuman.portalUrl);
+
+  return h.div
+    .attr("role", "note")
+    .class(sx(needsHumanStyles.callout))
+    .children(
+      h.p.class(sx(needsHumanStyles.title)).children("Human action needed"),
+      h.p
+        .class(sx(needsHumanStyles.kind))
+        .children(blockerLabels[needsHuman.blockerKind]),
+      h.p.class(sx(needsHumanStyles.note)).children(needsHuman.actionNote),
+      portalHref === null
+        ? null
+        : h.a
+            .attr("href", portalHref)
+            .attr("rel", "noopener noreferrer")
+            .attr("target", "_blank")
+            .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+            .children("Open portal")
+    );
+};
+
 const renderMissingOrExceptedPane = ({
   attachDocPick,
   exceptionDraft,
@@ -984,6 +1087,9 @@ const renderMissingOrExceptedPane = ({
     h.div
       .class(sx(pecuniaUiStyles.panelBody, pecuniaUiStyles.stackCol))
       .children(
+        row.needsHuman === undefined
+          ? null
+          : renderNeedsHumanCallout(h, row.needsHuman),
         exceptedReason === null
           ? null
           : h.p
@@ -1128,6 +1234,12 @@ const renderPaymentRow = (
           .class(sx(pecuniaUiStyles.invoiceRowBadges))
           .children(
             renderSpendingTag(h, spendingTag),
+            row.needsHuman === undefined
+              ? null
+              : h.span
+                  .attr("title", blockerLabels[row.needsHuman.blockerKind])
+                  .class(sx(needsHumanStyles.badge))
+                  .children("Needs human"),
             h.span
               .class(sx(statusPillStyleOf(row.status)))
               .children(statusLabelOf(row.status))

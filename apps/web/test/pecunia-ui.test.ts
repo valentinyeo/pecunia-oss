@@ -940,6 +940,37 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
   );
 
   it.effect(
+    "filters /app/invoices to payments a person must chase and says what to do",
+    () =>
+      Effect.gen(function* testInvoicesNeedsHuman() {
+        const playLayer = yield* acquireLivePecuniaLayer("/app/invoices");
+
+        yield* Effect.gen(function* driveNeedsHuman() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Time frame: All" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.change(HtmlLocator.label("Filter month"), "all");
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.click(
+            HtmlLocator.role("button", { name: "Needs human 1" })
+          );
+          yield* waitForIdle(() => play.root.pending());
+          yield* play.expect(Locator.text("Human action needed")).toExist();
+          yield* play
+            .expect(Locator.text("In-store / standing rent"))
+            .toExist();
+        }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
+      })
+  );
+
+  it.effect(
     "hides personal-category payments on /app/invoices by default and reveals them with Show personal",
     () =>
       Effect.gen(function* testInvoicesPersonalToggle() {
