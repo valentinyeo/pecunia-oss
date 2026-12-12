@@ -5,9 +5,11 @@ import { Effect, Predicate, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
+  CountInvoiceCoverageQuery,
   ReadSavedProfileQuery,
   ReadSetupQuery,
   ReadSidebarCollapsedQuery,
+  ReadStudioQuery,
   readStoredProfileId,
   SaveActiveProfileCommand,
   SaveSidebarCollapsedCommand,
@@ -186,47 +188,132 @@ const renderProfilePicker = (
         )
     : h.p.class(sx(shell.profileText)).children(routeTitle(route));
 
-const renderMainNav = (
-  h: PecuniaHtml,
-  route: PecuniaRouteValue,
-  profileParam: string | null
-) =>
-  h.nav
-    .attr("aria-label", "Main")
-    .class(sx(shell.nav))
-    .children(
-      navSections.map((heading) =>
-        h.div
-          .key(heading)
-          .class(sx(shell.navSection))
-          .children(
-            h.p.class(sx(shell.navHeading)).children(heading),
-            h.ul.class(sx(shell.navList)).children(
-              navItems
-                .filter((item) => item.section === heading)
-                .map((item) => {
-                  const path = PecuniaRoute.print(item.route);
-                  const href = hrefWithProfile(path, profileParam);
-                  const active = Predicate.isTagged(route, item.route._tag);
+const missingInvoicesOf = (
+  months: readonly { readonly missing: number }[]
+): number => {
+  let total = 0;
 
-                  return h.li.key(path).children(
-                    h.a
-                      .attr("aria-current", active ? "page" : "false")
-                      .attr("href", href)
-                      .class(
-                        sx(
-                          shell.navLink,
-                          active && shell.navLinkActive,
-                          styles.focus
+  for (const month of months) {
+    total += month.missing;
+  }
+
+  return total;
+};
+
+const navBadgeOf = (
+  route: PecuniaRouteValue,
+  counts: { readonly inbox: number; readonly missingInvoices: number }
+): number => {
+  if (Predicate.isTagged(route, "Review")) {
+    return counts.inbox;
+  }
+
+  if (Predicate.isTagged(route, "Invoices")) {
+    return counts.missingInvoices;
+  }
+
+  return 0;
+};
+
+const SidebarNavMessage = UiSchema.TaggedEnum({
+  Ignored: {},
+});
+
+const SidebarNav = Html.component({
+  message: SidebarNavMessage,
+  model: Schema.Struct({}),
+  name: "SidebarNav",
+  props: Schema.Struct({
+    activeProfileId: Schema.String,
+    profileParam: Schema.NullOr(Schema.String),
+    route: PecuniaRoute,
+  }),
+  queries: {
+    coverage: {
+      args: ({ props }) =>
+        props.activeProfileId.length === 0
+          ? undefined
+          : { profileId: props.activeProfileId },
+      query: CountInvoiceCoverageQuery,
+    },
+    studio: {
+      args: ({ props }) =>
+        props.activeProfileId.length === 0
+          ? undefined
+          : { profileId: props.activeProfileId },
+      query: ReadStudioQuery,
+    },
+  },
+}).make({
+  init: () => ({}),
+  update: ($, message) =>
+    SidebarNavMessage.match(message, {
+      Ignored: () => $,
+    }),
+  view: (h, _model, props) => {
+    const inbox = AsyncResult.isSuccess(h.queries.studio)
+      ? h.queries.studio.value.inbox.length
+      : 0;
+
+    const missingInvoices = AsyncResult.isSuccess(h.queries.coverage)
+      ? missingInvoicesOf(h.queries.coverage.value.months)
+      : 0;
+
+    return h.nav
+      .attr("aria-label", "Main")
+      .class(sx(shell.nav))
+      .children(
+        navSections.map((heading) =>
+          h.div
+            .key(heading)
+            .class(sx(shell.navSection))
+            .children(
+              h.p.class(sx(shell.navHeading)).children(heading),
+              h.ul.class(sx(shell.navList)).children(
+                navItems
+                  .filter((item) => item.section === heading)
+                  .map((item) => {
+                    const path = PecuniaRoute.print(item.route);
+                    const href = hrefWithProfile(path, props.profileParam);
+                    const active = Predicate.isTagged(
+                      props.route,
+                      item.route._tag
+                    );
+                    const badge = navBadgeOf(item.route, {
+                      inbox,
+                      missingInvoices,
+                    });
+
+                    return h.li.key(path).children(
+                      h.a
+                        .attr("aria-current", active ? "page" : "false")
+                        .attr("aria-label", item.label)
+                        .attr("href", href)
+                        .class(
+                          sx(
+                            shell.navLink,
+                            active && shell.navLinkActive,
+                            styles.focus
+                          )
                         )
-                      )
-                      .children(item.label)
-                  );
-                })
+                        .children(
+                          h.span.children(item.label),
+                          badge > 0
+                            ? h.span
+                                .attr("aria-hidden", "true")
+                                .attr("style", "margin-left: auto;")
+                                .class(sx(pecuniaUiStyles.badge))
+                                .children(String(badge))
+                            : null
+                        )
+                    );
+                  })
+              )
             )
-          )
-      )
-    );
+        )
+      );
+  },
+});
 
 const renderThemeGroup = (h: PecuniaHtml, theme: Theme) =>
   h.div
@@ -294,7 +381,14 @@ const renderSidebar = ({
         .children("«")
     ),
     renderProfilePicker(h, setup, activeProfileId, route),
-    renderMainNav(h, route, profileParam),
+    SidebarNav(h, {
+      key: `sidebar-nav:${activeProfileId}`,
+      props: {
+        activeProfileId,
+        profileParam,
+        route,
+      },
+    }),
     renderThemeGroup(h, theme)
   );
 
