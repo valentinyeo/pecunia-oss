@@ -36,7 +36,7 @@ describe("entity links", () => {
       expect(params.get("line")).toBe(lineId);
       expect(state.selectedVendor).toBe(vendor);
       expect(state.historyRange).toBe("AllDates");
-      expect(state.preset).toBe("All");
+      expect(state.preset).toBe("LastMonth");
     }
   );
 

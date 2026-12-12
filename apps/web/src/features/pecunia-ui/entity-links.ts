@@ -46,7 +46,6 @@ export const vendorHistoryHref = (
 ): string =>
   hrefOf(PecuniaRoute.print(PecuniaRoute.FixedCosts()), [
     ["profile", profileOf(options)],
-    ["window", "all"],
     ["vendor", vendor],
     ["history", "all-dates"],
     ["line", options.lineId ?? null],
