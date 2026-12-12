@@ -23,6 +23,7 @@ import {
   SpendBucketSchema,
   UNKNOWN_VENDOR,
   monthsOfBound,
+  parsePaymentProcessor,
 } from "@pecunia/reporting";
 import { Match, Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -1145,10 +1146,36 @@ const renderLineDetail = (
 
   const reviewed = Predicate.isTagged(line.review, "Reviewed");
 
+  const processor = parsePaymentProcessor(
+    line.raw.merchant,
+    line.raw.description
+  );
+
+  const heading = Match.value(processor).pipe(
+    Match.tag("Resolved", ({ serviceName }) => serviceName),
+    Match.orElse(() => titleOf(line))
+  );
+
+  const processorBadge = Match.value(processor).pipe(
+    Match.tagsExhaustive({
+      Direct: () => null,
+      Opaque: ({ processor: name }) => `via ${name} · service hidden`,
+      Resolved: ({ processor: name }) => `via ${name}`,
+    })
+  );
+
+  const processorFact = Match.value(processor).pipe(
+    Match.tagsExhaustive({
+      Direct: () => null,
+      Opaque: ({ processor: name }) => `${name} (service hidden)`,
+      Resolved: ({ processor: name }) => `${name} (raw: ${titleOf(line)})`,
+    })
+  );
+
   return h.div.class(sx(fixedCostsStyles.card)).children(
     h.h2
       .class(sx(styles.sectionTitle))
-      .children(model.selectedVendor ?? titleOf(line)),
+      .children(model.selectedVendor ?? heading),
     h.p
       .class(sx(fixedCostsStyles.detailAmount))
       .children(formatMinor(line.amount.minor, line.amount.currency)),
@@ -1172,7 +1199,13 @@ const renderLineDetail = (
           .class(sx(fixedCostsStyles.factValue))
           .children(line.note.length > 0 ? line.note : "—"),
         h.dt.class(sx(fixedCostsStyles.factLabel)).children("Status"),
-        h.dd.class(sx(fixedCostsStyles.factValue)).children(line.status)
+        h.dd.class(sx(fixedCostsStyles.factValue)).children(line.status),
+        processorFact === null
+          ? null
+          : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Processor"),
+        processorFact === null
+          ? null
+          : h.dd.class(sx(fixedCostsStyles.factValue)).children(processorFact)
       ),
     h.div.class(sx(pecuniaUiStyles.actionRow)).children(
       h.span
@@ -1184,6 +1217,12 @@ const renderLineDetail = (
             .class(sx(pecuniaUiStyles.badge))
             .children("Recurring")
         : null,
+      processorBadge === null
+        ? null
+        : h.span
+            .attr("title", "Payment processor")
+            .class(sx(pecuniaUiStyles.badge))
+            .children(processorBadge),
       reviewed
         ? null
         : h.button

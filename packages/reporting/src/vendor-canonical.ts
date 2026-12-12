@@ -1,3 +1,7 @@
+import { Match } from "effect";
+
+import { parsePaymentProcessor } from "./payment-processor.js";
+
 export type MerchantAliasMatchType = "contains" | "exact" | "prefix";
 
 export interface MerchantAliasRule {
@@ -136,8 +140,7 @@ export const resolveAliasPayeeId = (
     compileMerchantAliases(aliases)
   );
 
-const PROCESSOR_PREFIX =
-  /^(?:paypal\s*\*|sq\s*\*|sumup\s*\*|bt\s*=|www\.|www\s|ppoint_\*?)\s*/iu;
+const STATEMENT_PREFIX = /^(?:bt\s*=|www\.|www\s|ppoint_\*?)\s*/iu;
 
 const TRAILING_DOMAIN = /\.(?:co\.uk|com|ai|io|net|uk|de|eu)$/iu;
 
@@ -174,11 +177,17 @@ const BRAND_FAMILIES: readonly BrandFamily[] = [
 const collapseSpaces = (text: string): string =>
   text.replaceAll(/\s+/gu, " ").trim();
 
-const stripRepeatedly = (text: string, pattern: RegExp): string => {
+const serviceOf = (text: string): string =>
+  Match.value(parsePaymentProcessor(text)).pipe(
+    Match.tag("Resolved", ({ serviceName }) => serviceName),
+    Match.orElse(() => text)
+  );
+
+const stripPrefixes = (text: string): string => {
   let current = text;
 
   for (let pass = 0; pass < MAX_STRIP_PASSES; pass += 1) {
-    const next = current.replace(pattern, "").trim();
+    const next = serviceOf(current.replace(STATEMENT_PREFIX, "").trim());
 
     if (next === current) {
       return current;
@@ -216,7 +225,7 @@ export const canonicalVendorName = (raw: string): string => {
     return "";
   }
 
-  const unprefixed = stripRepeatedly(collapsed, PROCESSOR_PREFIX);
+  const unprefixed = stripPrefixes(collapsed);
   const subject = unprefixed === "" ? collapsed : unprefixed;
   const family = BRAND_FAMILIES.find((brand) => brand.pattern.test(subject));
 

@@ -7,8 +7,36 @@ const ALIAS_MATCH_ORDER: readonly AliasMatchType[] = [
   "contains",
 ];
 
-const PROCESSOR_PREFIX =
-  /^(?:paypal\s*\*|sq\s*\*|sumup\s*\*|bt\s*=|www\.|www\s|ppoint_\*?)\s*/iu;
+const STATEMENT_PREFIX = /^(?:bt\s*=|www\.|www\s|ppoint_\*?)\s*/iu;
+
+interface ProcessorPrefix {
+  readonly pattern: RegExp;
+  readonly processor: string;
+}
+
+const PROCESSOR_PREFIXES: readonly ProcessorPrefix[] = [
+  { pattern: /^(?:paypal|pp)\s*\*(?<service>.*)$/iu, processor: "PayPal" },
+  { pattern: /^sqr?\s*\*(?<service>.*)$/iu, processor: "Square" },
+  { pattern: /^sumup\s*\*(?<service>.*)$/iu, processor: "SumUp" },
+  { pattern: /^(?:iz|zettle_?)\s*\*(?<service>.*)$/iu, processor: "Zettle" },
+  {
+    pattern: /^paddle(?:\.com|\.net)?\s*\*(?<service>.*)$/iu,
+    processor: "Paddle",
+  },
+  {
+    pattern: /^(?:fs|fastspring)\s*\*(?<service>.*)$/iu,
+    processor: "FastSpring",
+  },
+  {
+    pattern: /^paypro(?:\s+global)?(?:\s+inc)?\.?\s*\*(?<service>.*)$/iu,
+    processor: "PayPro Global",
+  },
+  { pattern: /^stripe\s*\*(?<service>.*)$/iu, processor: "Stripe" },
+  {
+    pattern: /^gocardless(?:\s+ltd)?\s*\*(?<service>.*)$/iu,
+    processor: "GoCardless",
+  },
+];
 
 const TRAILING_DOMAIN = /\.(?:co\.uk|com|ai|io|net|uk|de|eu)$/iu;
 
@@ -45,11 +73,28 @@ const BRAND_FAMILIES: readonly BrandFamily[] = [
 const collapseSpaces = (text: string): string =>
   text.replaceAll(/\s+/gu, " ").trim();
 
+const serviceOf = (text: string): string => {
+  for (const { pattern, processor } of PROCESSOR_PREFIXES) {
+    const match = pattern.exec(text);
+
+    if (match !== null) {
+      const service = collapseSpaces(match.groups?.service ?? "");
+
+      const hidden =
+        service === "" || service.toLowerCase() === processor.toLowerCase();
+
+      return hidden ? text : service;
+    }
+  }
+
+  return text;
+};
+
 const stripPrefixes = (text: string): string => {
   let current = text;
 
   for (let pass = 0; pass < MAX_STRIP_PASSES; pass += 1) {
-    const next = current.replace(PROCESSOR_PREFIX, "").trim();
+    const next = serviceOf(current.replace(STATEMENT_PREFIX, "").trim());
 
     if (next === current) {
       return current;

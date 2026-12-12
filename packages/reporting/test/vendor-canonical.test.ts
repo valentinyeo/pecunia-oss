@@ -447,6 +447,24 @@ describe("vendorNameOf", () => {
     expect(vendorNameOf(line, payees)).toBe("Hetzner");
   });
 
+  it("names the service behind a processor, never the processor", () => {
+    const names = withMerchants([
+      "SQ *Demo Dojo Academy",
+      "Demo Dojo Academy",
+      "Paddle.net* Demo Editor",
+      "Paddle.net* Demo Tracker",
+      "PayPro Global",
+    ]).map((line) => vendorNameOf(line, new Map()));
+
+    expect(names).toStrictEqual([
+      "Demo Dojo Academy",
+      "Demo Dojo Academy",
+      "Demo Editor",
+      "Demo Tracker",
+      "PayPro Global",
+    ]);
+  });
+
   it("names a line with no merchant and no description as unknown", () => {
     const [line] = withMerchants([""]);
 

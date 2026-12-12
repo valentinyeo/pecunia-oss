@@ -1,6 +1,10 @@
 import { Command, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { PeriodChoiceSchema } from "@pecunia/reporting";
+import {
+  PeriodChoiceSchema,
+  parsePaymentProcessor,
+  paymentProcessorOf,
+} from "@pecunia/reporting";
 import { Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
@@ -375,10 +379,24 @@ export const TransactionsPage = Html.component({
                             "Reviewed"
                           );
 
-                          const title =
+                          const statement =
                             line.raw.merchant.length > 0
                               ? line.raw.merchant
                               : line.raw.description;
+
+                          const parsed = parsePaymentProcessor(
+                            line.raw.merchant,
+                            line.raw.description
+                          );
+
+                          const title = Predicate.isTagged(parsed, "Resolved")
+                            ? parsed.serviceName
+                            : statement;
+
+                          const processor = paymentProcessorOf(
+                            line.raw.merchant,
+                            line.raw.description
+                          );
 
                           const isEditing = model.editingId === line.id;
 
@@ -399,8 +417,15 @@ export const TransactionsPage = Html.component({
                               .children(formatDay(line.valueDate)),
                             h.td.class(sx(pecuniaUiStyles.tableCell)).children(
                               h.span
+                                .attr("title", statement)
                                 .class(sx(styles.accountName))
                                 .children(title),
+                              processor === null
+                                ? null
+                                : h.span
+                                    .attr("title", "Payment processor")
+                                    .class(sx(pecuniaUiStyles.badge))
+                                    .children(`via ${processor}`),
                               line.raw.description.length > 0 &&
                                 line.raw.description !== title
                                 ? h.span

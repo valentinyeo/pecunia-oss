@@ -93,6 +93,15 @@ export type {
   MerchantAliasRule,
 } from "./vendor-canonical.js";
 
+export {
+  parsePaymentProcessor,
+  paymentProcessorOf,
+  PaymentProcessorSchema,
+  ProcessorParseSchema,
+} from "./payment-processor.js";
+
+export type { PaymentProcessor, ProcessorParse } from "./payment-processor.js";
+
 export { incomeClientIdOf, incomeRowsOf } from "./income.js";
 
 export {
