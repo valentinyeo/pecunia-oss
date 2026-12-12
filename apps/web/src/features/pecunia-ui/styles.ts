@@ -2080,7 +2080,7 @@ export const fixedCostsStyles = stylex.create({
     display: "flex",
     flexDirection: "column",
     flexGrow: 1,
-    justifyContent: "flex-start",
+    justifyContent: "flex-end",
     minHeight: {
       default: "18rem",
       "@media (max-width: 840px)": "auto",
