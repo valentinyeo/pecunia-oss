@@ -1897,6 +1897,9 @@ export const fixedCostsStyles = stylex.create({
     display: "flex",
     gap: "3px",
     height: "7rem",
+    maxWidth: "100%",
+    minWidth: 0,
+    overflowX: "auto",
     paddingBlock: "0.25rem",
   },
   sparkBar: {
