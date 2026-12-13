@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect";
+import { Option, Predicate, Schema } from "effect";
 
 export const readRpcTags = new Set([
   "readSetup",
@@ -47,7 +47,7 @@ const rpcMessagesOf = (
   });
 
 const readsOnly = (message: RpcMessage): boolean =>
-  message._tag !== "Request" ||
+  !Predicate.isTagged(message, "Request") ||
   (message.tag !== undefined && readRpcTags.has(message.tag));
 
 export const isReadOnlyRpcBody = (bodyText: string): boolean =>
