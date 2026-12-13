@@ -513,7 +513,7 @@ export const FixedCostsMessage = UiSchema.TaggedEnum({
   SubmittedNote: {},
   SucceededMove: {
     categoryName: Schema.String,
-    movedCount: Schema.Number,
+    movedCount: Schema.Finite,
     vendor: Schema.String,
   },
   SucceededNote: {},
