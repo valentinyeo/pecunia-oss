@@ -149,6 +149,7 @@ export const SubscriptionSchema = Schema.Struct({
   occurrenceCount: CountSchema,
   payeeId: PayeeIdSchema,
   profileId: ProfileIdSchema,
+  serviceKey: Schema.optionalKey(Schema.String),
   status: StatusSchema,
 });
 

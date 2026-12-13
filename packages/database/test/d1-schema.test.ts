@@ -2463,6 +2463,53 @@ it.effect.each([
   })
 );
 
+it.effect(
+  "keeps one subscription per service for a payee and refuses a second row for the same service",
+  () =>
+    Effect.gen(function* storeSubscriptionPerService() {
+      const database = yield* migratedBook;
+
+      runStep(
+        database,
+        insertStep("subscriptions", {
+          ...subscriptionRow,
+          id: "subscription-demo-drive",
+          service_key: "drive",
+        })
+      );
+
+      runStep(
+        database,
+        insertStep("subscriptions", {
+          ...subscriptionRow,
+          id: "subscription-demo-storage",
+          service_key: "storage",
+        })
+      );
+
+      const message = rejectedMessage(() => {
+        runStep(
+          database,
+          insertStep("subscriptions", {
+            ...subscriptionRow,
+            id: "subscription-demo-drive-again",
+            service_key: "drive",
+          })
+        );
+      });
+
+      expect(message).toContain(
+        "UNIQUE constraint failed: subscriptions.profile_id, subscriptions.payee_id, subscriptions.service_key"
+      );
+
+      const [stored] = database.exec(
+        "SELECT service_key FROM subscriptions WHERE payee_id = 'payee-demo' ORDER BY service_key"
+      );
+
+      expect(stored?.values).toEqual([["drive"], ["storage"]]);
+    })
+);
+
 it.effect("rejects a needs-human blocker outside the contract", () =>
   Effect.gen(function* rejectUnknownBlockerKind() {
     const database = yield* migratedBook;

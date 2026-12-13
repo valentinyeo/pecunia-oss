@@ -22,6 +22,12 @@ const DateTextSchema = Schema.String.check(
 
 const CurrencyTextSchema = Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/u));
 
+const MAX_SERVICE_KEY_LENGTH = 100;
+
+const ServiceKeyTextSchema = Schema.String.check(
+  Schema.isMaxLength(MAX_SERVICE_KEY_LENGTH)
+);
+
 const StoredFrequencySchema = Schema.Literals([
   "weekly",
   "monthly",
@@ -74,6 +80,7 @@ export const UpsertSubscriptionRequestSchema = Schema.Struct({
   notes: Schema.optional(Schema.String),
   payeeName: Schema.NonEmptyString,
   profileId: Schema.NonEmptyString,
+  serviceKey: Schema.optional(ServiceKeyTextSchema),
   status: Schema.optional(SubscriptionStatusSchema),
   typicalBaseMinor: Schema.Int,
   typicalCurrency: CurrencyTextSchema,
@@ -246,10 +253,10 @@ const pendingScopeClauseOf = (profileIds: readonly string[] | null): string =>
     : ` AND t.profile_id IN (${placeholdersOf(profileIds.length)})`;
 
 const SELECT_EXISTING_SUBSCRIPTION =
-  "SELECT id, frequency, status, status_changed_at, last_charged_on, next_expected_on, category_id, notes FROM subscriptions WHERE profile_id = ? AND payee_id = ?";
+  "SELECT id, frequency, status, status_changed_at, last_charged_on, next_expected_on, category_id, notes FROM subscriptions WHERE profile_id = ? AND payee_id = ? AND service_key = ?";
 
 const INSERT_SUBSCRIPTION =
-  "INSERT INTO subscriptions (id, profile_id, payee_id, frequency, typical_minor, typical_currency, typical_base_minor, base_currency, status, status_changed_at, last_charged_on, next_expected_on, category_id, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+  "INSERT INTO subscriptions (id, profile_id, payee_id, service_key, frequency, typical_minor, typical_currency, typical_base_minor, base_currency, status, status_changed_at, last_charged_on, next_expected_on, category_id, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
 const UPDATE_SUBSCRIPTION =
   "UPDATE subscriptions SET frequency = ?, typical_minor = ?, typical_currency = ?, typical_base_minor = ?, base_currency = ?, status = ?, status_changed_at = ?, last_charged_on = ?, next_expected_on = ?, category_id = ?, notes = ?, updated_at = ? WHERE profile_id = ? AND id = ?";
@@ -603,6 +610,9 @@ const checkUpsertInput = (
     return yield* Effect.void;
   });
 
+const serviceKeyOf = (request: UpsertSubscriptionRequest): string =>
+  (request.serviceKey ?? "").trim().toLowerCase();
+
 export const upsertSubscription = (
   request: UpsertSubscriptionRequest
 ): Effect.Effect<
@@ -650,6 +660,7 @@ export const upsertSubscription = (
     }
 
     const now = yield* Clock.currentTimeMillis;
+    const serviceKey = serviceKeyOf(request);
 
     const payeeId = yield* ensurePayee(
       request.profileId,
@@ -661,7 +672,7 @@ export const upsertSubscription = (
     const found = yield* sql
       .query(
         SELECT_EXISTING_SUBSCRIPTION,
-        [request.profileId, payeeId],
+        [request.profileId, payeeId, serviceKey],
         ExistingSubscriptionRowSchema
       )
       .pipe(Effect.mapError(storeUnavailable));
@@ -685,6 +696,7 @@ export const upsertSubscription = (
           subscriptionId,
           request.profileId,
           payeeId,
+          serviceKey,
           schedule.frequency,
           request.typicalMinor,
           request.typicalCurrency,

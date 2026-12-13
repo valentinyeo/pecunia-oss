@@ -106,6 +106,13 @@ const SubscriptionRowSchema = Schema.Struct({
   typical_minor: Schema.Finite,
 });
 
+const ServiceSubscriptionRowSchema = Schema.Struct({
+  id: Schema.String,
+  service_key: Schema.String,
+  typical_base_minor: Schema.Finite,
+  typical_minor: Schema.Finite,
+});
+
 const NeedsHumanRowSchema = Schema.Struct({
   action_note: Schema.String,
   blocker_kind: Schema.String,
@@ -569,6 +576,91 @@ describe("research queue and subscription write-back", () => {
             error: "BaseCurrencyMismatch",
             status: 400,
           });
+        })
+      )
+  );
+
+  it.effect(
+    "keeps one row per service when a vendor bills several services, and updates only the service reported",
+    () =>
+      withDemoBook(
+        Effect.gen(function* upsertTwoServices() {
+          yield* TestClock.setTime(researchNow);
+
+          const sql = yield* SqliteClient;
+
+          const profiles = yield* sql.query(
+            "SELECT id, base_currency FROM profiles ORDER BY id LIMIT 1",
+            [],
+            ProfileRowSchema
+          );
+
+          const profile = yield* Effect.fromNullishOr(profiles.at(0));
+
+          const drive = {
+            baseCurrency: profile.base_currency,
+            frequency: "monthly",
+            lastChargedOn: "2026-11-01",
+            payeeName: "Demo Cloud",
+            profileId: profile.id,
+            serviceKey: "drive",
+            typicalBaseMinor: 199,
+            typicalCurrency: profile.base_currency,
+            typicalMinor: 199,
+          } satisfies UpsertSubscriptionRequest;
+
+          const aiPro = {
+            ...drive,
+            serviceKey: " AI-Pro ",
+            typicalBaseMinor: 27_499,
+            typicalMinor: 27_499,
+          } satisfies UpsertSubscriptionRequest;
+
+          const createdDrive = yield* upsertSubscription(drive);
+          const createdAiPro = yield* upsertSubscription(aiPro);
+
+          expect(createdDrive.action).toBe("created");
+          expect(createdAiPro.action).toBe("created");
+          expect(createdAiPro.payeeId).toBe(createdDrive.payeeId);
+          expect(createdAiPro.subscriptionId).not.toBe(
+            createdDrive.subscriptionId
+          );
+
+          yield* TestClock.setTime(researchNow + 60_000);
+
+          const updatedDrive = yield* upsertSubscription({
+            ...drive,
+            typicalBaseMinor: 249,
+            typicalMinor: 249,
+          });
+
+          expect(updatedDrive).toEqual({
+            action: "updated",
+            ok: true,
+            payeeId: createdDrive.payeeId,
+            subscriptionId: createdDrive.subscriptionId,
+          });
+
+          expect(
+            yield* sql.query(
+              "SELECT id, service_key, typical_minor, typical_base_minor FROM subscriptions WHERE profile_id = ? AND payee_id = ? ORDER BY service_key ASC",
+              [profile.id, createdDrive.payeeId],
+              ServiceSubscriptionRowSchema
+            )
+          ).toEqual([
+            {
+              id: createdAiPro.subscriptionId,
+              service_key: "ai-pro",
+              typical_base_minor: 27_499,
+              typical_minor: 27_499,
+            },
+            {
+              id: createdDrive.subscriptionId,
+              service_key: "drive",
+              typical_base_minor: 249,
+              typical_minor: 249,
+            },
+          ]);
         })
       )
   );

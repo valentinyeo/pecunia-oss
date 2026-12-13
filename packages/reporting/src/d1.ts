@@ -927,6 +927,13 @@ export const d1ReportSourceLayer = (
                  AND t.status = 'posted'
                  AND t.direction = 'out'
                  AND t.occurred_at > s.status_changed_at
+                 AND (
+                   s.typical_base_minor <= 0
+                   OR (
+                     t.base_minor >= CAST(s.typical_base_minor * 0.5 AS INTEGER)
+                     AND t.base_minor <= CAST(s.typical_base_minor * 1.5 AS INTEGER)
+                   )
+                 )
                ORDER BY t.occurred_at DESC, t.id ASC
                LIMIT 10`,
               [profileId],

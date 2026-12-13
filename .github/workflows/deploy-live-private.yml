@@ -122,43 +122,68 @@ jobs:
             '
           }
 
+          d1_command() {
+            quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --command "$1"
+          }
+
+          migration_dirs="$(ls -d packages/database/migrations/d1/*/ | sort)"
+          first_incremental="20261204231500_account_balances"
+
+          d1_command "CREATE TABLE IF NOT EXISTS _pecunia_migrations (name TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)"
+
+          ledger_count="$(d1_rows "SELECT COUNT(*) AS count FROM _pecunia_migrations" | node -e '
+            const rows = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            process.stdout.write(String(rows[0]?.count ?? 0));
+          ')"
           profiles_table="$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='profiles'")"
-          if [ "$profiles_table" = "[]" ]; then
-            for file in $(ls packages/database/migrations/d1/*/migration.sql | sort); do
-              echo "Applying $file"
-              quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "$file"
+
+          if [ "$ledger_count" = "0" ] && [ "$profiles_table" != "[]" ]; then
+            seed_values=""
+            for dir in $migration_dirs; do
+              name="$(basename "$dir")"
+              probe=""
+              case "$name" in
+                20261204231500_account_balances)
+                  probe="SELECT name FROM sqlite_master WHERE type='table' AND name='provider_accounts' AND instr(sql, 'balance_updated_at') > 0" ;;
+                20261212134000_research_and_vendor_meta)
+                  probe="SELECT name FROM sqlite_master WHERE type='table' AND name='transactions' AND instr(sql, 'research_status') > 0" ;;
+                20261212142000_invoice_needs_human)
+                  probe="SELECT name FROM sqlite_master WHERE type='table' AND name='invoice_needs_human'" ;;
+                20261212150500_transaction_spending_override)
+                  probe="SELECT name FROM sqlite_master WHERE type='table' AND name='transactions' AND instr(sql, 'spending_override') > 0" ;;
+                20261213152000_profile_tax_entity)
+                  probe="SELECT name FROM sqlite_master WHERE type='table' AND name='profiles' AND instr(sql, 'tax_entity') > 0" ;;
+              esac
+              if [ -n "$probe" ]; then
+                probe_rows="$(d1_rows "$probe")"
+                if [ "$probe_rows" = "[]" ]; then
+                  continue
+                fi
+              elif [[ ! "$name" < "$first_incremental" ]]; then
+                continue
+              fi
+              seed_values="${seed_values:+$seed_values, }('$name', strftime('%s','now') * 1000)"
             done
+            if [ -n "$seed_values" ]; then
+              echo "Recording migrations already live in the migration ledger"
+              d1_command "INSERT OR IGNORE INTO _pecunia_migrations (name, applied_at) VALUES $seed_values"
+            fi
           fi
 
-          balance_column="$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='provider_accounts' AND instr(sql, 'balance_updated_at') > 0")"
-          if [ "$balance_column" = "[]" ]; then
-            echo "Applying account balances migration"
-            quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "packages/database/migrations/d1/20261204231500_account_balances/migration.sql"
-          fi
+          applied_migrations="$(d1_rows "SELECT name FROM _pecunia_migrations" | node -e '
+            const rows = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            process.stdout.write(rows.map((row) => row.name).join("\n"));
+          ')"
 
-          research_column="$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='transactions' AND instr(sql, 'research_status') > 0")"
-          if [ "$research_column" = "[]" ]; then
-            echo "Applying research and vendor meta migration"
-            quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "packages/database/migrations/d1/20261212134000_research_and_vendor_meta/migration.sql"
-          fi
-
-          needs_human_table="$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='invoice_needs_human'")"
-          if [ "$needs_human_table" = "[]" ]; then
-            echo "Applying invoice needs human migration"
-            quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "packages/database/migrations/d1/20261212142000_invoice_needs_human/migration.sql"
-          fi
-
-          spending_override_column="$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='transactions' AND instr(sql, 'spending_override') > 0")"
-          if [ "$spending_override_column" = "[]" ]; then
-            echo "Applying transaction spending override migration"
-            quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "packages/database/migrations/d1/20261212150500_transaction_spending_override/migration.sql"
-          fi
-
-          tax_entity_column="$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='profiles' AND instr(sql, 'tax_entity') > 0")"
-          if [ "$tax_entity_column" = "[]" ]; then
-            echo "Applying profile tax entity migration"
-            quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "packages/database/migrations/d1/20261213152000_profile_tax_entity/migration.sql"
-          fi
+          for dir in $migration_dirs; do
+            name="$(basename "$dir")"
+            if grep -qxF "$name" <<< "$applied_migrations"; then
+              continue
+            fi
+            echo "Applying migration $name"
+            quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "${dir}migration.sql"
+            d1_command "INSERT OR IGNORE INTO _pecunia_migrations (name, applied_at) VALUES ('$name', strftime('%s','now') * 1000)"
+          done
 
           quiet npx wrangler@4 deploy -c "$deploy_config"
           echo "Worker deployed."

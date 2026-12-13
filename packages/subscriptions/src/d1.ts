@@ -89,6 +89,7 @@ const SubscriptionRowSchema = Schema.Struct({
   payee_name: PayeeNameSchema,
   profile_id: ProfileIdSchema,
   raw_merchant: Schema.NullOr(Schema.String),
+  service_key: Schema.String,
   status: StoredStatusSchema,
   status_changed_at: TimestampMillisSchema,
   typical_base_minor: MinorUnitsSchema,
@@ -176,7 +177,10 @@ const toEntry = (
 
     const entry: SubscriptionEntry = {
       payeeName: row.payee_name,
-      subscription,
+      subscription:
+        row.service_key === ""
+          ? subscription
+          : { ...subscription, serviceKey: row.service_key },
     };
 
     return row.raw_merchant === null
@@ -185,7 +189,7 @@ const toEntry = (
   });
 
 const SELECT_SUBSCRIPTION_COLUMNS =
-  "s.id, s.profile_id, s.payee_id, p.name AS payee_name, (SELECT TRIM(t.raw_merchant) FROM transactions t WHERE t.profile_id = s.profile_id AND t.payee_id = s.payee_id AND t.status = 'posted' AND t.direction = 'out' AND TRIM(t.raw_merchant) <> '' ORDER BY t.value_date DESC, t.occurred_at DESC, t.id DESC LIMIT 1) AS raw_merchant, s.frequency, s.typical_minor, s.typical_currency, s.typical_base_minor, s.base_currency, s.confidence, s.status, s.status_changed_at, s.last_charged_on, s.next_expected_on, s.occurrence_count, s.category_id";
+  "s.id, s.profile_id, s.payee_id, p.name AS payee_name, (SELECT TRIM(t.raw_merchant) FROM transactions t WHERE t.profile_id = s.profile_id AND t.payee_id = s.payee_id AND t.status = 'posted' AND t.direction = 'out' AND TRIM(t.raw_merchant) <> '' ORDER BY t.value_date DESC, t.occurred_at DESC, t.id DESC LIMIT 1) AS raw_merchant, s.frequency, s.typical_minor, s.typical_currency, s.typical_base_minor, s.base_currency, s.confidence, s.status, s.status_changed_at, s.last_charged_on, s.next_expected_on, s.occurrence_count, s.category_id, s.service_key";
 
 const subscriptionIdFrom = (
   millis: number,
@@ -348,7 +352,7 @@ export const d1SubscriptionStoreLayer = Layer.effect(
     ) {
       const existingRows = yield* client
         .query(
-          `SELECT ${SELECT_SUBSCRIPTION_COLUMNS} FROM subscriptions s INNER JOIN payees p ON p.profile_id = s.profile_id AND p.id = s.payee_id WHERE s.profile_id = ? AND s.payee_id = ?`,
+          `SELECT ${SELECT_SUBSCRIPTION_COLUMNS} FROM subscriptions s INNER JOIN payees p ON p.profile_id = s.profile_id AND p.id = s.payee_id WHERE s.profile_id = ? AND s.payee_id = ? AND s.service_key = ''`,
           [profileId, requested.payeeId],
           SubscriptionRowSchema
         )

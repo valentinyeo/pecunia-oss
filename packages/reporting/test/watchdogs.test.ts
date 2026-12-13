@@ -239,6 +239,85 @@ describe("compliance watchdogs", () => {
   );
 
   it.effect(
+    "flags a re-bill only when the charge sits in the cancelled service's usual price band",
+    () =>
+      Effect.gen(function* testRebillPriceBand() {
+        const seededProfileId = yield* Schema.decodeEffect(ProfileIdSchema)(
+          "0192f0c1-0001-702d-8484-48490b729601"
+        );
+
+        const d1Today =
+          yield* Schema.decodeEffect(DateOnlySchema)("2025-12-15");
+
+        const sql = yield* SqliteClient;
+
+        yield* sql.execute(
+          "INSERT INTO subscriptions (id, profile_id, payee_id, service_key, frequency, typical_minor, typical_currency, typical_base_minor, base_currency, confidence, status, status_changed_at, last_charged_on, next_expected_on, occurrence_count, amount_cv, category_id, notes, created_at, updated_at) VALUES (?, ?, ?, 'drive', 'monthly', 199, 'EUR', 199, 'EUR', 0.9, 'cancelled', 1762333200000, '2025-10-28', '2025-11-28', 4, 0.01, NULL, '', 1743584400000, 1762333200000)",
+          [
+            "0192f0c1-0093-7ab6-8c3b-c3bb339364f8",
+            seededProfileId,
+            "0192f0c1-000a-743c-890f-90fb094546ce",
+          ]
+        );
+
+        const charges = [
+          {
+            amountMinor: 27_499,
+            externalId: "transaction-demo-other-service",
+            id: "0192f0c1-0094-7ab6-8c3b-c3bb339364f8",
+            occurredAt: 1_765_357_200_000,
+            valueDate: "2025-12-10",
+          },
+          {
+            amountMinor: 209,
+            externalId: "transaction-demo-drive-rebill",
+            id: "0192f0c1-0095-7ab6-8c3b-c3bb339364f8",
+            occurredAt: 1_765_443_600_000,
+            valueDate: "2025-12-11",
+          },
+        ];
+
+        for (const charge of charges) {
+          yield* sql.execute(
+            "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'posted', 'out', ?, ?, ?, 'EUR', NULL, NULL, ?, 'EUR', NULL, NULL, 'Demo Coffee', '', 'Charge after cancel', '', '0192f0c1-000a-743c-890f-90fb094546ce', NULL, 'none', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, ?, ?)",
+            [
+              charge.id,
+              seededProfileId,
+              "0192f0c1-0006-7b7b-8ffd-ffde623dd8df",
+              charge.externalId,
+              charge.occurredAt,
+              charge.valueDate,
+              charge.amountMinor,
+              charge.amountMinor,
+              charge.occurredAt,
+              charge.occurredAt,
+            ]
+          );
+        }
+
+        const room = yield* readControlRoom
+          .handler({ period: periodAll, profileIds: [seededProfileId] })
+          .pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                ReportService.layer.pipe(
+                  Layer.provide(d1ReportSourceLayer({ today: d1Today }))
+                ),
+                Layer.succeed(CurrentPerson, ownerFor(seededProfileId))
+              )
+            )
+          );
+
+        const rebills = room.watchdogs.cancelledRebills;
+
+        expect(rebills.map((rebill) => rebill.amountMinor)).toEqual([209]);
+        expect(rebills.at(0)?.subscriptionId).toBe(
+          "0192f0c1-0093-7ab6-8c3b-c3bb339364f8"
+        );
+      }).pipe(Effect.provide(openDemoSqliteLayer()))
+  );
+
+  it.effect(
     "excludes personal-category and transfer outgoing transactions from the D1 missing invoices watchdog while counting business, mixed, and uncategorised ones",
     () =>
       Effect.gen(function* testMissingInvoicesExcludesPersonalAndTransfers() {

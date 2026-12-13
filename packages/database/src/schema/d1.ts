@@ -981,6 +981,7 @@ export const Subscriptions = sqliteTable(
     profileId: text("profile_id")
       .notNull()
       .references(() => Profiles.id),
+    serviceKey: text("service_key").notNull().default(""),
     status: text("status").notNull(),
     statusChangedAt: integer("status_changed_at").notNull(),
     typicalBaseMinor: integer("typical_base_minor").notNull(),
@@ -990,7 +991,11 @@ export const Subscriptions = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.id] }),
-    uniqueIndex("subscriptions_payee_idx").on(table.profileId, table.payeeId),
+    uniqueIndex("subscriptions_payee_idx").on(
+      table.profileId,
+      table.payeeId,
+      table.serviceKey
+    ),
     index("subscriptions_profile_status_idx").on(table.profileId, table.status),
     foreignKey({
       columns: [table.profileId, table.payeeId],
