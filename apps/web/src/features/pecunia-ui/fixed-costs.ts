@@ -1543,7 +1543,7 @@ const subscriptionBadge = (h: FixedCostsHtml, label: string) =>
 const renderCancelStrip = (
   h: FixedCostsHtml,
   endDate: string,
-  cancel: (notes?: string) => UpsertSubscriptionArgs
+  cancel: (notes: string | undefined) => UpsertSubscriptionArgs
 ) =>
   h.form
     .class(sx(pecuniaUiStyles.actionRow))
@@ -1601,7 +1601,7 @@ const renderSubscriptionControl = (
     line.payeeName ?? vendor,
   ]);
 
-  const argsFor = (status: SubscriptionStatus, notes: string | undefined) =>
+  const argsFor = (status: SubscriptionStatus, notes?: string) =>
     upsertArgsOf({
       line,
       matched: matched !== undefined,
