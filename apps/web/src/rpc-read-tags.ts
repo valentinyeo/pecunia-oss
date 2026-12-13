@@ -23,10 +23,19 @@ export const readRpcTags = new Set([
   "readArchivePlaces",
 ]);
 
-const RpcMessageSchema = Schema.Struct({
-  _tag: Schema.String,
+const RpcRequestSchema = Schema.TaggedStruct("Request", {
   tag: Schema.optional(Schema.String),
 });
+
+const RpcControlSchema = Schema.Union([
+  Schema.TaggedStruct("Ack", {}),
+  Schema.TaggedStruct("Eof", {}),
+  Schema.TaggedStruct("Interrupt", {}),
+  Schema.TaggedStruct("Ping", {}),
+  Schema.TaggedStruct("Pong", {}),
+]);
+
+const RpcMessageSchema = Schema.Union([RpcRequestSchema, RpcControlSchema]);
 
 type RpcMessage = typeof RpcMessageSchema.Type;
 
@@ -46,9 +55,13 @@ const rpcMessagesOf = (
     onSome: (messages) => Option.some(messages),
   });
 
-const readsOnly = (message: RpcMessage): boolean =>
-  !Predicate.isTagged(message, "Request") ||
-  (message.tag !== undefined && readRpcTags.has(message.tag));
+const readsOnly = (message: RpcMessage): boolean => {
+  if (!Predicate.isTagged(message, "Request")) {
+    return true;
+  }
+
+  return message.tag !== undefined && readRpcTags.has(message.tag);
+};
 
 export const isReadOnlyRpcBody = (bodyText: string): boolean =>
   Option.match(rpcMessagesOf(bodyText), {
