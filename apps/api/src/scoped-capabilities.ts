@@ -1,4 +1,8 @@
-import { CurrentPerson } from "@pecunia/access";
+import {
+  CurrentPerson,
+  MembershipDirectory,
+  MembershipGrantSchema,
+} from "@pecunia/access";
 import type { Person } from "@pecunia/access";
 import { ImportLedger, runImportMachine } from "@pecunia/bank-import";
 import { implement } from "@pecunia/capability/implement";
@@ -15,11 +19,8 @@ import {
   UnknownProfile,
 } from "@pecunia/core/settings";
 import type { Setup } from "@pecunia/core/settings";
-import { SqliteClient } from "@pecunia/database/sqlite-client";
 import { SettingsStore } from "@pecunia/settings";
 import { Effect, Schema } from "effect";
-
-const IdRowSchema = Schema.Struct({ id: Schema.String });
 
 const membershipOf = (person: Person, profileId: string) =>
   person.memberships.find((membership) => membership.profileId === profileId);
@@ -33,16 +34,21 @@ const canWriteProfile = (person: Person, profileId: string): boolean =>
 const ownsAnyProfile = (person: Person): boolean =>
   person.memberships.some((membership) => membership.role === "owner");
 
-const isFreshInstall = Effect.gen(function* checkFreshInstall() {
-  const sqlite = yield* SqliteClient;
+const createProfileUnavailable = <Cause>(cause: Cause) =>
+  new SettingsUnavailable({ cause, operation: "createProfile" });
 
-  return yield* sqlite
-    .query("SELECT id FROM members LIMIT 1", [], IdRowSchema)
-    .pipe(
-      Effect.map((rows) => rows.length === 0),
-      Effect.orElseSucceed(() => false)
-    );
-});
+const grantCreatorOwnership = (person: Person, profileId: string) =>
+  Effect.gen(function* grantCreator() {
+    const directory = yield* MembershipDirectory;
+
+    const grant = yield* Schema.decodeEffect(MembershipGrantSchema)({
+      email: person.email,
+      profileId,
+      role: "owner",
+    });
+
+    return yield* directory.grant(grant);
+  });
 
 const visibleSetupOf = (person: Person, setup: Setup): Setup => {
   const profiles = setup.profiles.filter((profile) =>
@@ -85,19 +91,31 @@ export const saveSettings = implement(saveSettingsContract, (settings) =>
 export const createProfile = implement(createProfileContract, (profile) =>
   Effect.gen(function* createOwnerProfile() {
     const person = yield* CurrentPerson;
+    const directory = yield* MembershipDirectory;
 
-    if (!ownsAnyProfile(person)) {
-      const fresh = yield* isFreshInstall;
+    const members = yield* directory
+      .countMembers()
+      .pipe(Effect.mapError(createProfileUnavailable));
 
-      if (!fresh) {
-        return yield* new SettingsUnavailable({
-          cause: "Only an owner of a profile can create another profile",
-          operation: "createProfile",
-        });
-      }
+    if (members === 0) {
+      return yield* SettingsStore.use((store) => store.createProfile(profile));
     }
 
-    return yield* SettingsStore.use((store) => store.createProfile(profile));
+    if (!ownsAnyProfile(person)) {
+      return yield* createProfileUnavailable(
+        "Only an owner of a profile can create another profile"
+      );
+    }
+
+    const created = yield* SettingsStore.use((store) =>
+      store.createProfile(profile)
+    );
+
+    yield* grantCreatorOwnership(person, created.id).pipe(
+      Effect.mapError(createProfileUnavailable)
+    );
+
+    return created;
   })
 );
 

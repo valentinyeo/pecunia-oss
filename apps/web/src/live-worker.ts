@@ -1101,7 +1101,7 @@ const restCallerScopeOf = (
 
 const canWriteRequestedProfile = (
   scope: RestCallerScope,
-  options: { readonly profileId?: string }
+  options: { readonly profileId?: string | undefined }
 ): boolean =>
   options.profileId === undefined
     ? canWriteAnyProfile(scope)
@@ -1179,6 +1179,14 @@ const answerRpc = (
     }
 
     if (Option.isNone(parsedRead)) {
+      const scope = yield* restCallerScopeOf(request, bindings).pipe(
+        Effect.result
+      );
+
+      if (Result.isFailure(scope)) {
+        return scope.failure;
+      }
+
       yield* clearReadRpcCache;
 
       return yield* runRpcRequest(request, bindings).pipe(

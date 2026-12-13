@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import { CurrentPerson, PersonSchema } from "@pecunia/access";
+import {
+  CurrentPerson,
+  MembershipDirectory,
+  PersonSchema,
+} from "@pecunia/access";
 import type { Person } from "@pecunia/access";
+import { d1MembershipLayer } from "@pecunia/access/d1";
 import { d1ImportLedgerLayer } from "@pecunia/bank-import/d1";
 import {
   ImportAccountNotFound,
@@ -36,6 +41,12 @@ const outsider = Schema.decodeSync(PersonSchema)({
   personId: "person-outsider",
 });
 
+const owner = Schema.decodeSync(PersonSchema)({
+  email: "demo@example.com",
+  memberships: [{ profileId: sharedProfileId, role: "owner" }],
+  personId: "person-owner",
+});
+
 const viewer = Schema.decodeSync(PersonSchema)({
   email: "finance@example.com",
   memberships: [{ profileId: sharedProfileId, role: "viewer" }],
@@ -46,6 +57,7 @@ const demoBookAs = (person: Person) =>
   Layer.mergeAll(
     d1SettingsLayer,
     d1ImportLedgerLayer,
+    d1MembershipLayer,
     Digest.layerWebCrypto.pipe(
       Layer.provide(WebCrypto.layer(globalThis.crypto))
     ),
@@ -71,7 +83,7 @@ const writeInputs = Effect.gen(function* decodeWriteInputs() {
   const newProfile = yield* Schema.decodeEffect(NewProfileSchema)({
     baseCurrency: "EUR",
     kind: "business",
-    name: "Example Ltd",
+    name: "Example Studio",
   });
 
   return {
@@ -158,5 +170,22 @@ describe("profile scoping on the settings and bank-import capabilities", () => {
 
         expect(importRefusal).toBeInstanceOf(ImportAccountNotFound);
       }).pipe(Effect.provide(demoBookAs(viewer)))
+  );
+
+  it.effect(
+    "records the creator as owner of a new profile, so it stays in their list",
+    () =>
+      Effect.gen(function* ownerKeepsNewProfile() {
+        const inputs = yield* writeInputs;
+
+        const created = yield* createProfile.handler(inputs.newProfile);
+
+        const directory = yield* MembershipDirectory;
+        const members = yield* directory.findByEmail(owner.email);
+
+        expect(
+          members.map((member) => `${member.role}:${member.profileId}`)
+        ).toContain(`owner:${created.id}`);
+      }).pipe(Effect.provide(demoBookAs(owner)))
   );
 });

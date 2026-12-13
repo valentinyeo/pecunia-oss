@@ -1053,7 +1053,7 @@ describe("sandboxed invoice files", () => {
 
 describe("member scope on the private REST routes", () => {
   it.live(
-    "refuses a signed-in person with no membership before touching any book",
+    "refuses a signed-in person with no membership on every route and RPC write",
     () =>
       Effect.gen(function* refuseStranger() {
         const token = yield* mintAccessToken({
@@ -1085,6 +1085,17 @@ describe("member scope on the private REST routes", () => {
           new Request(
             `${origin}/app/sync/wise`,
             authorized(token, { method: "POST" })
+          ),
+          new Request(
+            `${origin}/app/rpc`,
+            authorized(token, {
+              body: JSON.stringify({
+                id: "1",
+                payload: {},
+                tag: "importBankFile",
+              }),
+              method: "POST",
+            })
           ),
         ];
 
