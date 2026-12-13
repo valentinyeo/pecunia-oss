@@ -64,14 +64,14 @@ const demoBookAs = (person: Person) =>
     Layer.succeed(CurrentPerson, person)
   ).pipe(Layer.provideMerge(openDemoSqliteLayer()));
 
-const writeInputs = Effect.gen(function* decodeWriteInputs() {
-  const profileId = yield* Schema.decodeEffect(ProfileIdSchema)(
-    sharedProfileId
-  );
+const decodeProfileId = Schema.decodeEffect(ProfileIdSchema);
 
-  const accountId = yield* Schema.decodeEffect(ProviderAccountIdSchema)(
-    demoBankAccountId
-  );
+const decodeAccountId = Schema.decodeEffect(ProviderAccountIdSchema);
+
+const writeInputs = Effect.gen(function* decodeWriteInputs() {
+  const profileId = yield* decodeProfileId(sharedProfileId);
+
+  const accountId = yield* decodeAccountId(demoBankAccountId);
 
   const settings = yield* Schema.decodeEffect(SettingsSaveSchema)({
     baseCurrency: "EUR",
