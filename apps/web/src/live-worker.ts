@@ -84,6 +84,7 @@ import type {
   UpsertSubscriptionRequest,
   UpsertSubscriptionResult,
 } from "./live-research.js";
+import { readRpcTags } from "./rpc-read-tags.js";
 
 interface FetcherLike {
   readonly fetch: (request: Request) => Promise<Response>;
@@ -303,29 +304,6 @@ const sharedJwksCacheLayer = Layer.effect(
   })
 ).pipe(Layer.provide(FetchHttpClient.layer));
 
-const READ_RPC_TAGS = new Set([
-  "readSetup",
-  "readDashboard",
-  "readControlRoom",
-  "readCategories",
-  "readSpending",
-  "readFixedCosts",
-  "readCategoryPayments",
-  "readIncome",
-  "listMonths",
-  "readMonth",
-  "readInvestmentPortfolio",
-  "listImportTargets",
-  "listBankLines",
-  "listSubscriptions",
-  "readCategorizationStudio",
-  "listInvoiceStatus",
-  "countInvoiceCoverage",
-  "listInvoiceDocuments",
-  "matchInvoices",
-  "readArchivePlaces",
-]);
-
 const READ_RPC_CACHE_TTL_MILLIS = 60_000;
 
 const READ_RPC_CACHE_LIMIT = 128;
@@ -534,7 +512,7 @@ interface ParsedReadRequest {
 const readRequestFrom = (
   envelope: RpcEnvelope
 ): Option.Option<ParsedReadRequest> => {
-  if (!READ_RPC_TAGS.has(envelope.tag)) {
+  if (!readRpcTags.has(envelope.tag)) {
     return Option.none();
   }
 
@@ -2273,6 +2251,26 @@ const scheduledDriveMirror = (
     Effect.ensuring(clearReadRpcCache)
   );
 
+const logJevSummary = (summary: CategorizeD1Summary): Effect.Effect<void> => {
+  if (summary.totalFailures === 0) {
+    return Effect.logInfo(
+      "Scheduled Jev sort finished",
+      summary.totalCategorized
+    );
+  }
+
+  const failedProfiles = summary.profiles.filter(
+    (profile) => profile.failures > 0
+  );
+
+  return Effect.logWarning("Scheduled Jev sort had failed batches", {
+    categorized: summary.totalCategorized,
+    failedBatches: summary.totalFailures,
+    failedProfiles: failedProfiles.length,
+    profiles: summary.profiles.length,
+  });
+};
+
 const scheduledCategorize = (
   bindings: LiveBindings,
   config: OpenRouterConfig
@@ -2281,13 +2279,31 @@ const scheduledCategorize = (
     Effect.matchEffect({
       onFailure: (failure) =>
         Effect.logWarning("Scheduled Jev sort failed", failure._tag),
-      onSuccess: (summary) =>
-        Effect.logInfo("Scheduled Jev sort finished", summary.totalCategorized),
+      onSuccess: logJevSummary,
     }),
     Effect.exit,
     Effect.asVoid,
     Effect.ensuring(clearReadRpcCache)
   );
+
+const categorizeAfterWiseSync = (
+  pathname: string,
+  response: Response,
+  bindings: LiveBindings,
+  ctx: ExecutionContextLike
+): void => {
+  if (pathname !== "/app/sync/wise" || response.status !== 200) {
+    return;
+  }
+
+  const openRouterConfig = openRouterConfigOf(bindings);
+
+  if (openRouterConfig !== undefined) {
+    ctx.waitUntil(
+      Effect.runPromise(scheduledCategorize(bindings, openRouterConfig))
+    );
+  }
+};
 
 const scheduledBankWork = (bindings: LiveBindings): Effect.Effect<void> =>
   Effect.gen(function* runScheduledBankWork() {
@@ -2400,7 +2416,11 @@ const routePostResearch = (
 
 export default {
   // @effect-diagnostics-next-line asyncFunction:off -- Cloudflare Worker fetch boundary returns a Promise.
-  async fetch(request: Request, env: LiveEnv): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: LiveEnv,
+    ctx: ExecutionContextLike
+  ): Promise<Response> {
     const decoded = decodeLiveEnv(env);
 
     if (Option.isNone(decoded)) {
@@ -2430,9 +2450,13 @@ export default {
         routePostResearch(url.pathname, request, bindings);
 
       if (syncEffect !== null) {
-        return await Effect.runPromise(
+        const response = await Effect.runPromise(
           syncEffect.pipe(Effect.ensuring(clearReadRpcCache))
         );
+
+        categorizeAfterWiseSync(url.pathname, response, bindings, ctx);
+
+        return response;
       }
 
       if (url.pathname === "/app/invoices/upload") {

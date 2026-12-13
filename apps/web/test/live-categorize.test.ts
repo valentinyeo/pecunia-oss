@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { openDemoSqliteLayer } from "@pecunia/database/node-sqlite";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
 import type { SqlStatement, SqlValue } from "@pecunia/database/sqlite-client";
 import { Effect, Layer, Predicate, Redacted, Ref, Schema } from "effect";
@@ -281,11 +282,52 @@ const confirmedWrite = (
   profileId: string,
   ids: readonly string[]
 ): ExpectedWrite => ({
-  params: [categoryId, now, profileId, ...ids],
+  params: [categoryId, "jev:typesafe/jev-router", now, profileId, ...ids],
   sql: expect.stringContaining(
-    "categorization = 'confirmed', suggestion_model = NULL, suggested_at = NULL"
+    "categorization = 'confirmed', auto_confirmed_model = ?, suggestion_model = NULL, suggested_at = NULL"
   ),
 });
+
+const demoProfileId = "0192f0c1-0001-702d-8484-48490b729601";
+
+const demoSoftwareCategoryId = "0192f0c1-000d-75e9-8fd7-fd7e43c901ee";
+
+const insertPendingLine = (id: string, merchant: string) =>
+  Effect.gen(function* insertDemoPendingLine() {
+    const sqlite = yield* SqliteClient;
+
+    yield* sqlite.execute(
+      "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, raw_reference, raw_description, note, categorization, classification, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', ?, 'posted', 'out', 1765270800000, '2025-12-09', 1200, 'EUR', 1200, 'EUR', ?, '', '', '', 'none', 'none', 1765270800000, 1765270800000)",
+      [id, demoProfileId, id, merchant]
+    );
+  });
+
+const SortedLineSchema = Schema.Struct({
+  auto_confirmed_model: Schema.NullOr(Schema.String),
+  categorization: Schema.String,
+  category_id: Schema.NullOr(Schema.String),
+  suggestion_model: Schema.NullOr(Schema.String),
+});
+
+const readSortedLine = (id: string) =>
+  Effect.gen(function* readDemoSortedLine() {
+    const sqlite = yield* SqliteClient;
+
+    return yield* sqlite.query(
+      "SELECT auto_confirmed_model, categorization, category_id, suggestion_model FROM transactions WHERE id = ?",
+      [id],
+      SortedLineSchema
+    );
+  });
+
+const answerPrintShop = (prompt: Prompt): Response =>
+  completion(
+    prompt.items.flatMap((item) =>
+      item.key === "demo print shop"
+        ? [suggestion(item.key, demoSoftwareCategoryId, 0.95)]
+        : []
+    )
+  );
 
 describe("categorizePendingInD1", () => {
   it.effect(
@@ -411,5 +453,48 @@ describe("categorizePendingInD1", () => {
 
         expect(sorted).toEqual(["profile-ltd"]);
       })
+  );
+
+  it.effect(
+    "records which model auto-confirmed a line and never feeds that guess back to Jev as confirmed history",
+    () =>
+      Effect.gen(function* keepAiProvenanceOutOfHistory() {
+        yield* TestClock.setTime(now);
+
+        const openRouter = yield* fakeOpenRouter(answerPrintShop);
+
+        const runJev = categorizePendingInD1({
+          ...options,
+          profileId: demoProfileId,
+        }).pipe(
+          Effect.provideService(HttpClient.HttpClient, openRouter.client)
+        );
+
+        yield* insertPendingLine("tx-demo-print-shop", "Demo Print Shop");
+
+        const first = yield* runJev;
+
+        expect(first.totalAutoConfirmed).toBe(1);
+        expect(yield* readSortedLine("tx-demo-print-shop")).toEqual([
+          {
+            auto_confirmed_model: "jev:typesafe/jev-router",
+            categorization: "confirmed",
+            category_id: demoSoftwareCategoryId,
+            suggestion_model: null,
+          },
+        ]);
+
+        yield* insertPendingLine("tx-demo-lunch-spot", "Demo Lunch Spot");
+        yield* runJev;
+
+        const prompts = yield* openRouter.prompts;
+
+        const history = (prompts.at(-1)?.confirmedHistory ?? []).map(
+          (example) => example.merchant
+        );
+
+        expect(history).toContain("Demo Coffee");
+        expect(history).not.toContain("Demo Print Shop");
+      }).pipe(Effect.provide(openDemoSqliteLayer()))
   );
 });

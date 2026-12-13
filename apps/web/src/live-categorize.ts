@@ -79,7 +79,7 @@ const SELECT_CATEGORIES =
   "SELECT id, name, parent_id, spending_type FROM categories WHERE profile_id = ? AND archived_at IS NULL ORDER BY name ASC";
 
 const SELECT_EXAMPLES =
-  "SELECT raw_merchant, category_id, COUNT(*) AS cnt FROM transactions WHERE profile_id = ? AND categorization IN ('confirmed', 'applied') AND category_id IS NOT NULL AND TRIM(raw_merchant) <> '' GROUP BY raw_merchant, category_id ORDER BY cnt DESC LIMIT 25";
+  "SELECT raw_merchant, category_id, COUNT(*) AS cnt FROM transactions WHERE profile_id = ? AND categorization IN ('confirmed', 'applied') AND category_id IS NOT NULL AND auto_confirmed_model IS NULL AND TRIM(raw_merchant) <> '' GROUP BY raw_merchant, category_id ORDER BY cnt DESC LIMIT 25";
 
 const SELECT_PENDING =
   "SELECT id, raw_merchant, raw_description, direction, source_currency, source_minor, value_date FROM transactions WHERE profile_id = ? AND status = 'posted' AND direction = 'out' AND categorization = 'none' AND category_id IS NULL AND classification = 'none'";
@@ -92,7 +92,7 @@ const UPDATE_SUGGESTED =
   "UPDATE transactions SET category_id = ?, categorization = 'suggested', suggestion_model = ?, suggested_at = ?, updated_at = ? WHERE profile_id = ? AND categorization = 'none' AND category_id IS NULL AND id IN";
 
 const UPDATE_CONFIRMED =
-  "UPDATE transactions SET category_id = ?, categorization = 'confirmed', suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE profile_id = ? AND categorization = 'none' AND category_id IS NULL AND id IN";
+  "UPDATE transactions SET category_id = ?, categorization = 'confirmed', auto_confirmed_model = ?, suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE profile_id = ? AND categorization = 'none' AND category_id IS NULL AND id IN";
 
 const INCOME_CATEGORY_NAME = "income";
 
@@ -346,7 +346,7 @@ const confirmedStatementOf = (
   categoryId: string,
   ids: readonly string[]
 ): SqlStatement => ({
-  params: [categoryId, write.now, write.profileId, ...ids],
+  params: [categoryId, write.model, write.now, write.profileId, ...ids],
   sql: `${UPDATE_CONFIRMED} ${placeholdersOf(ids)}`,
 });
 

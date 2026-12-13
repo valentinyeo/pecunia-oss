@@ -7,6 +7,7 @@ import type {
 } from "@pecunia/core/model";
 import { Effect, Layer, Option } from "effect";
 
+import { withinBound } from "./date.js";
 import type {
   AccountBalance,
   CurrencyCode,
@@ -104,6 +105,11 @@ export const memoryReportSourceLayer = (seed: MemoryReportSeed) => {
       ),
     recurring: (profileId) => Effect.succeed(bookOf(profileId).recurring ?? []),
     today: (profileId) => Effect.succeed(bookOf(profileId).today),
-    transactions: (profileId) => Effect.succeed(bookOf(profileId).transactions),
+    transactions: (profileId, bound) =>
+      Effect.succeed(
+        bookOf(profileId).transactions.filter((transaction) =>
+          withinBound(bound, transaction.valueDate)
+        )
+      ),
   });
 };

@@ -210,6 +210,8 @@ const lineCategoryWrites: readonly QueryTagName[] = [
 const subscriptionWrites: readonly QueryTagName[] = [
   "Subscriptions",
   "Categories",
+  "ControlRoom",
+  "Dashboard",
 ];
 
 const studioWrites: readonly QueryTagName[] = [
@@ -239,7 +241,7 @@ const settingsWrites: readonly QueryTagName[] = ["Setup", "Dashboard"];
 
 const profileWrites: readonly QueryTagName[] = ["Setup"];
 
-const invoiceWrites: readonly QueryTagName[] = ["Invoices"];
+const invoiceWrites: readonly QueryTagName[] = ["Invoices", "BankLines"];
 
 const spendingOverrideWrites: readonly QueryTagName[] = [
   "BankLines",
@@ -2659,6 +2661,8 @@ const subscriptionUpsertWrites: readonly QueryTagName[] = [
   "Subscriptions",
   "Categories",
   "BankLines",
+  "ControlRoom",
+  "Dashboard",
 ];
 
 export class UpsertSubscriptionCommand extends Command.Service<UpsertSubscriptionCommand>()(

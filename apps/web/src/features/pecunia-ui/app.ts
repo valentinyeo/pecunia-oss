@@ -38,7 +38,9 @@ import {
   matchProfileParam,
   patchUrlParams,
   profileParamOf,
+  profileSwitchUrlParams,
   readSearchParams,
+  replaceUrlParams,
 } from "../../client/pecunia-ui/url-state.js";
 import { AliasesPage } from "./aliases.js";
 import { CategoriesPage } from "./categories.js";
@@ -551,7 +553,8 @@ export const PecuniaApp = Html.component({
               onFailure: () => PecuniaAppMessage.IgnoredSavedProfile(),
               onSuccess: () => PecuniaAppMessage.IgnoredSavedProfile(),
             })
-          )
+          ),
+          replaceUrlParams(profileSwitchUrlParams)
         ),
       ToggledSidebar: () => {
         const collapsed = !(

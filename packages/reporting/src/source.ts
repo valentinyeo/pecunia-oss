@@ -11,6 +11,7 @@ import type { Effect } from "effect";
 import type { ReportSourceError } from "./errors.js";
 import type {
   AccountBalance,
+  Bound,
   CancelledRebill,
   CurrencyCode,
   DateOnly,
@@ -67,7 +68,8 @@ export class ReportSource extends Context.Service<
       profileId: ProfileId
     ) => Effect.Effect<DateOnly, ReportSourceError>;
     readonly transactions: (
-      profileId: ProfileId
+      profileId: ProfileId,
+      bound: Bound
     ) => Effect.Effect<readonly Transaction[], ReportSourceError>;
   }
 >()("@pecunia/reporting/ReportSource") {}

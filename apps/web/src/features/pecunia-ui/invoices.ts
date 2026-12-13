@@ -1695,79 +1695,117 @@ interface DriveArchiveBarInput {
   readonly driveFolderDraft: string;
   readonly drivePlace: ArchivePlace | undefined;
   readonly h: InvoicesHtml;
+  readonly placesLoaded: boolean;
   readonly stats: DriveArchiveStats;
   readonly unlinkedCount: number;
 }
 
-const renderDriveArchiveBar = ({
+const renderDriveFolderForm = (h: InvoicesHtml, driveFolderDraft: string) =>
+  h.div.class(sx(pecuniaUiStyles.invoiceArchiveForm)).children(
+    h.input
+      .attr("aria-label", "Google Drive folder ID or URL")
+      .attr("placeholder", "Google Drive folder ID or URL")
+      .attr("type", "text")
+      .class(sx(pecuniaUiStyles.input, pecuniaUiStyles.invoiceArchiveInput))
+      .value(driveFolderDraft)
+      .on("input", ({ value }) =>
+        InvoicesMessage.UpdatedDriveFolderDraft({ value })
+      ),
+    h.button
+      .attr("type", "button")
+      .class(
+        sx(
+          pecuniaUiStyles.button,
+          pecuniaUiStyles.buttonPrimary,
+          pecuniaUiStyles.invoiceCompactBtn
+        )
+      )
+      .on("click", InvoicesMessage.SubmittedDriveFolder())
+      .children("Save Drive folder")
+  );
+
+const renderDriveFolderActions = (h: InvoicesHtml, drivePlace: ArchivePlace) =>
+  h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+    h.a
+      .attr(
+        "href",
+        `https://drive.google.com/drive/folders/${encodeURIComponent(drivePlace.rootRef)}`
+      )
+      .attr("rel", "noopener noreferrer")
+      .attr("target", "_blank")
+      .class(sx(pecuniaUiStyles.headLink, pecuniaUiStyles.invoiceCompactLink))
+      .children("Open Drive folder"),
+    h.button
+      .attr("type", "button")
+      .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.invoiceCompactBtn))
+      .on("click", InvoicesMessage.ClickedSyncDrive())
+      .children("Sync to Drive")
+  );
+
+const renderDriveFolderControls = ({
   driveFolderDraft,
   drivePlace,
   h,
-  stats,
-  unlinkedCount,
-}: DriveArchiveBarInput) =>
-  h.div.class(sx(pecuniaUiStyles.invoiceArchiveBar)).children(
-    h.span
+  placesLoaded,
+}: DriveArchiveBarInput) => {
+  if (!placesLoaded) {
+    return null;
+  }
+
+  return drivePlace === undefined
+    ? renderDriveFolderForm(h, driveFolderDraft)
+    : renderDriveFolderActions(h, drivePlace);
+};
+
+const renderDriveArchiveBar = (input: DriveArchiveBarInput) =>
+  input.h.div.class(sx(pecuniaUiStyles.invoiceArchiveBar)).children(
+    input.h.span
       .class(sx(pecuniaUiStyles.invoiceSummary))
-      .children(`Drive archive: ${stats.archived}/${stats.total} archived`),
-    stats.failed > 0
-      ? h.span
+      .children(
+        `Drive archive: ${input.stats.archived}/${input.stats.total} archived`
+      ),
+    input.stats.failed > 0
+      ? input.h.span
           .class(sx(pecuniaUiStyles.pillWarn))
-          .children(`${stats.failed} failed`)
+          .children(`${input.stats.failed} failed`)
       : null,
-    drivePlace === undefined
-      ? h.div.class(sx(pecuniaUiStyles.invoiceArchiveForm)).children(
-          h.input
-            .attr("aria-label", "Google Drive folder ID or URL")
-            .attr("placeholder", "Google Drive folder ID or URL")
-            .attr("type", "text")
-            .class(
-              sx(pecuniaUiStyles.input, pecuniaUiStyles.invoiceArchiveInput)
-            )
-            .value(driveFolderDraft)
-            .on("input", ({ value }) =>
-              InvoicesMessage.UpdatedDriveFolderDraft({ value })
-            ),
-          h.button
-            .attr("type", "button")
-            .class(
-              sx(
-                pecuniaUiStyles.button,
-                pecuniaUiStyles.buttonPrimary,
-                pecuniaUiStyles.invoiceCompactBtn
-              )
-            )
-            .on("click", InvoicesMessage.SubmittedDriveFolder())
-            .children("Save Drive folder")
-        )
-      : h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-          h.a
-            .attr(
-              "href",
-              `https://drive.google.com/drive/folders/${encodeURIComponent(drivePlace.rootRef)}`
-            )
-            .attr("rel", "noopener noreferrer")
-            .attr("target", "_blank")
-            .class(
-              sx(pecuniaUiStyles.headLink, pecuniaUiStyles.invoiceCompactLink)
-            )
-            .children("Open Drive folder"),
-          h.button
-            .attr("type", "button")
-            .class(
-              sx(pecuniaUiStyles.button, pecuniaUiStyles.invoiceCompactBtn)
-            )
-            .on("click", InvoicesMessage.ClickedSyncDrive())
-            .children("Sync to Drive")
-        ),
-    unlinkedCount > 0
-      ? h.button
+    renderDriveFolderControls(input),
+    input.unlinkedCount > 0
+      ? input.h.button
           .attr("type", "button")
           .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.invoiceCompactBtn))
           .on("click", InvoicesMessage.ClickedAutoMatch())
-          .children(`Auto-match PDFs (${unlinkedCount})`)
+          .children(`Auto-match PDFs (${input.unlinkedCount})`)
       : null
   );
+
+interface DetailQueryFailures {
+  readonly coverage: boolean;
+  readonly documents: boolean;
+  readonly matches: boolean;
+  readonly places: boolean;
+}
+
+const detailFailureTextOf = (failures: DetailQueryFailures): string | null => {
+  const failed = [
+    failures.documents ? "invoice documents" : null,
+    failures.coverage ? "coverage months" : null,
+    failures.matches ? "match suggestions" : null,
+    failures.places ? "Drive archive settings" : null,
+  ].filter(Predicate.isNotNull);
+
+  return failed.length === 0
+    ? null
+    : `Could not load ${failed.join(", ")}. Reload the page to try again.`;
+};
+
+const renderDetailAlert = (h: InvoicesHtml, text: string | null) =>
+  text === null
+    ? null
+    : h.p
+        .attr("role", "alert")
+        .class(sx(pecuniaUiStyles.feedback, pecuniaUiStyles.panelBody))
+        .children(text);
 
 interface SelectionMoveInput {
   readonly allRows: readonly InvoiceStatusRow[];
@@ -2293,9 +2331,18 @@ export const InvoicesPage = Html.component({
       ? h.queries.matches.value.proposals
       : [];
 
+    const placesLoaded = AsyncResult.isSuccess(h.queries.places);
+
     const places = AsyncResult.isSuccess(h.queries.places)
       ? h.queries.places.value.places
       : [];
+
+    const detailFailure = detailFailureTextOf({
+      coverage: AsyncResult.isFailure(h.queries.coverage),
+      documents: AsyncResult.isFailure(h.queries.documents),
+      matches: AsyncResult.isFailure(h.queries.matches),
+      places: AsyncResult.isFailure(h.queries.places),
+    });
 
     const drivePlace = drivePlaceOf(places);
     const driveStats = driveArchiveStatsOf(allDocuments);
@@ -2334,9 +2381,11 @@ export const InvoicesPage = Html.component({
               driveFolderDraft: model.driveFolderDraft,
               drivePlace,
               h,
+              placesLoaded,
               stats: driveStats,
               unlinkedCount: unlinkedDocs.length,
             }),
+            renderDetailAlert(h, detailFailure),
             renderSearchRow(h, model.search),
             model.uploadOpen
               ? uploadDrawerPanel(

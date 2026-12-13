@@ -102,6 +102,13 @@ export const replaceUrlParams = (
   params: Readonly<Record<string, string | null>>
 ) => ReplaceUrlParams.make({ params }).pipe(Command.asNoop);
 
+export const profileSwitchUrlParams = {
+  category: null,
+  history: null,
+  line: null,
+  vendor: null,
+};
+
 const PushUrlParams = Command.make(
   "PushUrlParams",
   {

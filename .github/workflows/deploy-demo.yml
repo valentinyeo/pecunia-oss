@@ -127,6 +127,11 @@ jobs:
             npx wrangler@4 d1 execute pecunia-demo --remote --yes --file packages/database/migrations/d1/20261213171500_subscription_service_key/migration.sql
           fi
 
+          if [ "$(d1_rows "SELECT name FROM pragma_table_info('transactions') WHERE name='auto_confirmed_model'")" = "[]" ]; then
+            echo "Applying transaction auto-confirmed model migration to pecunia-demo"
+            npx wrangler@4 d1 execute pecunia-demo --remote --yes --file packages/database/migrations/d1/20261213190000_transaction_auto_confirmed_model/migration.sql
+          fi
+
           profile_count="$(d1_rows "SELECT COUNT(*) AS count FROM profiles" | node -e '
             const rows = JSON.parse(require("fs").readFileSync(0, "utf8"));
             process.stdout.write(String(rows[0]?.count ?? 0));

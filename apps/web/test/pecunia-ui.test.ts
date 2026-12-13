@@ -122,9 +122,22 @@ const demoSqliteWithBulkVendorLayer = (): Layer.Layer<SqliteClient> =>
     })
   ).pipe(Layer.provide(openDemoSqliteLayer()));
 
+const refusingTag =
+  (tag: string, forward: (request: Request) => Promise<Response>) =>
+  (request: Request): Promise<Response> =>
+    request
+      .clone()
+      .text()
+      .then((body) =>
+        body.includes(`"tag":"${tag}"`)
+          ? new Response("Demo outage", { status: 503 })
+          : forward(request)
+      );
+
 const acquireLivePecuniaLayer = (
   initialUrl: string,
-  sqliteLayer: Layer.Layer<SqliteClient> = openDemoSqliteLayer()
+  sqliteLayer: Layer.Layer<SqliteClient> = openDemoSqliteLayer(),
+  refusedTag: string | null = null
 ) =>
   Effect.gen(function* buildLiveLayer() {
     const today = yield* Schema.decodeEffect(DateOnlySchema)("2025-12-15");
@@ -136,8 +149,13 @@ const acquireLivePecuniaLayer = (
       (handle) => Effect.promise(() => handle.dispose())
     );
 
+    const answer = (request: Request) => rpcServer.handler(request);
+
+    const serve =
+      refusedTag === null ? answer : refusingTag(refusedTag, answer);
+
     const fetchLayer = Layer.succeed(FetchHttpClient.Fetch, (input, init) =>
-      rpcServer.handler(new Request(input, init))
+      serve(new Request(input, init))
     );
 
     const apiLayer = PecuniaApi.layerForUrl("http://pecunia-ui.test/rpc").pipe(
@@ -1091,6 +1109,41 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           yield* play
             .expect(HtmlLocator.role("button", { name: "Sync to Drive" }))
             .toExist();
+        }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
+      })
+  );
+
+  it.effect(
+    "warns when the Drive archive settings fail to load and hides the folder form so a working archive is never overwritten",
+    () =>
+      Effect.gen(function* testInvoicesPlacesOutage() {
+        const playLayer = yield* acquireLivePecuniaLayer(
+          "/app/invoices",
+          openDemoSqliteLayer(),
+          "readArchivePlaces"
+        );
+
+        yield* Effect.gen(function* placesOutage() {
+          const play = yield* HtmlPlay.make(
+            PecuniaApp,
+            Router.props(PecuniaRoute)
+          );
+
+          yield* waitForIdle(() => play.root.pending());
+          yield* play
+            .expect(HtmlLocator.role("alert"))
+            .toHaveText(
+              "Could not load Drive archive settings. Reload the page to try again."
+            );
+          yield* play
+            .expect(HtmlLocator.label("Google Drive folder ID or URL"))
+            .toBeAbsent();
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Save Drive folder" }))
+            .toBeAbsent();
+          yield* play
+            .expect(HtmlLocator.role("button", { name: "Sync to Drive" }))
+            .toBeAbsent();
         }).pipe(Effect.provide(Layer.mergeAll(playLayer, TestHost.layer())));
       })
   );

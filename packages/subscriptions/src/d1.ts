@@ -487,7 +487,7 @@ export const d1SubscriptionStoreLayer = Layer.effect(
           categoryId === null
             ? {
                 params: [now, profileId, found.value.subscription.payeeId],
-                sql: "UPDATE transactions SET category_id = NULL, categorization = 'none', applied_rule_id = NULL, suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE profile_id = ? AND payee_id = ?",
+                sql: "UPDATE transactions SET category_id = NULL, categorization = 'none', applied_rule_id = NULL, auto_confirmed_model = NULL, suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE profile_id = ? AND payee_id = ?",
               }
             : {
                 params: [
@@ -496,7 +496,7 @@ export const d1SubscriptionStoreLayer = Layer.effect(
                   profileId,
                   found.value.subscription.payeeId,
                 ],
-                sql: "UPDATE transactions SET category_id = ?, categorization = 'confirmed', applied_rule_id = NULL, suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE profile_id = ? AND payee_id = ?",
+                sql: "UPDATE transactions SET category_id = ?, categorization = 'confirmed', applied_rule_id = NULL, auto_confirmed_model = NULL, suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE profile_id = ? AND payee_id = ?",
               };
 
         yield* client

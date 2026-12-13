@@ -310,7 +310,7 @@ const statementOf = (
       }),
       Confirmed: (change) => ({
         params: [change.categoryId, change.at, profileId, change.lineId],
-        sql: "UPDATE transactions SET category_id = ?, categorization = 'confirmed', applied_rule_id = NULL, suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE profile_id = ? AND id = ?",
+        sql: "UPDATE transactions SET category_id = ?, categorization = 'confirmed', applied_rule_id = NULL, auto_confirmed_model = NULL, suggestion_model = NULL, suggested_at = NULL, updated_at = ? WHERE profile_id = ? AND id = ?",
       }),
       DeleteAlias: ({ aliasId }) => ({
         params: [profileId, aliasId],
@@ -476,7 +476,7 @@ export const d1BankLineStoreLayer = Layer.effect(
       yield* clearsProvenance
         ? client
             .execute(
-              "UPDATE transactions SET category_id = ?, categorization = ?, applied_rule_id = NULL, suggestion_model = NULL, suggested_at = NULL, note = ?, updated_at = ? WHERE profile_id = ? AND id = ?",
+              "UPDATE transactions SET category_id = ?, categorization = ?, applied_rule_id = NULL, auto_confirmed_model = NULL, suggestion_model = NULL, suggested_at = NULL, note = ?, updated_at = ? WHERE profile_id = ? AND id = ?",
               [
                 nextCategoryId,
                 nextCategorization,

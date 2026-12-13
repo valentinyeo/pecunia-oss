@@ -10,6 +10,7 @@ import {
   patchUrlParams,
   profileParamOf,
   profileSlugOf,
+  profileSwitchUrlParams,
   pushUrlParamsNow,
   withUrlParams,
 } from "../src/client/pecunia-ui/url-state.js";
@@ -134,6 +135,15 @@ describe("patching the URL", () => {
       { seq: 7 },
       "",
       "https://demo.test/app/fixed-costs?profile=demo-business&window=3m"
+    );
+  });
+
+  it("drops another account's drill-down on a profile switch and keeps the account and period", () => {
+    const href =
+      "https://demo.test/app/fixed-costs?profile=demo-business&period=last-month&vendor=Demo+Cloud&category=cat-demo&line=line-demo&history=12m";
+
+    expect(withUrlParams(href, profileSwitchUrlParams)).toBe(
+      "https://demo.test/app/fixed-costs?profile=demo-business&period=last-month"
     );
   });
 

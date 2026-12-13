@@ -10,12 +10,22 @@ import { codecs } from "@pecunia/core/model";
 import { invoiceRequiredSql } from "@pecunia/database/invoiceability";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
 import type { SqliteClientError } from "@pecunia/database/sqlite-client";
-import { Clock, DateTime, Effect, Layer, Option, Result, Schema } from "effect";
+import {
+  Clock,
+  DateTime,
+  Effect,
+  Layer,
+  Match,
+  Option,
+  Result,
+  Schema,
+} from "effect";
 
 import { addDays, monthOfDate, ordinalOf, startOfMonth } from "./date.js";
 import { ReportSourceError } from "./errors.js";
 import type {
   AccountBalance,
+  Bound,
   CurrencyCode,
   DateOnly,
   EntityProfile,
@@ -261,6 +271,22 @@ const decodeAll = <Row, A>(
 
     return Effect.succeed(decoded);
   });
+
+interface TransactionWindow {
+  readonly params: readonly DateOnly[];
+  readonly sql: string;
+}
+
+const transactionWindowOf = (bound: Bound): TransactionWindow =>
+  Match.value(bound).pipe(
+    Match.tagsExhaustive({
+      All: () => ({ params: [], sql: "" }),
+      Between: ({ from, to }) => ({
+        params: [from, to],
+        sql: " AND t.value_date >= ? AND t.value_date <= ?",
+      }),
+    })
+  );
 
 const isoOf = (millis: number): string =>
   DateTime.formatIso(DateTime.makeUnsafe(millis));
@@ -686,9 +712,12 @@ export const d1ReportSourceLayer = (
           );
 
       const transactions = (
-        profileId: ProfileId
-      ): Effect.Effect<readonly Transaction[], ReportSourceError> =>
-        sqlite
+        profileId: ProfileId,
+        bound: Bound
+      ): Effect.Effect<readonly Transaction[], ReportSourceError> => {
+        const dateWindow = transactionWindowOf(bound);
+
+        return sqlite
           .query(
             `SELECT
                t.id,
@@ -728,9 +757,9 @@ export const d1ReportSourceLayer = (
              FROM transactions t
              LEFT JOIN rules r
                ON r.id = t.classification_rule_id AND r.profile_id = t.profile_id
-             WHERE t.profile_id = ?
+             WHERE t.profile_id = ?${dateWindow.sql}
              ORDER BY t.occurred_at DESC, t.id DESC`,
-            [profileId],
+            [profileId, ...dateWindow.params],
             TransactionRowSchema
           )
           .pipe(
@@ -793,6 +822,7 @@ export const d1ReportSourceLayer = (
               )
             )
           );
+      };
 
       const profile = (
         profileId: ProfileId

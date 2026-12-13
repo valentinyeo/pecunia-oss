@@ -51,8 +51,10 @@ const liveEnv = {
 
 const origin = "https://pecunia-live.test";
 
+const backgroundContext = { waitUntil: () => null };
+
 const send = (request: Request, env = liveEnv) =>
-  Effect.promise(() => liveWorker.fetch(request, env));
+  Effect.promise(() => liveWorker.fetch(request, env, backgroundContext));
 
 const ErrorBodySchema = Schema.Struct({
   error: Schema.String,
@@ -1020,7 +1022,7 @@ const envWith = (book: DemoBook, storedTypes: string[]): WorkerEnv => ({
 });
 
 const sendTo = (request: Request, env: WorkerEnv) =>
-  Effect.promise(() => liveWorker.fetch(request, env));
+  Effect.promise(() => liveWorker.fetch(request, env, backgroundContext));
 
 const authorized = (token: string, init: RequestInit = {}): RequestInit => ({
   ...init,

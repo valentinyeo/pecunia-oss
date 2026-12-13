@@ -4,6 +4,8 @@ import { d1SqliteClientLayer } from "@pecunia/database/sqlite-client";
 import type { D1DatabaseLike } from "@pecunia/database/sqlite-client";
 import { Option, Predicate, Schema } from "effect";
 
+import { isReadOnlyRpcBody } from "./rpc-read-tags.js";
+
 interface FetcherLike {
   readonly fetch: (request: Request) => Promise<Response>;
 }
@@ -51,6 +53,16 @@ const decodeDemoSpendingOverride = Schema.decodeUnknownOption(
     })
   )
 );
+
+const demoReadOnlyResponse = (): Response =>
+  Response.json(
+    {
+      error: "DemoReadOnly",
+      reason:
+        "The public demo is read-only. A write would change the shared demo book for every visitor. Fix: run Pecunia yourself with `pnpm dev` to try edits.",
+    },
+    { status: 403 }
+  );
 
 const rewriteAppRpc = (request: Request): Request => {
   const url = new URL(request.url);
@@ -165,6 +177,12 @@ export default {
     }
 
     if (url.pathname === "/app/rpc" || url.pathname.startsWith("/app/rpc/")) {
+      const bodyText = await request.clone().text();
+
+      if (!isReadOnlyRpcBody(bodyText)) {
+        return demoReadOnlyResponse();
+      }
+
       const rpc = pecuniaRpcWebHandler(
         d1SqliteClientLayer(bindings.DB),
         Flags.defaults(eventFlags)

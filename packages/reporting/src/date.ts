@@ -9,7 +9,7 @@ import type {
 } from "./model.js";
 import { BoundSchema, DateOnlySchema, YearMonthSchema } from "./model.js";
 
-const wholeBook = BoundSchema.cases.All.make({});
+export const wholeBook = BoundSchema.cases.All.make({});
 
 const pad = (value: number, width: number): string =>
   String(value).padStart(width, "0");

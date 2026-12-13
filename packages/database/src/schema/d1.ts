@@ -668,6 +668,7 @@ export const Transactions = sqliteTable(
   "transactions",
   {
     appliedRuleId: text("applied_rule_id"),
+    autoConfirmedModel: text("auto_confirmed_model"),
     baseCurrency: text("base_currency").notNull(),
     baseMinor: integer("base_minor").notNull(),
     categorization: text("categorization").notNull().default("none"),
