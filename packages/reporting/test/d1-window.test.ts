@@ -16,6 +16,7 @@ import {
   DateOnlySchema,
   PeriodChoiceSchema,
   ProfileIdSchema,
+  YearMonthSchema,
 } from "../src/model.js";
 import { ReportService } from "../src/service.js";
 import { ReportSource } from "../src/source.js";
@@ -43,14 +44,16 @@ const recordingBookLayer = (
         const transactions = (profileId: ProfileId, bound: Bound) => {
           const read = honourWindow ? bound : wholeBook;
 
-          return source.transactions(profileId, read).pipe(
-            Effect.tap((rows) =>
-              Ref.update(loaded, (dates) => [
-                ...dates,
-                ...rows.map((row) => row.valueDate),
-              ])
-            )
-          );
+          return source
+            .transactions(profileId, read)
+            .pipe(
+              Effect.tap((rows) =>
+                Ref.update(loaded, (dates) => [
+                  ...dates,
+                  ...rows.map((row) => row.valueDate),
+                ])
+              )
+            );
         };
 
         return { ...source, transactions };
@@ -67,15 +70,13 @@ const readBoundedReports = Effect.gen(function* readBoundedBook() {
   const profileId =
     yield* Schema.decodeEffect(ProfileIdSchema)(seededProfileId);
 
-  const october = yield* Schema.decodeEffect(PeriodChoiceSchema)({
-    _tag: "NamedMonth",
-    month: "2025-10",
+  const october = PeriodChoiceSchema.cases.NamedMonth.make({
+    month: YearMonthSchema.make("2025-10"),
   });
 
-  const autumn = yield* Schema.decodeEffect(BoundSchema)({
-    _tag: "Between",
-    from: "2025-09-01",
-    to: "2025-11-30",
+  const autumn = BoundSchema.cases.Between.make({
+    from: DateOnlySchema.make("2025-09-01"),
+    to: DateOnlySchema.make("2025-11-30"),
   });
 
   return {

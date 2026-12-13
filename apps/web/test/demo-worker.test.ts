@@ -32,8 +32,17 @@ const writeTagsTheAppSends = [
   "saveSettings",
 ];
 
-const requestBody = (tag: string) =>
-  JSON.stringify([{ _tag: "Request", headers: [], id: "1", payload: {}, tag }]);
+const RpcRequest = Schema.TaggedStruct("Request", {
+  headers: Schema.Array(Schema.String),
+  id: Schema.String,
+  payload: Schema.Struct({}),
+  tag: Schema.String,
+});
+
+const rpcRequest = (id: string, tag: string) =>
+  RpcRequest.make({ headers: [], id, payload: {}, tag });
+
+const requestBody = (tag: string) => JSON.stringify([rpcRequest("1", tag)]);
 
 const touchedSql: string[] = [];
 
@@ -69,8 +78,8 @@ const decodeErrorBody = Schema.decodeEffect(
 );
 
 const mixedBatch = JSON.stringify([
-  { _tag: "Request", id: "1", payload: {}, tag: "readSetup" },
-  { _tag: "Request", id: "2", payload: {}, tag: "editBankLine" },
+  rpcRequest("1", "readSetup"),
+  rpcRequest("2", "editBankLine"),
 ]);
 
 describe("public demo Worker", () => {

@@ -1758,26 +1758,30 @@ const renderDriveFolderControls = ({
 };
 
 const renderDriveArchiveBar = (input: DriveArchiveBarInput) =>
-  input.h.div.class(sx(pecuniaUiStyles.invoiceArchiveBar)).children(
-    input.h.span
-      .class(sx(pecuniaUiStyles.invoiceSummary))
-      .children(
-        `Drive archive: ${input.stats.archived}/${input.stats.total} archived`
-      ),
-    input.stats.failed > 0
-      ? input.h.span
-          .class(sx(pecuniaUiStyles.pillWarn))
-          .children(`${input.stats.failed} failed`)
-      : null,
-    renderDriveFolderControls(input),
-    input.unlinkedCount > 0
-      ? input.h.button
-          .attr("type", "button")
-          .class(sx(pecuniaUiStyles.button, pecuniaUiStyles.invoiceCompactBtn))
-          .on("click", InvoicesMessage.ClickedAutoMatch())
-          .children(`Auto-match PDFs (${input.unlinkedCount})`)
-      : null
-  );
+  input.h.div
+    .class(sx(pecuniaUiStyles.invoiceArchiveBar))
+    .children(
+      input.h.span
+        .class(sx(pecuniaUiStyles.invoiceSummary))
+        .children(
+          `Drive archive: ${input.stats.archived}/${input.stats.total} archived`
+        ),
+      input.stats.failed > 0
+        ? input.h.span
+            .class(sx(pecuniaUiStyles.pillWarn))
+            .children(`${input.stats.failed} failed`)
+        : null,
+      renderDriveFolderControls(input),
+      input.unlinkedCount > 0
+        ? input.h.button
+            .attr("type", "button")
+            .class(
+              sx(pecuniaUiStyles.button, pecuniaUiStyles.invoiceCompactBtn)
+            )
+            .on("click", InvoicesMessage.ClickedAutoMatch())
+            .children(`Auto-match PDFs (${input.unlinkedCount})`)
+        : null
+    );
 
 interface DetailQueryFailures {
   readonly coverage: boolean;
