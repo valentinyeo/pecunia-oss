@@ -1003,7 +1003,7 @@ const memberScopeOf = (rows: readonly MemberScopeRow[]): RestCallerScope => ({
   kind: "member",
   readable: new Set(rows.map((row) => row.profile_id)),
   writable: new Set(
-    rows.filter((row) => row.role === "owner").map((row) => row.profile_id)
+    rows.flatMap((row) => (row.role === "owner" ? [row.profile_id] : []))
   ),
 });
 
@@ -1068,9 +1068,7 @@ const membershipScopeOf = (bindings: LiveBindings, email: string) =>
       AnyMemberRowSchema
     );
 
-    return anyMember.length === 0
-      ? Option.some(ownerAllScope)
-      : Option.none();
+    return anyMember.length === 0 ? Option.some(ownerAllScope) : Option.none();
   }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)), Effect.result);
 
 const restCallerScopeOf = (
@@ -1868,6 +1866,7 @@ const prepareInvoiceUpload = (
     const contentType = storedContentTypeOf(
       optionalTrimmed(body.contentType) ?? "application/pdf"
     );
+
     const rawSourceRef = optionalTrimmed(body.sourceRef);
 
     const sourceRef =

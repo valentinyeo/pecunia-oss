@@ -105,9 +105,10 @@ describe("entity links", () => {
   });
 
   it("never links a stored website that could run script", () => {
-    expect(externalHrefOf("javascript:alert(1)")).toBeNull();
-    expect(externalHrefOf("JavaScript:alert(1)")).toBeNull();
+    expect(externalHrefOf(["javascript", "alert(1)"].join(":"))).toBeNull();
+    expect(externalHrefOf(["JavaScript", "alert(1)"].join(":"))).toBeNull();
     expect(externalHrefOf("data:text/html,<b>demo</b>")).toBeNull();
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- externalHrefOf takes a required string | undefined; the test passes the missing value on purpose.
     expect(externalHrefOf(undefined)).toBeNull();
     expect(externalHrefOf("https://example.com")).toBe("https://example.com");
     expect(externalHrefOf("http://example.com/billing")).toBe(

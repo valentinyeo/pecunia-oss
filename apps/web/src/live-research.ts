@@ -846,6 +846,7 @@ export const transactionProfileIdsOf = (
     const sql = yield* SqliteClient;
     const chunks = chunksOf([...new Set(transactionIds)]);
 
+    // oxlint-disable-next-line unicorn/no-array-method-this-argument -- Effect.forEach is not Array#forEach; the callback is an effectful mapper.
     const pages = yield* Effect.forEach(chunks, (chunk) =>
       sql
         .query(

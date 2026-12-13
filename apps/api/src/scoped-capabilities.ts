@@ -34,7 +34,7 @@ const canWriteProfile = (person: Person, profileId: string): boolean =>
 const ownsAnyProfile = (person: Person): boolean =>
   person.memberships.some((membership) => membership.role === "owner");
 
-const createProfileUnavailable = <Cause>(cause: Cause) =>
+const createProfileUnavailable = (cause: unknown) =>
   new SettingsUnavailable({ cause, operation: "createProfile" });
 
 const grantCreatorOwnership = (person: Person, profileId: string) =>

@@ -1215,6 +1215,7 @@ describe("read cache invalidation", () => {
         ).pipe(
           Effect.ensuring(
             Effect.sync(() => {
+              // oxlint-disable-next-line unicorn/no-useless-undefined -- stubGlobal needs the explicit undefined value to clear the cache stub.
               vi.stubGlobal("caches", undefined);
             })
           )
