@@ -184,6 +184,8 @@ interface Booking {
 
 type ActivityOutcome = "duplicate" | "inserted" | "skipped";
 
+const duplicateOutcome: ActivityOutcome = "duplicate";
+
 const skippedOutcome: ActivityOutcome = "skipped";
 
 const writtenOutcome = (changes: number): ActivityOutcome =>
@@ -727,7 +729,7 @@ const refreshStoredLine = (
       );
     }
 
-    return "duplicate";
+    return duplicateOutcome;
   });
 
 const legacyCopyExists = (
@@ -800,7 +802,7 @@ const syncActivity = (
     );
 
     if (legacyCopy) {
-      return "duplicate";
+      return duplicateOutcome;
     }
 
     const occurredAt = occurredAtOf(activity);
