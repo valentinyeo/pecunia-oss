@@ -1655,6 +1655,53 @@ const renderSubscriptionControl = (
   );
 };
 
+const renderLineActionRow = (
+  h: FixedCostsHtml,
+  line: BankLine,
+  display: ReturnType<typeof vendorDisplayOf>,
+  recurring: boolean
+) => {
+  const reviewed = Predicate.isTagged(line.review, "Reviewed");
+  const queued = line.researchStatus === "requested";
+
+  return h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+    h.span
+      .class(sx(pecuniaUiStyles.badge))
+      .children(reviewed ? "Reviewed" : "Awaiting review"),
+    recurring
+      ? h.span
+          .attr("title", "Recurring / subscription")
+          .class(sx(pecuniaUiStyles.badge))
+          .children("Recurring")
+      : null,
+    display.processorBadge === null
+      ? null
+      : h.span
+          .attr("title", "Payment processor")
+          .class(sx(pecuniaUiStyles.badge))
+          .children(display.processorBadge),
+    reviewed
+      ? null
+      : h.button
+          .attr("type", "button")
+          .class(sx(pecuniaUiStyles.button, styles.focus))
+          .on("click", FixedCostsMessage.ClickedReview({ lineId: line.id }))
+          .children("Mark reviewed"),
+    h.button
+      .attr("type", "button")
+      .attr("aria-pressed", String(queued))
+      .class(sx(pecuniaUiStyles.button, styles.focus))
+      .on(
+        "click",
+        FixedCostsMessage.ClickedResearch({
+          flag: !queued,
+          lineId: line.id,
+        })
+      )
+      .children(queued ? "Queued for research" : "Flag for research")
+  );
+};
+
 const renderLineDetail = (
   h: FixedCostsHtml,
   model: FixedCostsModel,
@@ -1683,8 +1730,6 @@ const renderLineDetail = (
       );
   }
 
-  const reviewed = Predicate.isTagged(line.review, "Reviewed");
-  const queued = line.researchStatus === "requested";
   const researchHref = externalHrefOf(line.merchantUrl ?? line.payeeWebsiteUrl);
   const profileParam = readSearchParams().get("profile");
 
@@ -1783,42 +1828,7 @@ const renderLineDetail = (
                   .children(researchHref)
               )
       ),
-      h.div.class(sx(pecuniaUiStyles.actionRow)).children(
-        h.span
-          .class(sx(pecuniaUiStyles.badge))
-          .children(reviewed ? "Reviewed" : "Awaiting review"),
-        recurring
-          ? h.span
-              .attr("title", "Recurring / subscription")
-              .class(sx(pecuniaUiStyles.badge))
-              .children("Recurring")
-          : null,
-        display.processorBadge === null
-          ? null
-          : h.span
-              .attr("title", "Payment processor")
-              .class(sx(pecuniaUiStyles.badge))
-              .children(display.processorBadge),
-        reviewed
-          ? null
-          : h.button
-              .attr("type", "button")
-              .class(sx(pecuniaUiStyles.button, styles.focus))
-              .on("click", FixedCostsMessage.ClickedReview({ lineId: line.id }))
-              .children("Mark reviewed"),
-        h.button
-          .attr("type", "button")
-          .attr("aria-pressed", String(queued))
-          .class(sx(pecuniaUiStyles.button, styles.focus))
-          .on(
-            "click",
-            FixedCostsMessage.ClickedResearch({
-              flag: !queued,
-              lineId: line.id,
-            })
-          )
-          .children(queued ? "Queued for research" : "Flag for research")
-      ),
+      renderLineActionRow(h, line, display, recurring),
       renderSubscriptionControl(h, model, {
         context,
         displayName: display.name,
