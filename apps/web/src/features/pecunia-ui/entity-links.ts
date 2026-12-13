@@ -98,6 +98,9 @@ export const paymentHref = (
       });
 };
 
+export const externalHrefOf = (url: string | undefined): string | null =>
+  url !== undefined && /^https?:\/\/\S+$/iu.test(url) ? url : null;
+
 export const categoryReferenceHref = (
   category: CategoryReference,
   options: EntityLinkOptions = {}

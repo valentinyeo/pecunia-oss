@@ -5,6 +5,7 @@ import * as Arbitrary from "effect/Arbitrary";
 import {
   categoryOverviewHref,
   counterpartyHref,
+  externalHrefOf,
   transactionsSearchHref,
   vendorHistoryHref,
   vendorNameOf,
@@ -101,5 +102,16 @@ describe("entity links", () => {
     expect(vendorNameOf("Demo Cloud", "Example Ltd")).toBe("Example Ltd");
     expect(vendorNameOf("Demo Cloud", "  ")).toBe(vendorNameOf("Demo Cloud"));
     expect(vendorNameOf("")).toBe("");
+  });
+
+  it("never links a stored website that could run script", () => {
+    expect(externalHrefOf("javascript:alert(1)")).toBeNull();
+    expect(externalHrefOf("JavaScript:alert(1)")).toBeNull();
+    expect(externalHrefOf("data:text/html,<b>demo</b>")).toBeNull();
+    expect(externalHrefOf(undefined)).toBeNull();
+    expect(externalHrefOf("https://example.com")).toBe("https://example.com");
+    expect(externalHrefOf("http://example.com/billing")).toBe(
+      "http://example.com/billing"
+    );
   });
 });

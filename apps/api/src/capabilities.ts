@@ -1,5 +1,4 @@
 import { d1MembershipLayer } from "@pecunia/access/d1";
-import { bankImportCapabilities } from "@pecunia/bank-import/capabilities";
 import { d1ImportLedgerLayer } from "@pecunia/bank-import/d1";
 import { BankLineService } from "@pecunia/bank-lines";
 import { bankLineCapabilities } from "@pecunia/bank-lines/capabilities";
@@ -22,13 +21,17 @@ import { ReportService } from "@pecunia/reporting";
 import { reportCapabilities } from "@pecunia/reporting/capabilities";
 import { d1ReportSourceLayer } from "@pecunia/reporting/d1";
 import type { D1ReportSourceOptions } from "@pecunia/reporting/d1";
-import { settingsCapabilities } from "@pecunia/settings/capabilities";
 import { d1SettingsLayer } from "@pecunia/settings/d1";
 import { SubscriptionService } from "@pecunia/subscriptions";
 import { subscriptionCapabilities } from "@pecunia/subscriptions/capabilities";
 import { d1SubscriptionStoreLayer } from "@pecunia/subscriptions/d1";
 import { Effect, Layer } from "effect";
 import { Digest, WebCrypto } from "effect/crypto";
+
+import {
+  scopedBankImportCapabilities,
+  scopedSettingsCapabilities,
+} from "./scoped-capabilities.js";
 
 const unconfiguredBrokerLayer = Layer.succeed(BrokerHoldings, {
   fetch: (accountId) =>
@@ -49,13 +52,13 @@ const defaultPriceBookLayer = priceBookLayer.pipe(
 );
 
 export const pecuniaCapabilities = [
-  ...settingsCapabilities,
+  ...scopedSettingsCapabilities,
   ...bankLineCapabilities,
   ...subscriptionCapabilities,
   ...reportCapabilities,
   ...investmentCapabilities,
   ...invoiceCapabilities,
-  ...bankImportCapabilities,
+  ...scopedBankImportCapabilities,
 ] as const;
 
 export const pecuniaRpcCapabilities = [

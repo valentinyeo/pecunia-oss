@@ -64,7 +64,7 @@ import {
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecunia } from "../pecunia/tokens.stylex.js";
-import { categoryOverviewHref } from "./entity-links.js";
+import { categoryOverviewHref, externalHrefOf } from "./entity-links.js";
 import type { HmrcClassification } from "./hmrc.js";
 import { hmrcClassificationOf } from "./hmrc.js";
 import {
@@ -1685,7 +1685,7 @@ const renderLineDetail = (
 
   const reviewed = Predicate.isTagged(line.review, "Reviewed");
   const queued = line.researchStatus === "requested";
-  const researchUrl = line.merchantUrl ?? line.payeeWebsiteUrl;
+  const researchHref = externalHrefOf(line.merchantUrl ?? line.payeeWebsiteUrl);
   const profileParam = readSearchParams().get("profile");
 
   const display = vendorDisplayOf({
@@ -1763,20 +1763,20 @@ const renderLineDetail = (
           : h.dd
               .class(sx(fixedCostsStyles.factValue))
               .children(line.researchSummary),
-        researchUrl === undefined
+        researchHref === null
           ? null
           : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Website"),
-        researchUrl === undefined
+        researchHref === null
           ? null
           : h.dd
               .class(sx(fixedCostsStyles.factValue))
               .children(
                 h.a
-                  .attr("href", researchUrl)
+                  .attr("href", researchHref)
                   .attr("rel", "noopener noreferrer")
                   .attr("target", "_blank")
                   .class(sx(pecuniaUiStyles.linkButton, styles.focus))
-                  .children(researchUrl)
+                  .children(researchHref)
               )
       ),
       h.div.class(sx(pecuniaUiStyles.actionRow)).children(

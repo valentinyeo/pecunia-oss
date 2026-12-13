@@ -111,34 +111,6 @@ const decodePerson = (
     personId,
   }).pipe(Effect.orElseSucceed(() => anonymousPerson));
 
-const resolveOwnerPerson = (sqlite: SqliteClient["Service"]) =>
-  Effect.gen(function* loadOwnerPerson() {
-    const rows = yield* sqlite
-      .query(
-        "SELECT id, profile_id, email, role FROM members WHERE role = 'owner' ORDER BY created_at ASC, id ASC",
-        [],
-        MemberRowSchema
-      )
-      .pipe(Effect.orElseSucceed(() => []));
-
-    const [primary] = rows;
-
-    if (primary === undefined) {
-      return anonymousPerson;
-    }
-
-    const memberships = [
-      ...new Map(
-        rows.map((row) => [
-          row.profile_id,
-          { profileId: row.profile_id, role: row.role },
-        ])
-      ).values(),
-    ];
-
-    return yield* decodePerson(primary.id, primary.email, memberships);
-  });
-
 const resolveBootstrapOwner = (
   sqlite: SqliteClient["Service"],
   person: Person
@@ -172,6 +144,34 @@ const resolveBootstrapOwner = (
         role: "owner" as const,
       }))
     );
+  });
+
+const resolveOwnerPerson = (sqlite: SqliteClient["Service"]) =>
+  Effect.gen(function* loadOwnerPerson() {
+    const rows = yield* sqlite
+      .query(
+        "SELECT id, profile_id, email, role FROM members WHERE role = 'owner' ORDER BY created_at ASC, id ASC",
+        [],
+        MemberRowSchema
+      )
+      .pipe(Effect.orElseSucceed(() => []));
+
+    const [primary] = rows;
+
+    if (primary === undefined) {
+      return yield* resolveBootstrapOwner(sqlite, anonymousPerson);
+    }
+
+    const memberships = [
+      ...new Map(
+        rows.map((row) => [
+          row.profile_id,
+          { profileId: row.profile_id, role: row.role },
+        ])
+      ).values(),
+    ];
+
+    return yield* decodePerson(primary.id, primary.email, memberships);
   });
 
 export const d1OwnerPersonLayer: Layer.Layer<

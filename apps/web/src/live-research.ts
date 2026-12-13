@@ -110,6 +110,7 @@ export type NeedsHumanRequest = typeof NeedsHumanRequestSchema.Type;
 export interface PendingResearchQuery {
   readonly limit: number;
   readonly profileId: string | null;
+  readonly profileIds?: readonly string[];
 }
 
 export interface FlagResearchResult {
@@ -173,7 +174,7 @@ export interface NeedsHumanResult {
 
 export class ResearchFailure extends Data.TaggedError("ResearchFailure")<{
   readonly error: string;
-  readonly status: 400 | 404 | 502;
+  readonly status: 400 | 403 | 404 | 502;
 }> {}
 
 const rejected = (error: string) =>
@@ -184,6 +185,9 @@ const missing = (error: string) =>
 
 const storeUnavailable = () =>
   new ResearchFailure({ error: "ResearchStoreUnavailable", status: 502 });
+
+const placeholdersOf = (count: number): string =>
+  Array.from({ length: count }, () => "?").join(", ");
 
 const IdRowSchema = Schema.Struct({ id: Schema.String });
 
@@ -231,7 +235,15 @@ const ExistingSubscriptionRowSchema = Schema.Struct({
 type ExistingSubscriptionRow = typeof ExistingSubscriptionRowSchema.Type;
 
 const SELECT_PENDING_RESEARCH =
-  "SELECT t.id, t.profile_id, pr.name AS profile_name, t.value_date, t.source_minor, t.source_currency, t.base_minor, t.base_currency, t.raw_merchant, t.raw_description, t.raw_reference, p.name AS payee_name, t.note, t.research_status FROM transactions t LEFT JOIN payees p ON p.profile_id = t.profile_id AND p.id = t.payee_id JOIN profiles pr ON pr.id = t.profile_id WHERE t.research_status = 'requested' AND (? IS NULL OR t.profile_id = ?) ORDER BY t.occurred_at DESC, t.id DESC LIMIT ?";
+  "SELECT t.id, t.profile_id, pr.name AS profile_name, t.value_date, t.source_minor, t.source_currency, t.base_minor, t.base_currency, t.raw_merchant, t.raw_description, t.raw_reference, p.name AS payee_name, t.note, t.research_status FROM transactions t LEFT JOIN payees p ON p.profile_id = t.profile_id AND p.id = t.payee_id JOIN profiles pr ON pr.id = t.profile_id WHERE t.research_status = 'requested' AND (? IS NULL OR t.profile_id = ?)";
+
+const PENDING_RESEARCH_ORDER =
+  " ORDER BY t.occurred_at DESC, t.id DESC LIMIT ?";
+
+const pendingScopeClauseOf = (profileIds: readonly string[] | null): string =>
+  profileIds === null
+    ? ""
+    : ` AND t.profile_id IN (${placeholdersOf(profileIds.length)})`;
 
 const SELECT_EXISTING_SUBSCRIPTION =
   "SELECT id, frequency, status, status_changed_at, last_charged_on, next_expected_on, category_id, notes FROM subscriptions WHERE profile_id = ? AND payee_id = ?";
@@ -409,12 +421,23 @@ export const listPendingResearch = (
   query: PendingResearchQuery
 ): Effect.Effect<PendingResearchResult, ResearchFailure, SqliteClient> =>
   Effect.gen(function* listResearchQueue() {
+    const scopedProfileIds = query.profileIds ?? null;
+
+    if (scopedProfileIds !== null && scopedProfileIds.length === 0) {
+      return { items: [] };
+    }
+
     const sql = yield* SqliteClient;
 
     const rows = yield* sql
       .query(
-        SELECT_PENDING_RESEARCH,
-        [query.profileId, query.profileId, query.limit],
+        `${SELECT_PENDING_RESEARCH}${pendingScopeClauseOf(scopedProfileIds)}${PENDING_RESEARCH_ORDER}`,
+        [
+          query.profileId,
+          query.profileId,
+          ...(scopedProfileIds ?? []),
+          query.limit,
+        ],
         PendingRowSchema
       )
       .pipe(Effect.mapError(storeUnavailable));
@@ -716,9 +739,6 @@ export const upsertSubscription = (
     } satisfies UpsertSubscriptionResult;
   });
 
-const placeholdersOf = (count: number): string =>
-  Array.from({ length: count }, () => "?").join(", ");
-
 const chunksOf = (ids: readonly string[]): readonly (readonly string[])[] => {
   const count = Math.ceil(ids.length / NEEDS_HUMAN_CHUNK);
 
@@ -817,4 +837,24 @@ export const writeNeedsHuman = (
     }
 
     return yield* flagNeedsHuman(request, ids);
+  });
+
+export const transactionProfileIdsOf = (
+  transactionIds: readonly string[]
+): Effect.Effect<readonly string[], ResearchFailure, SqliteClient> =>
+  Effect.gen(function* findTransactionProfiles() {
+    const sql = yield* SqliteClient;
+    const chunks = chunksOf([...new Set(transactionIds)]);
+
+    const pages = yield* Effect.forEach(chunks, (chunk) =>
+      sql
+        .query(
+          `SELECT DISTINCT profile_id FROM transactions WHERE id IN (${placeholdersOf(chunk.length)})`,
+          chunk,
+          TransactionProfileRowSchema
+        )
+        .pipe(Effect.mapError(storeUnavailable))
+    );
+
+    return [...new Set(pages.flat().map((row) => row.profile_id))];
   });

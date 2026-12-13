@@ -9,9 +9,11 @@ import type {
   D1DatabaseLike,
   D1PreparedLike,
 } from "@pecunia/database/sqlite-client";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Clock, Effect, Layer, Result, Schema } from "effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { Base64, Base64Url } from "effect/encoding";
 import { TestClock } from "effect/testing";
+import { vi } from "vitest";
 
 import {
   flagResearch,
@@ -771,5 +773,444 @@ describe("per-payment business or private override", () => {
           });
         })
       )
+  );
+});
+
+const ACCESS_KEY_ID = "live-worker-test-key";
+
+const ACCESS_ISSUER = "https://example.cloudflareaccess.com";
+
+const ACCESS_CERTS_URL = `${ACCESS_ISSUER}/cdn-cgi/access/certs`;
+
+const accessKeys = crypto.subtle.generateKey(
+  {
+    hash: "SHA-256",
+    modulusLength: 2048,
+    name: "RSASSA-PKCS1-v1_5",
+    publicExponent: new Uint8Array([1, 0, 1]),
+  },
+  true,
+  ["sign", "verify"]
+);
+
+const accessCertsResponse = () =>
+  accessKeys
+    .then((keys) => crypto.subtle.exportKey("jwk", keys.publicKey))
+    .then((jwk) =>
+      Response.json({
+        keys: [
+          {
+            alg: "RS256",
+            e: jwk.e,
+            kid: ACCESS_KEY_ID,
+            kty: "RSA",
+            n: jwk.n,
+            use: "sig",
+          },
+        ],
+      })
+    );
+
+const requestUrlOf = (input: Request | URL | string): string =>
+  input instanceof Request ? input.url : input.toString();
+
+vi.stubGlobal("fetch", (input: Request | URL | string) =>
+  requestUrlOf(input) === ACCESS_CERTS_URL
+    ? accessCertsResponse()
+    : Promise.resolve(new Response("Not found", { status: 404 }))
+);
+
+const mintAccessToken = (identity: Readonly<Record<string, string>>) =>
+  Effect.gen(function* signLiveAccessToken() {
+    const keys = yield* Effect.promise(() => accessKeys);
+    const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+
+    const header = Base64Url.encode(
+      JSON.stringify({ alg: "RS256", kid: ACCESS_KEY_ID, typ: "JWT" })
+    );
+
+    const claims = Base64Url.encode(
+      JSON.stringify({
+        ...identity,
+        aud: [liveEnv.ACCESS_AUDIENCE],
+        exp: nowSeconds + 600,
+        iat: nowSeconds - 10,
+        iss: ACCESS_ISSUER,
+      })
+    );
+
+    const signingInput = `${header}.${claims}`;
+
+    const signature = yield* Effect.promise(() =>
+      crypto.subtle.sign(
+        "RSASSA-PKCS1-v1_5",
+        keys.privateKey,
+        new TextEncoder().encode(signingInput)
+      )
+    );
+
+    return `${signingInput}.${Base64Url.encode(new Uint8Array(signature))}`;
+  });
+
+const OWN_PROFILE = "profile-own";
+
+const OTHER_PROFILE = "profile-other";
+
+interface DemoBook {
+  readonly invoiceContentType: string;
+  readonly memberRows: readonly object[];
+}
+
+const scriptedDatabase = (book: DemoBook): D1DatabaseLike => {
+  const rowsFor = (sql: string): readonly object[] => {
+    if (sql.includes("WHERE lower(email)")) {
+      return book.memberRows;
+    }
+
+    if (sql.includes("FROM members LIMIT 1")) {
+      return [{ id: "member-demo-owner" }];
+    }
+
+    if (sql.includes("FROM invoice_documents WHERE id")) {
+      return [
+        {
+          content_type: book.invoiceContentType,
+          id: "doc-demo-1",
+          original_filename: "invoice-demo",
+          profile_id: OTHER_PROFILE,
+          r2_key: `archive/${OTHER_PROFILE}/invoice-demo`,
+        },
+      ];
+    }
+
+    if (sql.includes("SELECT DISTINCT profile_id FROM transactions")) {
+      return [{ profile_id: OTHER_PROFILE }];
+    }
+
+    return [];
+  };
+
+  const statement = (sql: string): D1PreparedLike => ({
+    all: () => Promise.resolve({ results: rowsFor(sql) }),
+    bind: () => statement(sql),
+    run: () => Promise.resolve({ meta: { changes: 1 } }),
+  });
+
+  return {
+    batch: () => Promise.resolve([]),
+    prepare: statement,
+  };
+};
+
+const recordingBucket = (storedTypes: string[]) => ({
+  get: () =>
+    Promise.resolve({
+      body: new Blob(["<script>alert(1)</script>"]).stream(),
+      size: 25,
+    }),
+  put: (
+    _key: string,
+    _value: ArrayBuffer | ArrayBufferView | string,
+    options?: { readonly httpMetadata?: { readonly contentType?: string } }
+  ) => {
+    storedTypes.push(options?.httpMetadata?.contentType ?? "");
+
+    return Promise.resolve(null);
+  },
+});
+
+type WorkerEnv = Parameters<typeof liveWorker.fetch>[1];
+
+const envWith = (book: DemoBook, storedTypes: string[]): WorkerEnv => ({
+  ...liveEnv,
+  DB: scriptedDatabase(book),
+  INVOICES_BUCKET: recordingBucket(storedTypes),
+});
+
+const sendTo = (request: Request, env: WorkerEnv) =>
+  Effect.promise(() => liveWorker.fetch(request, env));
+
+const authorized = (token: string, init: RequestInit = {}): RequestInit => ({
+  ...init,
+  headers: { "cf-access-jwt-assertion": token },
+});
+
+describe("sandboxed invoice files", () => {
+  it.live(
+    "serves a stored HTML invoice as a sandboxed download, so it can never run script on the app origin",
+    () =>
+      Effect.gen(function* serveHtmlAsDownload() {
+        const token = yield* mintAccessToken({
+          common_name: "pecunia-invoice-collector",
+          sub: "",
+        });
+
+        const env = envWith(
+          { invoiceContentType: "text/html", memberRows: [] },
+          []
+        );
+
+        const response = yield* sendTo(
+          new Request(
+            `${origin}/app/invoices/doc-demo-1/file`,
+            authorized(token)
+          ),
+          env
+        );
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get("Content-Type")).toBe(
+          "application/octet-stream"
+        );
+        expect(
+          response.headers.get("Content-Disposition")?.startsWith("attachment")
+        ).toBe(true);
+        expect(response.headers.get("Content-Security-Policy")).toContain(
+          "sandbox"
+        );
+        expect(response.headers.get("Content-Security-Policy")).toContain(
+          "default-src 'none'"
+        );
+        expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      })
+  );
+
+  it.live("keeps a stored PDF previewable inline", () =>
+    Effect.gen(function* servePdfInline() {
+      const token = yield* mintAccessToken({
+        common_name: "pecunia-invoice-collector",
+        sub: "",
+      });
+
+      const env = envWith(
+        {
+          invoiceContentType: "application/pdf; charset=binary",
+          memberRows: [],
+        },
+        []
+      );
+
+      const response = yield* sendTo(
+        new Request(
+          `${origin}/app/invoices/doc-demo-1/file`,
+          authorized(token)
+        ),
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("application/pdf");
+      expect(
+        response.headers.get("Content-Disposition")?.startsWith("inline")
+      ).toBe(true);
+    })
+  );
+
+  it.live(
+    "stores an uploaded SVG or HTML file as opaque bytes instead of a renderable type",
+    () =>
+      Effect.gen(function* storeUploadOpaque() {
+        const token = yield* mintAccessToken({
+          common_name: "pecunia-invoice-collector",
+          sub: "",
+        });
+
+        const storedTypes: string[] = [];
+
+        const env = envWith(
+          { invoiceContentType: "application/pdf", memberRows: [] },
+          storedTypes
+        );
+
+        for (const contentType of ["image/svg+xml", "text/html"]) {
+          const response = yield* sendTo(
+            new Request(
+              `${origin}/app/invoices/upload`,
+              authorized(token, {
+                body: JSON.stringify({
+                  contentType,
+                  dataBase64: Base64.encode(`<svg>${contentType}</svg>`),
+                  documentDate: "2025-11-18",
+                  filename: "invoice-demo.svg",
+                  profileId: OWN_PROFILE,
+                }),
+                method: "POST",
+              })
+            ),
+            env
+          );
+
+          expect(response.status).toBe(200);
+        }
+
+        expect(storedTypes).toEqual([
+          "application/octet-stream",
+          "application/octet-stream",
+        ]);
+      })
+  );
+});
+
+describe("member scope on the private REST routes", () => {
+  it.live(
+    "refuses a signed-in person with no membership before touching any book",
+    () =>
+      Effect.gen(function* refuseStranger() {
+        const token = yield* mintAccessToken({
+          email: "outsider@example.com",
+          sub: "person-outsider",
+        });
+
+        const env = envWith(
+          { invoiceContentType: "application/pdf", memberRows: [] },
+          []
+        );
+
+        const requests = [
+          new Request(`${origin}/app/research/pending`, authorized(token)),
+          new Request(
+            `${origin}/app/invoices/doc-demo-1/file`,
+            authorized(token)
+          ),
+          new Request(
+            `${origin}/app/transactions/spending-override`,
+            authorized(token, {
+              body: JSON.stringify({
+                spendingOverride: "personal",
+                transactionId: "txn-demo-1",
+              }),
+              method: "POST",
+            })
+          ),
+          new Request(
+            `${origin}/app/sync/wise`,
+            authorized(token, { method: "POST" })
+          ),
+        ];
+
+        for (const request of requests) {
+          const response = yield* sendTo(request, env);
+
+          expect(response.status).toBe(403);
+          expect(yield* readErrorBody(response)).toEqual({
+            error: "Forbidden",
+          });
+        }
+      })
+  );
+
+  it.live(
+    "lets an owner of one profile read their own queue but not another profile's file, queue, or payment",
+    () =>
+      Effect.gen(function* refuseOtherProfile() {
+        const token = yield* mintAccessToken({
+          email: "owner@example.com",
+          sub: "person-owner",
+        });
+
+        const env = envWith(
+          {
+            invoiceContentType: "application/pdf",
+            memberRows: [{ profile_id: OWN_PROFILE, role: "owner" }],
+          },
+          []
+        );
+
+        const ownQueue = yield* sendTo(
+          new Request(`${origin}/app/research/pending`, authorized(token)),
+          env
+        );
+
+        expect(ownQueue.status).toBe(200);
+
+        const refused = [
+          new Request(
+            `${origin}/app/research/pending?profileId=${OTHER_PROFILE}`,
+            authorized(token)
+          ),
+          new Request(
+            `${origin}/app/invoices/doc-demo-1/file`,
+            authorized(token)
+          ),
+          new Request(
+            `${origin}/app/transactions/spending-override`,
+            authorized(token, {
+              body: JSON.stringify({
+                spendingOverride: "personal",
+                transactionId: "txn-demo-1",
+              }),
+              method: "POST",
+            })
+          ),
+        ];
+
+        for (const request of refused) {
+          const response = yield* sendTo(request, env);
+
+          expect(response.status).toBe(403);
+          expect(yield* readErrorBody(response)).toEqual({
+            error: "Forbidden",
+          });
+        }
+      })
+  );
+
+  it.live("still answers a service token on the research queue", () =>
+    Effect.gen(function* serviceTokenStillWorks() {
+      const token = yield* mintAccessToken({
+        common_name: "pecunia-invoice-collector",
+        sub: "",
+      });
+
+      const env = envWith(
+        { invoiceContentType: "application/pdf", memberRows: [] },
+        []
+      );
+
+      const response = yield* sendTo(
+        new Request(`${origin}/app/research/pending`, authorized(token)),
+        env
+      );
+
+      expect(response.status).toBe(200);
+    })
+  );
+});
+
+describe("read cache invalidation", () => {
+  it.effect(
+    "keeps cached reads when an unauthenticated write reaches /app/rpc",
+    () =>
+      Effect.gen(function* keepCacheOnRejectedWrite() {
+        const edgeWrites: string[] = [];
+
+        vi.stubGlobal("caches", {
+          default: {
+            match: () => Promise.resolve(),
+            put: (url: string) => {
+              edgeWrites.push(url);
+
+              return Promise.resolve();
+            },
+          },
+        });
+
+        const response = yield* send(
+          new Request(`${origin}/app/rpc`, {
+            body: "[]",
+            headers: { "Content-Type": "application/json" },
+            method: "POST",
+          })
+        ).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              vi.stubGlobal("caches", undefined);
+            })
+          )
+        );
+
+        expect(response.status).toBe(401);
+        expect(edgeWrites).toEqual([]);
+      })
   );
 });

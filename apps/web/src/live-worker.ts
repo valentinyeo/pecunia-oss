@@ -63,21 +63,25 @@ import {
   listPendingResearch,
   NeedsHumanRequestSchema,
   pendingLimitOf,
+  ResearchFailure,
   resolveResearch,
   ResolveResearchRequestSchema,
   setSpendingOverride,
   SpendingOverrideRequestSchema,
+  transactionProfileIdsOf,
   upsertSubscription,
   UpsertSubscriptionRequestSchema,
   writeNeedsHuman,
 } from "./live-research.js";
 import type {
   FlagResearchResult,
+  NeedsHumanRequest,
   NeedsHumanResult,
+  PendingResearchQuery,
   PendingResearchResult,
-  ResearchFailure,
   ResolveResearchResult,
   SpendingOverrideResult,
+  UpsertSubscriptionRequest,
   UpsertSubscriptionResult,
 } from "./live-research.js";
 
@@ -973,15 +977,54 @@ const runCategorize = (
 const jsonResponse = (body: LiveJsonBody, status: number): Response =>
   Response.json(body, { status });
 
-const accessRefusal = (
+const forbiddenResponse = (): Response =>
+  jsonResponse({ error: "Forbidden" }, 403);
+
+const MemberScopeRowSchema = Schema.Struct({
+  profile_id: Schema.String,
+  role: Schema.String,
+});
+
+type MemberScopeRow = typeof MemberScopeRowSchema.Type;
+
+const AnyMemberRowSchema = Schema.Struct({ id: Schema.String });
+
+type RestCallerScope =
+  | { readonly kind: "ownerAll" }
+  | {
+      readonly kind: "member";
+      readonly readable: ReadonlySet<string>;
+      readonly writable: ReadonlySet<string>;
+    };
+
+const ownerAllScope: RestCallerScope = { kind: "ownerAll" };
+
+const memberScopeOf = (rows: readonly MemberScopeRow[]): RestCallerScope => ({
+  kind: "member",
+  readable: new Set(rows.map((row) => row.profile_id)),
+  writable: new Set(
+    rows.filter((row) => row.role === "owner").map((row) => row.profile_id)
+  ),
+});
+
+const canReadProfile = (scope: RestCallerScope, profileId: string): boolean =>
+  scope.kind === "ownerAll" || scope.readable.has(profileId);
+
+const canWriteProfile = (scope: RestCallerScope, profileId: string): boolean =>
+  scope.kind === "ownerAll" || scope.writable.has(profileId);
+
+const canWriteAnyProfile = (scope: RestCallerScope): boolean =>
+  scope.kind === "ownerAll" || scope.writable.size > 0;
+
+const verifiedClaimsOf = (
   request: Request,
   bindings: LiveBindings
-): Effect.Effect<Option.Option<Response>> =>
+): Effect.Effect<AccessClaims, Response> =>
   Effect.gen(function* verifyCaller() {
     const accessToken = extractAccessToken(request);
 
     if (accessToken === undefined) {
-      return Option.some(
+      return yield* Effect.fail(
         jsonResponse({ error: "Unauthenticated", reason: "missing" }, 401)
       );
     }
@@ -994,7 +1037,7 @@ const accessRefusal = (
     );
 
     if (Result.isFailure(verified)) {
-      return Option.some(
+      return yield* Effect.fail(
         jsonResponse(
           { error: "Unauthenticated", reason: verified.failure.reason },
           401
@@ -1002,8 +1045,81 @@ const accessRefusal = (
       );
     }
 
-    return Option.none();
+    return verified.success;
   });
+
+const membershipScopeOf = (bindings: LiveBindings, email: string) =>
+  Effect.gen(function* loadMemberships() {
+    const sql = yield* SqliteClient;
+
+    const rows = yield* sql.query(
+      "SELECT profile_id, role FROM members WHERE lower(email) = lower(?)",
+      [email],
+      MemberScopeRowSchema
+    );
+
+    if (rows.length > 0) {
+      return Option.some(memberScopeOf(rows));
+    }
+
+    const anyMember = yield* sql.query(
+      "SELECT id FROM members LIMIT 1",
+      [],
+      AnyMemberRowSchema
+    );
+
+    return anyMember.length === 0
+      ? Option.some(ownerAllScope)
+      : Option.none();
+  }).pipe(Effect.provide(d1SqliteClientLayer(bindings.DB)), Effect.result);
+
+const restCallerScopeOf = (
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<RestCallerScope, Response> =>
+  Effect.gen(function* resolveRestCallerScope() {
+    const claims = yield* verifiedClaimsOf(request, bindings);
+
+    if (!Predicate.isTagged(claims, "Person")) {
+      return ownerAllScope;
+    }
+
+    const loaded = yield* membershipScopeOf(bindings, claims.email);
+
+    if (Result.isFailure(loaded)) {
+      return yield* Effect.fail(
+        jsonResponse({ error: "AccessStoreUnavailable" }, 502)
+      );
+    }
+
+    if (Option.isNone(loaded.success)) {
+      return yield* Effect.fail(forbiddenResponse());
+    }
+
+    return loaded.success.value;
+  });
+
+const canWriteRequestedProfile = (
+  scope: RestCallerScope,
+  options: { readonly profileId?: string }
+): boolean =>
+  options.profileId === undefined
+    ? canWriteAnyProfile(scope)
+    : canWriteProfile(scope, options.profileId);
+
+const syncRefusal = (
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Option.Option<Response>> =>
+  restCallerScopeOf(request, bindings).pipe(
+    Effect.match({
+      onFailure: (response) => Option.some(response),
+      onSuccess: (scope) =>
+        canWriteAnyProfile(scope)
+          ? Option.none()
+          : Option.some(forbiddenResponse()),
+    })
+  );
 
 const callerIdentityOf = (
   request: Request,
@@ -1056,6 +1172,11 @@ const answerRpc = (
   Effect.gen(function* answerBrowserRpc() {
     const bodyText = yield* Effect.promise(() => request.clone().text());
     const parsedRead = parseReadRequest(bodyText);
+    const identity = yield* callerIdentityOf(request, bindings);
+
+    if (Option.isNone(identity)) {
+      return yield* runRpcRequest(request, bindings);
+    }
 
     if (Option.isNone(parsedRead)) {
       yield* clearReadRpcCache;
@@ -1063,12 +1184,6 @@ const answerRpc = (
       return yield* runRpcRequest(request, bindings).pipe(
         Effect.ensuring(clearReadRpcCache)
       );
-    }
-
-    const identity = yield* callerIdentityOf(request, bindings);
-
-    if (Option.isNone(identity)) {
-      return yield* runRpcRequest(request, bindings);
     }
 
     const readRequest = parsedRead.value;
@@ -1150,7 +1265,7 @@ const syncWiseResponse = (
   bindings: LiveBindings
 ): Effect.Effect<Response> =>
   Effect.gen(function* handleWiseSync() {
-    const refused = yield* accessRefusal(request, bindings);
+    const refused = yield* syncRefusal(request, bindings);
 
     if (Option.isSome(refused)) {
       return refused.value;
@@ -1179,7 +1294,7 @@ const syncPricesResponse = (
   bindings: LiveBindings
 ): Effect.Effect<Response> =>
   Effect.gen(function* handlePriceSync() {
-    const refused = yield* accessRefusal(request, bindings);
+    const refused = yield* syncRefusal(request, bindings);
 
     if (Option.isSome(refused)) {
       return refused.value;
@@ -1199,7 +1314,7 @@ const syncFreeAgentResponse = (
   bindings: LiveBindings
 ): Effect.Effect<Response> =>
   Effect.gen(function* handleFreeAgentSync() {
-    const refused = yield* accessRefusal(request, bindings);
+    const refused = yield* syncRefusal(request, bindings);
 
     if (Option.isSome(refused)) {
       return refused.value;
@@ -1326,10 +1441,12 @@ const syncAutoMatchResponse = (
   bindings: LiveBindings
 ): Effect.Effect<Response> =>
   Effect.gen(function* handleAutoMatch() {
-    const refused = yield* accessRefusal(request, bindings);
+    const scope = yield* restCallerScopeOf(request, bindings).pipe(
+      Effect.result
+    );
 
-    if (Option.isSome(refused)) {
-      return refused.value;
+    if (Result.isFailure(scope)) {
+      return scope.failure;
     }
 
     const optionsResult = yield* parseOptionalAutoMatchRequest(request).pipe(
@@ -1338,6 +1455,10 @@ const syncAutoMatchResponse = (
 
     if (Result.isFailure(optionsResult)) {
       return optionsResult.failure;
+    }
+
+    if (!canWriteRequestedProfile(scope.success, optionsResult.success)) {
+      return forbiddenResponse();
     }
 
     const matched = yield* runAutoMatch(bindings, optionsResult.success).pipe(
@@ -1359,7 +1480,7 @@ const syncDriveResponse = (
   bindings: LiveBindings
 ): Effect.Effect<Response> =>
   Effect.gen(function* handleDriveSync() {
-    const refused = yield* accessRefusal(request, bindings);
+    const refused = yield* syncRefusal(request, bindings);
 
     if (Option.isSome(refused)) {
       return refused.value;
@@ -1437,10 +1558,12 @@ const syncCategorizeResponse = (
   bindings: LiveBindings
 ): Effect.Effect<Response> =>
   Effect.gen(function* handleCategorize() {
-    const refused = yield* accessRefusal(request, bindings);
+    const scope = yield* restCallerScopeOf(request, bindings).pipe(
+      Effect.result
+    );
 
-    if (Option.isSome(refused)) {
-      return refused.value;
+    if (Result.isFailure(scope)) {
+      return scope.failure;
     }
 
     const config = openRouterConfigOf(bindings);
@@ -1455,6 +1578,10 @@ const syncCategorizeResponse = (
 
     if (Result.isFailure(optionsResult)) {
       return optionsResult.failure;
+    }
+
+    if (!canWriteRequestedProfile(scope.success, optionsResult.success)) {
+      return forbiddenResponse();
     }
 
     const categorized = yield* runCategorize(
@@ -1478,7 +1605,7 @@ const syncFreeAgentBackfillResponse = (
   bindings: LiveBindings
 ): Effect.Effect<Response> =>
   Effect.gen(function* handleFreeAgentBackfill() {
-    const refused = yield* accessRefusal(request, bindings);
+    const refused = yield* syncRefusal(request, bindings);
 
     if (Option.isSome(refused)) {
       return refused.value;
@@ -1521,16 +1648,41 @@ const syncFreeAgentBackfillResponse = (
     return jsonResponse(backfilled.success, 200);
   });
 
+const SAFE_INLINE_CONTENT_TYPES: ReadonlySet<string> = new Set([
+  "application/pdf",
+  "image/heic",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+
+const OPAQUE_CONTENT_TYPE = "application/octet-stream";
+
+const INVOICE_FILE_CSP = "default-src 'none'; sandbox";
+
+const safeInlineContentTypeOf = (raw: string): Option.Option<string> => {
+  const essence = (raw.split(";").at(0) ?? "").trim().toLowerCase();
+
+  return SAFE_INLINE_CONTENT_TYPES.has(essence)
+    ? Option.some(essence)
+    : Option.none();
+};
+
+const storedContentTypeOf = (raw: string): string =>
+  Option.getOrElse(safeInlineContentTypeOf(raw), () => OPAQUE_CONTENT_TYPE);
+
 const invoiceFileResponse = (
   request: Request,
   bindings: LiveBindings,
   rawId: string
 ): Effect.Effect<Response> =>
   Effect.gen(function* handleInvoiceFile() {
-    const refused = yield* accessRefusal(request, bindings);
+    const scope = yield* restCallerScopeOf(request, bindings).pipe(
+      Effect.result
+    );
 
-    if (Option.isSome(refused)) {
-      return refused.value;
+    if (Result.isFailure(scope)) {
+      return scope.failure;
     }
 
     const documentId = decodeInvoiceId(rawId);
@@ -1565,6 +1717,10 @@ const invoiceFileResponse = (
       return jsonResponse({ error: "InvoiceNotFound" }, 404);
     }
 
+    if (!canReadProfile(scope.success, row.profile_id)) {
+      return forbiddenResponse();
+    }
+
     const objectResult = yield* Effect.tryPromise({
       catch: () => "BucketUnavailable" as const,
       try: () => bucket.get(row.r2_key),
@@ -1583,17 +1739,24 @@ const invoiceFileResponse = (
     const url = new URL(request.url);
     const safeName = safeHeaderFilename(row.original_filename);
 
-    const disposition =
+    const storedType =
+      row.content_type.length > 0 ? row.content_type : "application/pdf";
+
+    const inlineType =
       url.searchParams.get("download") === "1"
-        ? `attachment; filename="${safeName}"`
-        : `inline; filename="${safeName}"`;
+        ? Option.none<string>()
+        : safeInlineContentTypeOf(storedType);
+
+    const disposition = Option.isSome(inlineType)
+      ? `inline; filename="${safeName}"`
+      : `attachment; filename="${safeName}"`;
 
     return new Response(object.body, {
       headers: {
         "Cache-Control": "private, max-age=300",
         "Content-Disposition": disposition,
-        "Content-Type":
-          row.content_type.length > 0 ? row.content_type : "application/pdf",
+        "Content-Security-Policy": INVOICE_FILE_CSP,
+        "Content-Type": Option.getOrElse(inlineType, () => OPAQUE_CONTENT_TYPE),
         "X-Content-Type-Options": "nosniff",
       },
       status: 200,
@@ -1694,7 +1857,9 @@ const prepareInvoiceUpload = (
 
     const r2Key = `archive/${body.profileId}/${body.documentDate.slice(0, 7)}/${sha256.slice(0, 12)}-${safeName}`;
 
-    const contentType = optionalTrimmed(body.contentType) ?? "application/pdf";
+    const contentType = storedContentTypeOf(
+      optionalTrimmed(body.contentType) ?? "application/pdf"
+    );
     const rawSourceRef = optionalTrimmed(body.sourceRef);
 
     const sourceRef =
@@ -1831,10 +1996,12 @@ const invoiceUploadResponse = (
   bindings: LiveBindings
 ): Effect.Effect<Response> =>
   Effect.gen(function* handleInvoiceUpload() {
-    const refused = yield* accessRefusal(request, bindings);
+    const scope = yield* restCallerScopeOf(request, bindings).pipe(
+      Effect.result
+    );
 
-    if (Option.isSome(refused)) {
-      return refused.value;
+    if (Result.isFailure(scope)) {
+      return scope.failure;
     }
 
     const bucket = bindings.INVOICES_BUCKET;
@@ -1850,6 +2017,10 @@ const invoiceUploadResponse = (
     }
 
     const upload = prepared.success;
+
+    if (!canWriteProfile(scope.success, upload.profileId)) {
+      return forbiddenResponse();
+    }
 
     const existingResult = yield* Effect.gen(function* checkExistingUpload() {
       const sql = yield* SqliteClient;
@@ -1939,17 +2110,57 @@ const researchResponse = <Body extends LiveJsonBody>(
     })
   );
 
+const scopedResearchWork = <Body>(
+  scope: RestCallerScope,
+  touchedProfiles: ResearchWork<readonly string[]>,
+  work: ResearchWork<Body>
+): ResearchWork<Body> =>
+  Effect.gen(function* checkResearchScope() {
+    if (scope.kind === "member") {
+      const profileIds = yield* touchedProfiles;
+
+      if (!profileIds.every((id) => canWriteProfile(scope, id))) {
+        return yield* Effect.fail(
+          new ResearchFailure({ error: "Forbidden", status: 403 })
+        );
+      }
+    }
+
+    return yield* work;
+  });
+
+interface TransactionScopedRequest {
+  readonly transactionId: string;
+}
+
+const touchedTransactionProfiles = (
+  input: TransactionScopedRequest
+): ResearchWork<readonly string[]> =>
+  transactionProfileIdsOf([input.transactionId]);
+
+const touchedNeedsHumanProfiles = (
+  input: NeedsHumanRequest
+): ResearchWork<readonly string[]> =>
+  transactionProfileIdsOf(input.transactionIds);
+
+const touchedSubscriptionProfiles = (
+  input: UpsertSubscriptionRequest
+): ResearchWork<readonly string[]> => Effect.succeed([input.profileId]);
+
 const researchPostResponse = <Input, DecodeError, Body extends LiveJsonBody>(
   request: Request,
   bindings: LiveBindings,
   decode: (text: string) => Effect.Effect<Input, DecodeError>,
+  touchedProfilesOf: (input: Input) => ResearchWork<readonly string[]>,
   run: (input: Input) => ResearchWork<Body>
 ): Effect.Effect<Response> =>
   Effect.gen(function* handleResearchPost() {
-    const refused = yield* accessRefusal(request, bindings);
+    const scope = yield* restCallerScopeOf(request, bindings).pipe(
+      Effect.result
+    );
 
-    if (Option.isSome(refused)) {
-      return refused.value;
+    if (Result.isFailure(scope)) {
+      return scope.failure;
     }
 
     const body = yield* researchBodyOf(request, decode);
@@ -1958,8 +2169,27 @@ const researchPostResponse = <Input, DecodeError, Body extends LiveJsonBody>(
       return jsonResponse({ error: "InvalidRequest" }, 400);
     }
 
-    return yield* researchResponse(bindings, run(body.value));
+    return yield* researchResponse(
+      bindings,
+      scopedResearchWork(
+        scope.success,
+        touchedProfilesOf(body.value),
+        run(body.value)
+      )
+    );
   });
+
+const pendingQueryOf = (
+  scope: RestCallerScope,
+  limit: number,
+  profileId: string
+): PendingResearchQuery => {
+  const query = { limit, profileId: profileId.length === 0 ? null : profileId };
+
+  return scope.kind === "ownerAll"
+    ? query
+    : { ...query, profileIds: [...scope.readable] };
+};
 
 const pendingResearchResponse = (
   request: Request,
@@ -1967,10 +2197,12 @@ const pendingResearchResponse = (
   url: URL
 ): Effect.Effect<Response> =>
   Effect.gen(function* handlePendingResearch() {
-    const refused = yield* accessRefusal(request, bindings);
+    const scope = yield* restCallerScopeOf(request, bindings).pipe(
+      Effect.result
+    );
 
-    if (Option.isSome(refused)) {
-      return refused.value;
+    if (Result.isFailure(scope)) {
+      return scope.failure;
     }
 
     const limit = pendingLimitOf(url.searchParams.get("limit"));
@@ -1981,12 +2213,13 @@ const pendingResearchResponse = (
 
     const profileId = url.searchParams.get("profileId") ?? "";
 
+    if (profileId.length > 0 && !canReadProfile(scope.success, profileId)) {
+      return forbiddenResponse();
+    }
+
     return yield* researchResponse(
       bindings,
-      listPendingResearch({
-        limit: limit.value,
-        profileId: profileId.length === 0 ? null : profileId,
-      })
+      listPendingResearch(pendingQueryOf(scope.success, limit.value, profileId))
     );
   });
 
@@ -2110,6 +2343,7 @@ const routePostResearch = (
       request,
       bindings,
       decodeFlagResearch,
+      touchedTransactionProfiles,
       flagResearch
     );
   }
@@ -2119,6 +2353,7 @@ const routePostResearch = (
       request,
       bindings,
       decodeResolveResearch,
+      touchedTransactionProfiles,
       resolveResearch
     );
   }
@@ -2128,6 +2363,7 @@ const routePostResearch = (
       request,
       bindings,
       decodeUpsertSubscription,
+      touchedSubscriptionProfiles,
       upsertSubscription
     );
   }
@@ -2137,6 +2373,7 @@ const routePostResearch = (
       request,
       bindings,
       decodeNeedsHuman,
+      touchedNeedsHumanProfiles,
       writeNeedsHuman
     );
   }
@@ -2146,6 +2383,7 @@ const routePostResearch = (
       request,
       bindings,
       decodeSpendingOverride,
+      touchedTransactionProfiles,
       setSpendingOverride
     );
   }

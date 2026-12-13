@@ -8,7 +8,10 @@ import {
   ReviewFilterSchema,
   SearchTextSchema,
 } from "@pecunia/bank-lines/model";
-import { ProviderAccountIdSchema as ImportAccountIdSchema } from "@pecunia/core/bank-import";
+import {
+  ImportAccountNotFound,
+  ProviderAccountIdSchema as ImportAccountIdSchema,
+} from "@pecunia/core/bank-import";
 import { eventFlags, Flags } from "@pecunia/core/flags";
 import { ProfileIdSchema as CoreProfileIdSchema } from "@pecunia/core/settings";
 import { openDemoSqliteLayer } from "@pecunia/database/node-sqlite";
@@ -637,6 +640,50 @@ describe("Cloudflare Zero Trust Access JWT enforcement on browser /rpc", () => {
           .pipe(Effect.flip);
 
         expect(viewerWriteError._tag).toBe("Forbidden");
+
+        const outsiderToken = yield* signAccessJwt(keyPair.privateKey, kid, {
+          aud: [audience],
+          email: "outsider@example.com",
+          exp: nowSeconds + 600,
+          iat: nowSeconds - 10,
+          iss: `https://${teamDomain}`,
+          sub: "sub-outsider-1",
+        });
+
+        const outsiderClient = yield* makeRpcClientFor((request) => {
+          const headers = new Headers(request.headers);
+
+          headers.set("x-pecunia-surface", "browser");
+          headers.set("Cf-Access-Jwt-Assertion", outsiderToken);
+
+          return rpcServer.handler(new Request(request, { headers }));
+        });
+
+        const outsiderSetup = yield* outsiderClient.readSetup({});
+
+        expect(outsiderSetup.profiles).toEqual([]);
+        expect(outsiderSetup.setting).toBeNull();
+
+        const importProfileId =
+          yield* Schema.decodeEffect(CoreProfileIdSchema)(seededProfileId);
+
+        const importAccountId = yield* Schema.decodeEffect(
+          ImportAccountIdSchema
+        )("0192f0c1-0006-7b7b-8ffd-ffde623dd8df");
+
+        const outsiderImportError = yield* outsiderClient
+          .importBankFile({
+            accountId: importAccountId,
+            content: [
+              "date,description,amount_minor,currency,reference",
+              "2025-11-19,Demo Outsider,-100,EUR,INV-OUT",
+            ].join("\n"),
+            fileName: "outsider.csv",
+            profileId: importProfileId,
+          })
+          .pipe(Effect.flip);
+
+        expect(outsiderImportError).toBeInstanceOf(ImportAccountNotFound);
       })
   );
 });
