@@ -113,9 +113,7 @@ const blockerLabels: Readonly<Record<NeedsHumanBlockerKind, string>> = {
 };
 
 const portalHrefOf = (portalUrl: string | null): string | null =>
-  portalUrl !== null && /^https?:\/\/\S+$/iu.test(portalUrl)
-    ? portalUrl
-    : null;
+  portalUrl !== null && /^https?:\/\/\S+$/iu.test(portalUrl) ? portalUrl : null;
 
 const InvoiceFilterSchema = Schema.Literals([
   "All",
@@ -1041,49 +1039,43 @@ const renderMissingOrExceptedPane = ({
   const vendorOfRow = vendorNameOf(row.merchant, row.payeeName ?? null);
 
   return h.div.class(sx(pecuniaUiStyles.viewerBody)).children(
-    h.div
-      .class(sx(pecuniaUiStyles.viewerHead))
-      .children(
-        h.div
-          .class(sx(pecuniaUiStyles.viewerTitle))
+    h.div.class(sx(pecuniaUiStyles.viewerHead)).children(
+      h.div.class(sx(pecuniaUiStyles.viewerTitle)).children(
+        h.h2.class(sx(pecuniaUiStyles.viewerFilename)).children(
+          vendorOfRow.length === 0
+            ? display.name
+            : h.a
+                .attr(
+                  "href",
+                  vendorHistoryHref(vendorOfRow, {
+                    lineId: row.transactionId,
+                  })
+                )
+                .attr("title", row.merchant)
+                .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+                .children(display.name)
+        ),
+        display.processorBadge === null
+          ? null
+          : h.span
+              .attr("title", "Payment processor")
+              .class(sx(pecuniaUiStyles.badge))
+              .children(display.processorBadge),
+        h.span
+          .class(sx(pecuniaUiStyles.rowMeta))
           .children(
-            h.h2
-              .class(sx(pecuniaUiStyles.viewerFilename))
-              .children(
-                vendorOfRow.length === 0
-                  ? display.name
-                  : h.a
-                      .attr(
-                        "href",
-                        vendorHistoryHref(vendorOfRow, {
-                          lineId: row.transactionId,
-                        })
-                      )
-                      .attr("title", row.merchant)
-                      .class(sx(pecuniaUiStyles.linkButton, styles.focus))
-                      .children(display.name)
-              ),
-            display.processorBadge === null
-              ? null
-              : h.span
-                  .attr("title", "Payment processor")
-                  .class(sx(pecuniaUiStyles.badge))
-                  .children(display.processorBadge),
-            h.span
-              .class(sx(pecuniaUiStyles.rowMeta))
-              .children(
-                `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
-              )
-          ),
-        h.div
-          .class(sx(pecuniaUiStyles.actionRow))
-          .children(
-            h.span
-              .class(sx(statusPillStyleOf(row.status)))
-              .children(statusLabelOf(row.status)),
-            viewerToggle(h, expanded)
+            `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
           )
       ),
+      h.div
+        .class(sx(pecuniaUiStyles.actionRow))
+        .children(
+          h.span
+            .class(sx(statusPillStyleOf(row.status)))
+            .children(statusLabelOf(row.status)),
+          viewerToggle(h, expanded)
+        )
+    ),
     h.div
       .class(sx(pecuniaUiStyles.panelBody, pecuniaUiStyles.stackCol))
       .children(
@@ -1973,6 +1965,7 @@ export const InvoicesPage = Html.component({
   head: () => [Head.title("Invoices")],
   init: () => {
     const params = readSearchParams();
+
     const timeframe =
       timeframeOfParam(params.get("window")) ?? DEFAULT_TIMEFRAME;
 

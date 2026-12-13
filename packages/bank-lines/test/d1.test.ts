@@ -238,7 +238,7 @@ describe("d1BankLineStoreLayer against migrated demo D1 schema", () => {
           "0192f0c1-0031-7ab6-8c3b-c3bb339364f8"
         );
 
-        const mealsCategoryId = yield* Schema.decodeEffect(CategoryIdSchema)(
+        const mealsCategory = yield* Schema.decodeEffect(CategoryIdSchema)(
           "0192f0c1-0011-79f9-8c9a-c9af5a7eff0d"
         );
 
@@ -251,7 +251,7 @@ describe("d1BankLineStoreLayer against migrated demo D1 schema", () => {
 
         const edited = yield* editBankLine.handler({
           category: CategoryChangeSchema.cases.Assigned.make({
-            categoryId: mealsCategoryId,
+            categoryId: mealsCategory,
           }),
           lineId: coffeeLineId,
           note: NoteChangeSchema.cases.Set.make({ text: "Saved in D1" }),

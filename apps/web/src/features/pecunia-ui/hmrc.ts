@@ -109,14 +109,12 @@ const personalOf = (name: string): HmrcClassification =>
     ? {
         allowability: "Capital / CGT",
         box: "Self Assessment CGT / ISA",
-        note:
-          "Personal investment or capital movement; track cost basis for CGT.",
+        note: "Personal investment or capital movement; track cost basis for CGT.",
       }
     : {
         allowability: "Personal / Drawings",
         box: "Non-business",
-        note:
-          "Personal spend or owner drawings; excluded from business profit.",
+        note: "Personal spend or owner drawings; excluded from business profit.",
       };
 
 const mixedOf = (entity: TaxEntity): HmrcClassification =>
@@ -129,8 +127,7 @@ const mixedOf = (entity: TaxEntity): HmrcClassification =>
     : {
         allowability: "Mixed",
         box: "SA103 Box 21 · Premises / Use of home",
-        note:
-          "Claim only the business use-of-home proportion; keep standing tenancy/bill.",
+        note: "Claim only the business use-of-home proportion; keep standing tenancy/bill.",
       };
 
 const disallowableOf = (entity: TaxEntity): HmrcClassification =>
@@ -138,19 +135,15 @@ const disallowableOf = (entity: TaxEntity): HmrcClassification =>
     ? {
         allowability: "Disallowable",
         box: "CT600 · Disallowable",
-        note:
-          "Client entertaining and fines are disallowed for Corporation Tax.",
+        note: "Client entertaining and fines are disallowed for Corporation Tax.",
       }
     : {
         allowability: "Disallowable",
         box: "SA103 · Disallowable",
-        note:
-          "Client entertaining and penalties are not allowable for Income Tax.",
+        note: "Client entertaining and penalties are not allowable for Income Tax.",
       };
 
-export const hmrcProfileKindOf = (
-  profile: HmrcProfile | undefined
-): string | null => {
+export const hmrcProfileKindOf = (profile?: HmrcProfile): string | null => {
   if (profile === undefined) {
     return null;
   }
@@ -182,8 +175,7 @@ export const hmrcClassificationOf = (input: HmrcInput): HmrcClassification => {
     return {
       allowability: "Not taxable",
       box: "Excluded",
-      note:
-        "Internal transfer, tax settlement, or disputed charge; excluded from expenses.",
+      note: "Internal transfer, tax settlement, or disputed charge; excluded from expenses.",
     };
   }
 

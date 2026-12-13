@@ -281,6 +281,11 @@ const decodeRate = (value: number): Option.Option<Rate> => {
     : Option.none();
 };
 
+const spendingOverrideWireOf = (row: TransactionRow) =>
+  row.spending_override === null
+    ? {}
+    : { spendingOverride: row.spending_override };
+
 const categorizationWireOf = (row: TransactionRow) => {
   if (row.categorization === "applied") {
     return {
@@ -779,9 +784,7 @@ export const d1ReportSourceLayer = (
                       merchant: row.raw_merchant,
                       reference: row.raw_reference,
                     },
-                    ...(row.spending_override === null
-                      ? {}
-                      : { spendingOverride: row.spending_override }),
+                    ...spendingOverrideWireOf(row),
                     status: row.status,
                     valueDate: row.value_date,
                   }),

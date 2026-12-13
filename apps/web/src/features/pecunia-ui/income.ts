@@ -239,21 +239,19 @@ export const IncomePage = Html.component({
                               row.shareBasisPoints,
                               paletteColor(index)
                             ),
-                            h.span
-                              .class(sx(styles.barAmount))
-                              .children(
-                                h.a
-                                  .attr(
-                                    "href",
-                                    transactionsSearchHref(row.client.name)
-                                  )
-                                  .class(
-                                    sx(pecuniaUiStyles.linkButton, styles.focus)
-                                  )
-                                  .children(
-                                    `${formatMinor(row.incomeMinor, report.totals.currency)} (${sharePercentOf(row.shareBasisPoints)})`
-                                  )
-                              )
+                            h.span.class(sx(styles.barAmount)).children(
+                              h.a
+                                .attr(
+                                  "href",
+                                  transactionsSearchHref(row.client.name)
+                                )
+                                .class(
+                                  sx(pecuniaUiStyles.linkButton, styles.focus)
+                                )
+                                .children(
+                                  `${formatMinor(row.incomeMinor, report.totals.currency)} (${sharePercentOf(row.shareBasisPoints)})`
+                                )
+                            )
                           )
                       )
                     )

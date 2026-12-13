@@ -308,6 +308,7 @@ const SidebarNav = Html.component({
                     const path = PecuniaRoute.print(item.route);
                     const href = hrefWithProfile(path, h.props.profileParam);
                     const active = path === h.props.activePath;
+
                     const badge = navBadgeOf(item.route, {
                       inbox,
                       missingInvoices,
@@ -537,11 +538,11 @@ export const PecuniaApp = Html.component({
         )
       ),
       HtmlSubscription.onCustomEvent(THEME_CHANGE_EVENT, ({ detail }) =>
-        Option.match(decodeThemePreference(detail), {
-          onNone: () => undefined,
-          onSome: (preference) =>
-            PecuniaAppMessage.ChangedThemePreference({ preference }),
-        })
+        Option.getOrUndefined(
+          Option.map(decodeThemePreference(detail), (preference) =>
+            PecuniaAppMessage.ChangedThemePreference({ preference })
+          )
+        )
       ),
       HtmlSubscription.onMediaQuery(SYSTEM_DARK_QUERY, (dark) =>
         PecuniaAppMessage.ChangedSystemDark({ dark })

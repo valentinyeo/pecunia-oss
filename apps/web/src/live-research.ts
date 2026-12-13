@@ -576,6 +576,8 @@ const checkUpsertInput = (
     if (!days.every(isCalendarDay)) {
       return yield* rejected("InvalidDate");
     }
+
+    return yield* Effect.void;
   });
 
 export const upsertSubscription = (

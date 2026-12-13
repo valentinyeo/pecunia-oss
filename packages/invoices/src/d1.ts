@@ -287,12 +287,16 @@ const toPayment = (
     const rawDescription = nonBlankOrNull(row.raw_description);
     const needsHuman = needsHumanOf(row);
 
-    const named: Payment = {
-      ...base,
-      ...(needsHuman === null ? {} : { needsHuman }),
-      ...(payeeName === null ? {} : { payeeName }),
-      ...(rawDescription === null ? {} : { rawDescription }),
-    };
+    const withNeedsHuman: Payment =
+      needsHuman === null ? base : { ...base, needsHuman };
+
+    const withPayeeName: Payment =
+      payeeName === null ? withNeedsHuman : { ...withNeedsHuman, payeeName };
+
+    const named: Payment =
+      rawDescription === null
+        ? withPayeeName
+        : { ...withPayeeName, rawDescription };
 
     return spendingTypeOf(row).pipe(
       Option.match({

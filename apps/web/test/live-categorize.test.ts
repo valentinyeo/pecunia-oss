@@ -82,6 +82,8 @@ const pending = [
   pendingRow("tx-cloud-2", "profile-ltd", " demo cloud ", "", "2026-10-03"),
 ];
 
+const isString = Schema.is(Schema.String);
+
 const byProfile = <Row extends { readonly profile_id: string }>(
   rows: readonly Row[],
   profileId: SqlValue | undefined
@@ -108,7 +110,7 @@ const rowsFor = (
   }
 
   return byProfile(pending, profileId).filter(
-    (row) => typeof since !== "string" || row.value_date >= since
+    (row) => !isString(since) || row.value_date >= since
   );
 };
 
@@ -130,7 +132,7 @@ const fakeDatabase = (): Effect.Effect<FakeDatabase> =>
 
             return statements.map((statement) => ({
               changes: statement.params.filter(
-                (param) => typeof param === "string" && param.startsWith("tx-")
+                (param) => isString(param) && param.startsWith("tx-")
               ).length,
             }));
           }),
@@ -258,19 +260,17 @@ const categorize = (
     Effect.provideService(HttpClient.HttpClient, openRouter.client)
   );
 
+interface ExpectedWrite {
+  readonly params: readonly unknown[];
+  readonly sql: unknown;
+}
+
 const suggestedWrite = (
   categoryId: string,
   profileId: string,
   ids: readonly string[]
-) => ({
-  params: [
-    categoryId,
-    "jev:typesafe/jev-router",
-    now,
-    now,
-    profileId,
-    ...ids,
-  ],
+): ExpectedWrite => ({
+  params: [categoryId, "jev:typesafe/jev-router", now, now, profileId, ...ids],
   sql: expect.stringContaining(
     "categorization = 'suggested', suggestion_model = ?, suggested_at = ?"
   ),
@@ -280,7 +280,7 @@ const confirmedWrite = (
   categoryId: string,
   profileId: string,
   ids: readonly string[]
-) => ({
+): ExpectedWrite => ({
   params: [categoryId, now, profileId, ...ids],
   sql: expect.stringContaining(
     "categorization = 'confirmed', suggestion_model = NULL, suggested_at = NULL"

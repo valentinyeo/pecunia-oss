@@ -1,9 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
+import { DateOnlySchema, FixedCostsWindowSchema } from "@pecunia/reporting";
+import { Option } from "effect";
 import * as Arbitrary from "effect/Arbitrary";
 import { afterEach, vi } from "vitest";
 
 import {
-  FIXED_COSTS_PREFS_KEY,
+  FIXED_COSTS_PREFS_STORAGE_NAME,
   readStoredFixedCostsPrefs,
   writeStoredFixedCostsPrefs,
 } from "../src/client/pecunia-ui/fixed-costs-prefs.js";
@@ -48,7 +50,9 @@ describe("All expenses remembers its settings", () => {
     );
 
     expect(state.preset).toBe("Months3");
-    expect(state.window).toEqual({ _tag: "Months", count: 3 });
+    expect(state.window).toEqual(
+      FixedCostsWindowSchema.cases.Months.make({ count: 3 })
+    );
     expect(state.scope).toBe("Business");
     expect(state.scale).toBe("Full");
   });
@@ -97,11 +101,12 @@ describe("All expenses remembers its settings", () => {
     });
 
     expect(state.preset).toBeNull();
-    expect(state.window).toEqual({
-      _tag: "Between",
-      from: "2025-01-01",
-      to: "2025-03-31",
-    });
+    expect(state.window).toEqual(
+      FixedCostsWindowSchema.cases.Between.make({
+        from: DateOnlySchema.make("2025-01-01"),
+        to: DateOnlySchema.make("2025-03-31"),
+      })
+    );
   });
 
   it("falls back to Last Month when a saved custom range runs backwards", () => {
@@ -134,7 +139,7 @@ describe("All expenses remembers its settings", () => {
       '{"preset":"Months3"}',
       '{"customFrom":"","customTo":"","preset":"Fortnight","scale":"Full","scope":"Business"}',
     ]) {
-      stubStorage({ [FIXED_COSTS_PREFS_KEY]: stored });
+      stubStorage({ [FIXED_COSTS_PREFS_STORAGE_NAME]: stored });
 
       const state = fixedCostsStateFromUrl(
         new URLSearchParams(),
@@ -148,7 +153,7 @@ describe("All expenses remembers its settings", () => {
   });
 
   it("opens on the defaults when the browser has no storage or refuses to read it", () => {
-    vi.stubGlobal("localStorage", undefined);
+    vi.stubGlobal("localStorage", Option.getOrUndefined(Option.none()));
 
     expect(fixedCostsPrefsOf(readStoredFixedCostsPrefs())).toEqual(
       DEFAULT_FIXED_COSTS_PREFS

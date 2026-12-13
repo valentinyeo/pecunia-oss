@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { DateOnlySchema, FixedCostsWindowSchema } from "@pecunia/reporting";
 import { Schema } from "effect";
 import * as Arbitrary from "effect/Arbitrary";
 import { afterEach, vi } from "vitest";
@@ -183,7 +184,9 @@ describe("All expenses in the URL", () => {
     );
 
     expect(state.preset).toBe("Months3");
-    expect(state.window).toEqual({ _tag: "Months", count: 3 });
+    expect(state.window).toEqual(
+      FixedCostsWindowSchema.cases.Months.make({ count: 3 })
+    );
     expect(state.scope).toBe("Recurring");
     expect(state.search).toBe("cloud");
     expect(fixedCostsUrlParams(state)).toEqual({
@@ -207,11 +210,12 @@ describe("All expenses in the URL", () => {
     );
 
     expect(state.preset).toBeNull();
-    expect(state.window).toEqual({
-      _tag: "Between",
-      from: "2025-01-01",
-      to: "2025-03-31",
-    });
+    expect(state.window).toEqual(
+      FixedCostsWindowSchema.cases.Between.make({
+        from: DateOnlySchema.make("2025-01-01"),
+        to: DateOnlySchema.make("2025-03-31"),
+      })
+    );
     expect(state.selectedCategory).toBe("Software");
     expect(state.selectedVendor).toBe("Demo Cloud");
     expect(fixedCostsUrlParams(state)).toEqual({
@@ -229,6 +233,7 @@ describe("All expenses in the URL", () => {
 
   it("closes the vendor and keeps the list filters when Back pops the drill-in", () => {
     const list = "window=3m&scope=recurring&q=cloud";
+
     const drilled = fixedCostsStateFromUrl(
       new URLSearchParams(
         `${list}&category=Software&vendor=Demo+Cloud&history=all-dates`

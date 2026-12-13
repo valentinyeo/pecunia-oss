@@ -866,8 +866,7 @@ export class ListVendorHistoryQuery extends Query.Service<ListVendorHistoryQuery
                 });
 
                 allLines.push(...page.lines);
-                total = page.total;
-                next = page.next;
+                ({ next, total } = page);
 
                 if (Option.isNone(page.next) || page.lines.length === 0) {
                   break;

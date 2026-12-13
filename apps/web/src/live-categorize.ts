@@ -199,12 +199,15 @@ const choicesOf = (
   return rows.flatMap((row) => {
     const parentName = namesById.get(row.parent_id ?? "");
 
-    const choice = decodeChoice({
+    const base = {
       id: row.id,
       name: row.name,
       spendingType: row.spending_type,
-      ...(parentName === undefined ? {} : { parentName }),
-    });
+    };
+
+    const choice = decodeChoice(
+      parentName === undefined ? base : { ...base, parentName }
+    );
 
     return Option.isSome(choice) ? [choice.value] : [];
   });

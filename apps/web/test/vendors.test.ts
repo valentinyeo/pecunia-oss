@@ -109,22 +109,20 @@ const subscribed = (vendor: string, spendMinor: number, count: number) => ({
   recurring: true,
 });
 
-const decodeCategory = Schema.decodeEffect(CategoryReferenceSchema);
+const categorisedCase = CategoryReferenceSchema.cases.Categorised;
 
-const demoSources = Effect.gen(function* buildDemoSources() {
-  const software = yield* decodeCategory({
-    _tag: "Categorised",
-    categoryId: "demo-software",
+const demoSources = Effect.sync(() => {
+  const software = categorisedCase.make({
+    categoryId: categorisedCase.fields.categoryId.make("demo-software"),
     name: "Software",
   });
 
-  const groceries = yield* decodeCategory({
-    _tag: "Categorised",
-    categoryId: "demo-groceries",
+  const groceries = categorisedCase.make({
+    categoryId: categorisedCase.fields.categoryId.make("demo-groceries"),
     name: "Groceries",
   });
 
-  const uncategorised = yield* decodeCategory({ _tag: "Uncategorised" });
+  const uncategorised = CategoryReferenceSchema.cases.Uncategorised.make({});
 
   const sources: readonly VendorSource[] = [
     {

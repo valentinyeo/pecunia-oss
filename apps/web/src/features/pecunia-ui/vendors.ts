@@ -117,9 +117,7 @@ export const vendorsStateFromUrl = (
   };
 };
 
-export const vendorsUrlParams = (
-  state: VendorsUrlState
-): Readonly<Record<string, string | null>> => ({
+export const vendorsUrlParams = (state: VendorsUrlState) => ({
   dir: state.dir === defaultDirOf(state.sort) ? null : state.dir,
   q: state.search.length === 0 ? null : state.search,
   scope: state.scope === "all" ? null : state.scope,
@@ -644,32 +642,30 @@ const sortHeader = (
     .children(`${column.label}${arrowOf(model, column.id)}`);
 
 const renderHead = (h: VendorsHtml, model: VendorsViewModel) =>
-  h.thead
-    .class(sx(vendorsStyles.head))
-    .children(
-      h.tr.children(
-        h.th
-          .attr("aria-sort", ariaSortOf(model, "name"))
-          .class(sx(vendorsStyles.headCell))
-          .children(sortHeader(h, model, { id: "name", label: "Vendor" })),
-        h.th.class(sx(vendorsStyles.headCell)).children("Category"),
-        h.th
-          .attr("aria-sort", ariaSortOf(model, "count"))
-          .class(sx(vendorsStyles.headCell, vendorsStyles.end))
-          .children(sortHeader(h, model, { id: "count", label: "Payments" })),
-        h.th
-          .attr("aria-sort", ariaSortOf(model, "avg"))
-          .class(sx(vendorsStyles.headCell, vendorsStyles.end))
-          .children(sortHeader(h, model, { id: "avg", label: "Avg" })),
-        h.th
-          .class(sx(vendorsStyles.headCell, vendorsStyles.end))
-          .children("Share"),
-        h.th
-          .attr("aria-sort", ariaSortOf(model, "spend"))
-          .class(sx(vendorsStyles.headCell, vendorsStyles.end))
-          .children(sortHeader(h, model, { id: "spend", label: "Total spend" }))
-      )
-    );
+  h.thead.class(sx(vendorsStyles.head)).children(
+    h.tr.children(
+      h.th
+        .attr("aria-sort", ariaSortOf(model, "name"))
+        .class(sx(vendorsStyles.headCell))
+        .children(sortHeader(h, model, { id: "name", label: "Vendor" })),
+      h.th.class(sx(vendorsStyles.headCell)).children("Category"),
+      h.th
+        .attr("aria-sort", ariaSortOf(model, "count"))
+        .class(sx(vendorsStyles.headCell, vendorsStyles.end))
+        .children(sortHeader(h, model, { id: "count", label: "Payments" })),
+      h.th
+        .attr("aria-sort", ariaSortOf(model, "avg"))
+        .class(sx(vendorsStyles.headCell, vendorsStyles.end))
+        .children(sortHeader(h, model, { id: "avg", label: "Avg" })),
+      h.th
+        .class(sx(vendorsStyles.headCell, vendorsStyles.end))
+        .children("Share"),
+      h.th
+        .attr("aria-sort", ariaSortOf(model, "spend"))
+        .class(sx(vendorsStyles.headCell, vendorsStyles.end))
+        .children(sortHeader(h, model, { id: "spend", label: "Total spend" }))
+    )
+  );
 
 const renderVendorName = (h: VendorsHtml, row: VendorRow) => {
   const display = vendorDisplayOf({ displayName: row.vendor });
@@ -681,9 +677,7 @@ const renderVendorName = (h: VendorsHtml, row: VendorRow) => {
       .children(display.name),
     display.processorBadge === null
       ? null
-      : h.span
-          .class(sx(vendorsStyles.subtle))
-          .children(display.processorBadge),
+      : h.span.class(sx(vendorsStyles.subtle)).children(display.processorBadge),
     row.recurring
       ? h.span.class(sx(pecuniaUiStyles.pillMuted)).children("Recurring")
       : null,
@@ -808,6 +802,7 @@ const renderReport = (
   report: FixedCostsReport
 ) => {
   const scoped = vendorRowsOf(report.categories, model.scope);
+
   const rows = sortVendorRows(
     searchVendorRows(scoped, model.search),
     model.sort,
@@ -931,14 +926,12 @@ export const VendorsPage = Html.component({
       .attr("aria-label", "Vendors")
       .class(sx(styles.section, pecuniaUiStyles.stack))
       .children(
-        h.div
-          .class(sx(pecuniaUiStyles.pageHeader))
-          .children(
-            h.h1.class(sx(styles.pageTitle)).children("Vendors"),
-            timeframeControl(h, model.preset, (preset) =>
-              VendorsMessage.ClickedPreset({ preset })
-            )
-          ),
+        h.div.class(sx(pecuniaUiStyles.pageHeader)).children(
+          h.h1.class(sx(styles.pageTitle)).children("Vendors"),
+          timeframeControl(h, model.preset, (preset) =>
+            VendorsMessage.ClickedPreset({ preset })
+          )
+        ),
         h.div.class(sx(vendorsStyles.controls)).children(
           renderScopes(h, model.scope),
           renderSorts(h, model),

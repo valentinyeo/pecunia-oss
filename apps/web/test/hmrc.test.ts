@@ -71,8 +71,7 @@ describe("hmrcClassificationOf", () => {
     ).toStrictEqual({
       allowability: "Mixed",
       box: "SA103 Box 21 · Premises / Use of home",
-      note:
-        "Claim only the business use-of-home proportion; keep standing tenancy/bill.",
+      note: "Claim only the business use-of-home proportion; keep standing tenancy/bill.",
     });
     expect(boxOf("Phone & internet", "company")).toBe(
       "CT600 · Use of home / mixed"
@@ -165,6 +164,6 @@ describe("hmrcProfileKindOf", () => {
     expect(hmrcProfileKindOf({ kind: "personal", name: "Household" })).toBe(
       "personal"
     );
-    expect(hmrcProfileKindOf(undefined)).toBeNull();
+    expect(hmrcProfileKindOf()).toBeNull();
   });
 });

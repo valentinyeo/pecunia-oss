@@ -18,10 +18,7 @@ import {
 } from "../../client/pecunia-ui/queries.js";
 import { replaceUrlParams } from "../../client/pecunia-ui/url-state.js";
 import { formatMinor } from "../pecunia/money-format.js";
-import {
-  categoryOverviewHref,
-  categoryReferenceHref,
-} from "./entity-links.js";
+import { categoryOverviewHref, categoryReferenceHref } from "./entity-links.js";
 import { hmrcClassificationOf } from "./hmrc.js";
 import { initialPeriodOf, periodToUrlParam } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";

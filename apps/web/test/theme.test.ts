@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import * as Arbitrary from "effect/Arbitrary";
 import { afterEach, vi } from "vitest";
 
@@ -71,7 +71,7 @@ describe("remembering the theme across reloads and new tabs", () => {
   });
 
   it("starts on System when the browser has no storage, as on the server", () => {
-    vi.stubGlobal("localStorage", undefined);
+    vi.stubGlobal("localStorage", Option.getOrUndefined(Option.none()));
 
     expect(readStoredThemePreference()).toBe("system");
   });

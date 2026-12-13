@@ -29,7 +29,7 @@ export const DEFAULT_OPENROUTER_TITLE = "Pecunia Jev Sorting";
 export const DEFAULT_OPENROUTER_MIN_CONFIDENCE = 0.75;
 
 export interface OpenRouterConfig {
-  readonly apiKey: Redacted.Redacted<string>;
+  readonly apiKey: Redacted.Redacted;
   readonly baseUrl?: string | undefined;
   readonly model?: JevModel | undefined;
   readonly referer?: string | undefined;

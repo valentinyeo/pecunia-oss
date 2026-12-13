@@ -126,18 +126,24 @@ export const statusRowOf = (
     ),
     status,
     transactionId: payment.id,
-    ...(needsHuman === undefined ? {} : { needsHuman }),
-    ...(payment.payeeName === undefined
-      ? {}
-      : { payeeName: payment.payeeName }),
-    ...(payment.rawDescription === undefined
-      ? {}
-      : { rawDescription: payment.rawDescription }),
   };
 
+  const withNeedsHuman: InvoiceStatusRow =
+    needsHuman === undefined ? base : { ...base, needsHuman };
+
+  const withPayeeName: InvoiceStatusRow =
+    payment.payeeName === undefined
+      ? withNeedsHuman
+      : { ...withNeedsHuman, payeeName: payment.payeeName };
+
+  const withRawDescription: InvoiceStatusRow =
+    payment.rawDescription === undefined
+      ? withPayeeName
+      : { ...withPayeeName, rawDescription: payment.rawDescription };
+
   return payment.spendingType === undefined
-    ? base
-    : { ...base, spendingType: payment.spendingType };
+    ? withRawDescription
+    : { ...withRawDescription, spendingType: payment.spendingType };
 };
 
 export const statusRowsOf = (book: InvoiceBook): readonly InvoiceStatusRow[] =>

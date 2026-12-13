@@ -103,6 +103,51 @@ const buildDemoPdf = (label: string): string => {
   return `${header}${objects.join("")}xref\n0 ${objects.length + 1}\n${xrefRows}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
 };
 
+const demoStubBodies = new Map<string, object>([
+  [
+    "/app/invoices/upload",
+    {
+      documentId: "doc-demo-upload",
+      r2Key: "demo/upload.pdf",
+      sha256: "0".repeat(64),
+      status: "stored",
+    },
+  ],
+  [
+    "/app/sync/invoices/drive",
+    {
+      alreadyOnDrive: 0,
+      archived: 0,
+      failed: 0,
+      remaining: 0,
+      skippedBlocked: 0,
+    },
+  ],
+  [
+    "/app/sync/invoices/auto-match",
+    { matched: 0, remainingUnlinked: 0, skippedAmbiguous: 0 },
+  ],
+  [
+    "/app/subscriptions/upsert",
+    {
+      action: "updated",
+      ok: true,
+      payeeId: "payee-demo",
+      subscriptionId: "subscription-demo",
+    },
+  ],
+]);
+
+const demoStubResponseOf = (request: Request, url: URL): Response | null => {
+  if (request.method !== "POST") {
+    return null;
+  }
+
+  return demoStubBodies.has(url.pathname)
+    ? Response.json(demoStubBodies.get(url.pathname), { status: 200 })
+    : null;
+};
+
 export default {
   // @effect-diagnostics-next-line asyncFunction:off -- Cloudflare Worker fetch boundary returns a Promise.
   async fetch(request: Request, env: DemoEnv): Promise<Response> {
@@ -132,46 +177,10 @@ export default {
       }
     }
 
-    if (url.pathname === "/app/invoices/upload" && request.method === "POST") {
-      return Response.json(
-        {
-          documentId: "doc-demo-upload",
-          r2Key: "demo/upload.pdf",
-          sha256: "0".repeat(64),
-          status: "stored",
-        },
-        { status: 200 }
-      );
-    }
+    const stub = demoStubResponseOf(request, url);
 
-    if (
-      url.pathname === "/app/sync/invoices/drive" &&
-      request.method === "POST"
-    ) {
-      return Response.json(
-        {
-          alreadyOnDrive: 0,
-          archived: 0,
-          failed: 0,
-          remaining: 0,
-          skippedBlocked: 0,
-        },
-        { status: 200 }
-      );
-    }
-
-    if (
-      url.pathname === "/app/sync/invoices/auto-match" &&
-      request.method === "POST"
-    ) {
-      return Response.json(
-        {
-          matched: 0,
-          remainingUnlinked: 0,
-          skippedAmbiguous: 0,
-        },
-        { status: 200 }
-      );
+    if (stub !== null) {
+      return stub;
     }
 
     if (url.pathname === "/app/research/flag" && request.method === "POST") {
@@ -206,21 +215,6 @@ export default {
           ok: true,
           spendingOverride: override.value.spendingOverride,
           transactionId: override.value.transactionId,
-        },
-        { status: 200 }
-      );
-    }
-
-    if (
-      url.pathname === "/app/subscriptions/upsert" &&
-      request.method === "POST"
-    ) {
-      return Response.json(
-        {
-          action: "updated",
-          ok: true,
-          payeeId: "payee-demo",
-          subscriptionId: "subscription-demo",
         },
         { status: 200 }
       );

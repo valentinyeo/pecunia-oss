@@ -62,19 +62,17 @@ const inboxRow = (
     h.td
       .class(sx(pecuniaUiStyles.tableCell))
       .children(formatDay(item.occurredOn)),
-    h.td
-      .class(sx(pecuniaUiStyles.tableCell))
-      .children(
-        vendor.length === 0
-          ? titleSpan
-          : h.a
-              .attr("href", vendorHistoryHref(vendor, { lineId: item.id }))
-              .class(sx(pecuniaUiStyles.linkButton, styles.focus))
-              .children(titleSpan),
-        item.description.length > 0 && item.description !== title
-          ? h.span.class(sx(pecuniaUiStyles.rowMeta)).children(item.description)
-          : null
-      ),
+    h.td.class(sx(pecuniaUiStyles.tableCell)).children(
+      vendor.length === 0
+        ? titleSpan
+        : h.a
+            .attr("href", vendorHistoryHref(vendor, { lineId: item.id }))
+            .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+            .children(titleSpan),
+      item.description.length > 0 && item.description !== title
+        ? h.span.class(sx(pecuniaUiStyles.rowMeta)).children(item.description)
+        : null
+    ),
     h.td
       .class(sx(pecuniaUiStyles.tableCell, pecuniaUiStyles.tableCellRight))
       .children(formatMinor(item.amountMinor, item.currency)),

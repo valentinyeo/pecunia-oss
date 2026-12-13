@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect";
 
 import { patchUrlParams } from "./url-state.js";
 
-export const FIXED_COSTS_PREFS_KEY = "pecunia.fixed-costs.prefs.v1"; // gitleaks:allow
+export const FIXED_COSTS_PREFS_STORAGE_NAME = "pecunia.fixed-costs.prefs.v1";
 
 export const readStoredFixedCostsPrefs = (): string | null => {
   try {
@@ -11,7 +11,7 @@ export const readStoredFixedCostsPrefs = (): string | null => {
       return null;
     }
 
-    return globalThis.localStorage.getItem(FIXED_COSTS_PREFS_KEY);
+    return globalThis.localStorage.getItem(FIXED_COSTS_PREFS_STORAGE_NAME);
   } catch {
     return null;
   }
@@ -23,7 +23,7 @@ export const writeStoredFixedCostsPrefs = (prefs: string): boolean => {
       return false;
     }
 
-    globalThis.localStorage.setItem(FIXED_COSTS_PREFS_KEY, prefs);
+    globalThis.localStorage.setItem(FIXED_COSTS_PREFS_STORAGE_NAME, prefs);
 
     return true;
   } catch {

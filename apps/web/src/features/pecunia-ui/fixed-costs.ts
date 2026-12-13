@@ -226,18 +226,24 @@ const windowParamsOf = (window: FixedCostsWindow, preset: Timeframe | null) =>
         window: preset === null ? null : timeframeParamOf(preset),
       };
 
+const historyParamOf = (
+  drilled: boolean,
+  historyRange: FixedCostsUrlState["historyRange"]
+) => {
+  if (!drilled) {
+    return null;
+  }
+
+  return historyRange === "Timeframe" ? "timeframe" : "all-dates";
+};
+
 export const fixedCostsUrlParams = (state: FixedCostsUrlState) => {
   const drilled = state.selectedVendor !== null;
 
   return {
     ...windowParamsOf(state.window, state.preset),
     category: drilled ? textParam(state.selectedCategory) : null,
-    history:
-      drilled && state.historyRange === "Timeframe"
-        ? "timeframe"
-        : drilled
-          ? "all-dates"
-          : null,
+    history: historyParamOf(drilled, state.historyRange),
     q: textParam(state.search),
     scale: state.scale.toLowerCase(),
     scope: scopes.find((option) => option.id === state.scope)?.param ?? null,
@@ -314,10 +320,7 @@ const presetWindowStateOf = (preset: Timeframe): WindowState => ({
   window: windowOfTimeframe(preset),
 });
 
-const customWindowStateOf = (
-  from: string,
-  to: string
-): WindowState | null => {
+const customWindowStateOf = (from: string, to: string): WindowState | null => {
   const custom = customWindowOf(from, to);
 
   return custom === null
@@ -1386,57 +1389,55 @@ const renderSpendingToggle = (
   const effective = effectiveSpendingTypeOf(line, context);
   const overridden = line.spendingOverride !== undefined;
 
-  return h.span
-    .class(sx(pecuniaUiStyles.actionRow))
-    .children(
-      h.div
-        .attr("aria-label", "Usage")
-        .attr("role", "group")
-        .class(sx(pecuniaUiStyles.segmented))
-        .children(
-          spendingChoices.map((choice) =>
-            h.button
-              .key(choice.id)
-              .attr("type", "button")
-              .attr("aria-label", `Usage: ${choice.label}`)
-              .attr("aria-pressed", String(effective === choice.id))
-              .class(
-                sx(
-                  pecuniaUiStyles.segment,
-                  effective === choice.id && pecuniaUiStyles.segmentOn
-                )
-              )
-              .on(
-                "click",
-                FixedCostsMessage.ClickedSpendingOverride({
-                  lineId: line.id,
-                  spendingOverride: choice.id,
-                })
-              )
-              .children(choice.label)
-          )
-        ),
-      overridden
-        ? h.span
-            .attr("title", "Set on this payment, not by its category")
-            .class(sx(pecuniaUiStyles.badge))
-            .children("Override")
-        : null,
-      overridden
-        ? h.button
+  return h.span.class(sx(pecuniaUiStyles.actionRow)).children(
+    h.div
+      .attr("aria-label", "Usage")
+      .attr("role", "group")
+      .class(sx(pecuniaUiStyles.segmented))
+      .children(
+        spendingChoices.map((choice) =>
+          h.button
+            .key(choice.id)
             .attr("type", "button")
-            .attr("title", "Use the category's default again")
-            .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+            .attr("aria-label", `Usage: ${choice.label}`)
+            .attr("aria-pressed", String(effective === choice.id))
+            .class(
+              sx(
+                pecuniaUiStyles.segment,
+                effective === choice.id && pecuniaUiStyles.segmentOn
+              )
+            )
             .on(
               "click",
               FixedCostsMessage.ClickedSpendingOverride({
                 lineId: line.id,
-                spendingOverride: null,
+                spendingOverride: choice.id,
               })
             )
-            .children("Reset")
-        : null
-    );
+            .children(choice.label)
+        )
+      ),
+    overridden
+      ? h.span
+          .attr("title", "Set on this payment, not by its category")
+          .class(sx(pecuniaUiStyles.badge))
+          .children("Override")
+      : null,
+    overridden
+      ? h.button
+          .attr("type", "button")
+          .attr("title", "Use the category's default again")
+          .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+          .on(
+            "click",
+            FixedCostsMessage.ClickedSpendingOverride({
+              lineId: line.id,
+              spendingOverride: null,
+            })
+          )
+          .children("Reset")
+      : null
+  );
 };
 
 const renderHmrcFact = (h: FixedCostsHtml, hmrc: HmrcClassification) =>
@@ -1480,22 +1481,20 @@ const renderNoteFact = (
 ) =>
   model.noteLineId === line.id
     ? renderNoteForm(h, model.noteDraft)
-    : h.span
-        .class(sx(pecuniaUiStyles.actionRow))
-        .children(
-          line.note.length > 0 ? line.note : "—",
-          h.button
-            .attr("type", "button")
-            .class(sx(pecuniaUiStyles.button, styles.focus))
-            .on(
-              "click",
-              FixedCostsMessage.ClickedEditNote({
-                lineId: line.id,
-                note: line.note,
-              })
-            )
-            .children("Edit note")
-        );
+    : h.span.class(sx(pecuniaUiStyles.actionRow)).children(
+        line.note.length > 0 ? line.note : "—",
+        h.button
+          .attr("type", "button")
+          .class(sx(pecuniaUiStyles.button, styles.focus))
+          .on(
+            "click",
+            FixedCostsMessage.ClickedEditNote({
+              lineId: line.id,
+              note: line.note,
+            })
+          )
+          .children("Edit note")
+      );
 
 const matchedSubscriptionOf = (
   subscriptions: readonly SubscriptionView[],
@@ -1544,7 +1543,7 @@ const subscriptionBadge = (h: FixedCostsHtml, label: string) =>
 const renderCancelStrip = (
   h: FixedCostsHtml,
   endDate: string,
-  cancel: (notes: string | undefined) => UpsertSubscriptionArgs
+  cancel: (notes?: string) => UpsertSubscriptionArgs
 ) =>
   h.form
     .class(sx(pecuniaUiStyles.actionRow))
@@ -1614,7 +1613,7 @@ const renderSubscriptionControl = (
 
   const request = (status: SubscriptionStatus) =>
     FixedCostsMessage.RequestedSubscription({
-      args: argsFor(status, undefined),
+      args: argsFor(status),
     });
 
   const group = h.div
@@ -1704,88 +1703,82 @@ const renderLineDetail = (
       h.p
         .class(sx(fixedCostsStyles.detailAmount))
         .children(formatMinor(line.amount.minor, line.amount.currency)),
-      h.dl
-        .class(sx(fixedCostsStyles.factList))
-        .children(
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Date"),
-          h.dd
-            .class(sx(fixedCostsStyles.factValue))
-            .children(formatDay(line.valueDate)),
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Description"),
-          h.dd
-            .class(sx(fixedCostsStyles.factValue))
-            .children(line.raw.description),
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Reference"),
-          h.dd
-            .class(sx(fixedCostsStyles.factValue))
-            .children(line.raw.reference.length > 0 ? line.raw.reference : "—"),
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Note"),
-          h.dd
-            .class(sx(fixedCostsStyles.factValue))
-            .children(renderNoteFact(h, model, line)),
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Usage"),
-          h.dd
-            .class(sx(fixedCostsStyles.factValue))
-            .children(renderSpendingToggle(h, line, context)),
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("HMRC"),
-          h.dd
-            .class(sx(fixedCostsStyles.factValue))
-            .children(renderHmrcFact(h, hmrcOfLine(line, model, context))),
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("Status"),
-          h.dd.class(sx(fixedCostsStyles.factValue)).children(line.status),
-          line.invoiceStatus === undefined
-            ? null
-            : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Invoice"),
-          line.invoiceStatus === undefined
-            ? null
-            : h.dd
-                .class(sx(fixedCostsStyles.factValue))
-                .children(
-                  h.span
-                    .class(sx(pecuniaUiStyles.actionRow))
-                    .children(
-                      renderInvoiceBadge(h, line, profileParam, {
-                        labelled: true,
-                      }),
-                      renderInvoiceAction(h, line, profileParam)
-                    )
-                ),
-          h.dt.class(sx(fixedCostsStyles.factLabel)).children("ID"),
-          h.dd
-            .class(sx(fixedCostsStyles.factValue))
-            .children(line.id.slice(0, 8)),
-          display.processorFact === null
-            ? null
-            : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Processor"),
-          display.processorFact === null
-            ? null
-            : h.dd
-                .class(sx(fixedCostsStyles.factValue))
-                .children(display.processorFact),
-          line.researchSummary === undefined
-            ? null
-            : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Research"),
-          line.researchSummary === undefined
-            ? null
-            : h.dd
-                .class(sx(fixedCostsStyles.factValue))
-                .children(line.researchSummary),
-          researchUrl === undefined
-            ? null
-            : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Website"),
-          researchUrl === undefined
-            ? null
-            : h.dd
-                .class(sx(fixedCostsStyles.factValue))
-                .children(
-                  h.a
-                    .attr("href", researchUrl)
-                    .attr("rel", "noopener noreferrer")
-                    .attr("target", "_blank")
-                    .class(sx(pecuniaUiStyles.linkButton, styles.focus))
-                    .children(researchUrl)
-                )
-        ),
+      h.dl.class(sx(fixedCostsStyles.factList)).children(
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Date"),
+        h.dd
+          .class(sx(fixedCostsStyles.factValue))
+          .children(formatDay(line.valueDate)),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Description"),
+        h.dd
+          .class(sx(fixedCostsStyles.factValue))
+          .children(line.raw.description),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Reference"),
+        h.dd
+          .class(sx(fixedCostsStyles.factValue))
+          .children(line.raw.reference.length > 0 ? line.raw.reference : "—"),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Note"),
+        h.dd
+          .class(sx(fixedCostsStyles.factValue))
+          .children(renderNoteFact(h, model, line)),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Usage"),
+        h.dd
+          .class(sx(fixedCostsStyles.factValue))
+          .children(renderSpendingToggle(h, line, context)),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("HMRC"),
+        h.dd
+          .class(sx(fixedCostsStyles.factValue))
+          .children(renderHmrcFact(h, hmrcOfLine(line, model, context))),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Status"),
+        h.dd.class(sx(fixedCostsStyles.factValue)).children(line.status),
+        line.invoiceStatus === undefined
+          ? null
+          : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Invoice"),
+        line.invoiceStatus === undefined
+          ? null
+          : h.dd.class(sx(fixedCostsStyles.factValue)).children(
+              h.span.class(sx(pecuniaUiStyles.actionRow)).children(
+                renderInvoiceBadge(h, line, profileParam, {
+                  labelled: true,
+                }),
+                renderInvoiceAction(h, line, profileParam)
+              )
+            ),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("ID"),
+        h.dd
+          .class(sx(fixedCostsStyles.factValue))
+          .children(line.id.slice(0, 8)),
+        display.processorFact === null
+          ? null
+          : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Processor"),
+        display.processorFact === null
+          ? null
+          : h.dd
+              .class(sx(fixedCostsStyles.factValue))
+              .children(display.processorFact),
+        line.researchSummary === undefined
+          ? null
+          : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Research"),
+        line.researchSummary === undefined
+          ? null
+          : h.dd
+              .class(sx(fixedCostsStyles.factValue))
+              .children(line.researchSummary),
+        researchUrl === undefined
+          ? null
+          : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Website"),
+        researchUrl === undefined
+          ? null
+          : h.dd
+              .class(sx(fixedCostsStyles.factValue))
+              .children(
+                h.a
+                  .attr("href", researchUrl)
+                  .attr("rel", "noopener noreferrer")
+                  .attr("target", "_blank")
+                  .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+                  .children(researchUrl)
+              )
+      ),
       h.div.class(sx(pecuniaUiStyles.actionRow)).children(
         h.span
           .class(sx(pecuniaUiStyles.badge))
@@ -1913,29 +1906,27 @@ const renderLedger = (
             )
             .on("click", FixedCostsMessage.ClickedLine({ lineId: line.id }))
             .children(
-              h.td.class(sx(pecuniaUiStyles.tableCell)).children(
-                h.button
-                  .attr("type", "button")
-                  .class(sx(pecuniaUiStyles.linkButton, styles.focus))
-                  .children(formatDay(line.valueDate))
-              ),
-              h.td
-                .class(sx(pecuniaUiStyles.tableCell))
-                .children(line.raw.description),
               h.td
                 .class(sx(pecuniaUiStyles.tableCell))
                 .children(
-                  h.span
-                    .class(sx(pecuniaUiStyles.actionRow))
-                    .children(
-                      Predicate.isTagged(line.review, "Reviewed")
-                        ? "Reviewed"
-                        : "Awaiting",
-                      renderInvoiceBadge(h, line, profileParam, {
-                        newTab: true,
-                      })
-                    )
+                  h.button
+                    .attr("type", "button")
+                    .class(sx(pecuniaUiStyles.linkButton, styles.focus))
+                    .children(formatDay(line.valueDate))
                 ),
+              h.td
+                .class(sx(pecuniaUiStyles.tableCell))
+                .children(line.raw.description),
+              h.td.class(sx(pecuniaUiStyles.tableCell)).children(
+                h.span.class(sx(pecuniaUiStyles.actionRow)).children(
+                  Predicate.isTagged(line.review, "Reviewed")
+                    ? "Reviewed"
+                    : "Awaiting",
+                  renderInvoiceBadge(h, line, profileParam, {
+                    newTab: true,
+                  })
+                )
+              ),
               h.td
                 .class(
                   sx(pecuniaUiStyles.tableCell, pecuniaUiStyles.tableCellRight)
@@ -1962,7 +1953,7 @@ const historyTotalOf = (lines: readonly BankLine[]): number => {
 };
 
 const historyDatesOf = (lines: readonly BankLine[]): string | null => {
-  const first = lines[0];
+  const [first] = lines;
   const last = lines.at(-1);
 
   if (first === undefined || last === undefined) {
@@ -2062,17 +2053,19 @@ const renderHistory = (
       recurring: isRecurringVendor(model, input.report),
       targets: input.targets,
     }),
-    h.div.class(sx(fixedCostsStyles.card)).children(
-      renderHistoryHead(h, model, lines),
-      lines.length === 0
-        ? h.p
-            .class(sx(pecuniaUiStyles.muted))
-            .children("No payment to this vendor in the chosen dates.")
-        : h.div.children(
-            lines.length < 2 ? null : renderSparkline(h, lines, selectedId),
-            renderLedger(h, lines.toReversed(), selectedId)
-          )
-    )
+    h.div
+      .class(sx(fixedCostsStyles.card))
+      .children(
+        renderHistoryHead(h, model, lines),
+        lines.length === 0
+          ? h.p
+              .class(sx(pecuniaUiStyles.muted))
+              .children("No payment to this vendor in the chosen dates.")
+          : h.div.children(
+              lines.length < 2 ? null : renderSparkline(h, lines, selectedId),
+              renderLedger(h, lines.toReversed(), selectedId)
+            )
+      )
   );
 };
 
@@ -2139,46 +2132,42 @@ const renderCrumbs = (
 
   const categoryId = selectedCategoryIdOf(model, report);
 
-  return h.div
-    .class(sx(fixedCostsStyles.crumbs))
-    .children(
-      h.button
-        .attr("type", "button")
-        .attr("aria-label", "Back to All expenses")
-        .attr("title", "Back to All expenses (Esc)")
-        .class(
-          sx(pecuniaUiStyles.button, fixedCostsStyles.crumbBack, styles.focus)
-        )
-        .on("click", FixedCostsMessage.ClickedBack())
-        .children("← Back"),
-      h.div
-        .class(sx(fixedCostsStyles.crumbTitle))
-        .children(
-          categoryId === null
-            ? h.span
-                .class(sx(fixedCostsStyles.crumbCategory))
-                .children(categoryName)
-            : h.a
-                .attr("href", categoryOverviewHref(categoryId, categoryName))
-                .class(
-                  sx(
-                    pecuniaUiStyles.linkButton,
-                    fixedCostsStyles.crumbCategory,
-                    styles.focus
-                  )
-                )
-                .children(categoryName),
-          h.h1
-            .class(sx(fixedCostsStyles.crumbVendor))
-            .children(model.selectedVendor ?? "")
-        ),
-      h.a
-        .attr("href", PecuniaRoute.print(PecuniaRoute.Transactions()))
-        .class(
-          sx(pecuniaUiStyles.button, fixedCostsStyles.crumbAction, styles.focus)
-        )
-        .children("Open in Transactions")
-    );
+  return h.div.class(sx(fixedCostsStyles.crumbs)).children(
+    h.button
+      .attr("type", "button")
+      .attr("aria-label", "Back to All expenses")
+      .attr("title", "Back to All expenses (Esc)")
+      .class(
+        sx(pecuniaUiStyles.button, fixedCostsStyles.crumbBack, styles.focus)
+      )
+      .on("click", FixedCostsMessage.ClickedBack())
+      .children("← Back"),
+    h.div.class(sx(fixedCostsStyles.crumbTitle)).children(
+      categoryId === null
+        ? h.span
+            .class(sx(fixedCostsStyles.crumbCategory))
+            .children(categoryName)
+        : h.a
+            .attr("href", categoryOverviewHref(categoryId, categoryName))
+            .class(
+              sx(
+                pecuniaUiStyles.linkButton,
+                fixedCostsStyles.crumbCategory,
+                styles.focus
+              )
+            )
+            .children(categoryName),
+      h.h1
+        .class(sx(fixedCostsStyles.crumbVendor))
+        .children(model.selectedVendor ?? "")
+    ),
+    h.a
+      .attr("href", PecuniaRoute.print(PecuniaRoute.Transactions()))
+      .class(
+        sx(pecuniaUiStyles.button, fixedCostsStyles.crumbAction, styles.focus)
+      )
+      .children("Open in Transactions")
+  );
 };
 
 const shownDatesOf = (

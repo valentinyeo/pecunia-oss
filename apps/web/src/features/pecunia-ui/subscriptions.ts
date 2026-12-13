@@ -48,7 +48,12 @@ const statusFilters: readonly {
   { id: "All", param: "all" },
 ];
 
-const SortOrderSchema = Schema.Literals(["Largest", "Recent", "NextDue", "Name"]);
+const SortOrderSchema = Schema.Literals([
+  "Largest",
+  "Recent",
+  "NextDue",
+  "Name",
+]);
 
 type SortOrder = typeof SortOrderSchema.Type;
 
@@ -415,29 +420,24 @@ export const SubscriptionsPage = Html.component({
                         .class(sx(styles.accountRow))
                         .children(
                           h.div.children(
-                            h.div
-                              .class(sx(pecuniaUiStyles.actionRow))
-                              .children(
-                                h.a
-                                  .attr(
-                                    "href",
-                                    vendorHistoryHref(sub.payeeName)
-                                  )
-                                  .class(
-                                    sx(pecuniaUiStyles.linkButton, styles.focus)
-                                  )
-                                  .children(
-                                    h.span
-                                      .class(sx(styles.accountName))
-                                      .children(display.name)
-                                  ),
-                                display.processorBadge === null
-                                  ? null
-                                  : h.span
-                                      .attr("title", "Payment processor")
-                                      .class(sx(pecuniaUiStyles.badge))
-                                      .children(display.processorBadge)
-                              ),
+                            h.div.class(sx(pecuniaUiStyles.actionRow)).children(
+                              h.a
+                                .attr("href", vendorHistoryHref(sub.payeeName))
+                                .class(
+                                  sx(pecuniaUiStyles.linkButton, styles.focus)
+                                )
+                                .children(
+                                  h.span
+                                    .class(sx(styles.accountName))
+                                    .children(display.name)
+                                ),
+                              display.processorBadge === null
+                                ? null
+                                : h.span
+                                    .attr("title", "Payment processor")
+                                    .class(sx(pecuniaUiStyles.badge))
+                                    .children(display.processorBadge)
+                            ),
                             h.span
                               .class(sx(pecuniaUiStyles.rowMeta))
                               .children(
