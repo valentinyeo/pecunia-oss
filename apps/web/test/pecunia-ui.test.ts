@@ -526,9 +526,12 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             .toHaveText("Moving Demo Coffee to Software…");
         }).pipe(
           Effect.provide(
-            ReassignVendorCategoryCommand.toLayer(() => Effect.never)
-          ),
-          Effect.provide(Layer.mergeAll(unansweredLayer, TestHost.layer()))
+            Layer.mergeAll(
+              unansweredLayer,
+              TestHost.layer(),
+              ReassignVendorCategoryCommand.toLayer(() => Effect.never)
+            )
+          )
         );
 
         const failingLayer = yield* acquireLivePecuniaLayer("/app/fixed-costs");
@@ -549,11 +552,14 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             );
         }).pipe(
           Effect.provide(
-            ReassignVendorCategoryCommand.toLayer(() =>
-              Effect.fail({ message: "Demo Bank is offline. Try again." })
+            Layer.mergeAll(
+              failingLayer,
+              TestHost.layer(),
+              ReassignVendorCategoryCommand.toLayer(() =>
+                Effect.fail({ message: "Demo Bank is offline. Try again." })
+              )
             )
-          ),
-          Effect.provide(Layer.mergeAll(failingLayer, TestHost.layer()))
+          )
         );
       })
   );
@@ -577,13 +583,14 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
+              layer,
+              TestHost.layer(),
               ReadSetupQuery.toLayer(() => Effect.never),
               ReadSavedProfileQuery.toLayer(() =>
                 Effect.succeed("0192f0c1-0001-702d-8484-48490b729601")
               )
             )
-          ),
-          Effect.provide(Layer.mergeAll(layer, TestHost.layer()))
+          )
         );
       })
   );
