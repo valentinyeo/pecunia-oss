@@ -49,7 +49,7 @@ const demoSqliteWithPersonalExpenseLayer = (): Layer.Layer<SqliteClient> =>
 
       yield* client
         .execute(
-          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', 'transaction-demo-personal-01', 'posted', 'out', 1765270800000, '2025-12-09', 3450, 'EUR', NULL, NULL, 3450, 'EUR', NULL, NULL, 'Demo Supermarket', '', 'Weekly groceries', '', NULL, ?, 'confirmed', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1765270800000, 1765270800000)",
+          "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', 'transaction-demo-personal-01', 'posted', 'out', 1762678800000, '2025-11-09', 3450, 'EUR', NULL, NULL, 3450, 'EUR', NULL, NULL, 'Demo Supermarket', '', 'Weekly groceries', '', NULL, ?, 'confirmed', NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, 1762678800000, 1762678800000)",
           [
             "0192f0c1-0095-7000-8000-000000000099",
             profileId,
@@ -882,7 +882,8 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             HtmlLocator.role("button", { name: "Time frame: All" })
           );
           yield* waitForIdle(() => play.root.pending());
-          yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
+          yield* play.expect(Locator.text("Demo Coffee")).toExist();
+          yield* play.expect(Locator.text("Demo Cloud Hosting")).toBeAbsent();
           yield* play.expect(Locator.text("Demo Rail")).toBeAbsent();
 
           yield* play.click(
@@ -1012,7 +1013,7 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
             HtmlLocator.role("button", { name: "Time frame: All" })
           );
           yield* waitForIdle(() => play.root.pending());
-          yield* play.expect(Locator.text("Demo Cloud Hosting")).toExist();
+          yield* play.expect(Locator.text("Demo Coffee")).toExist();
           yield* play.expect(Locator.text("Demo Supermarket")).toBeAbsent();
           yield* play
             .expect(HtmlLocator.role("button", { name: "All 1" }))
