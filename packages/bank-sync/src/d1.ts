@@ -104,6 +104,26 @@ const SinceDateRowSchema = Schema.Struct({
   since_date: Schema.NullOr(Schema.String),
 });
 
+const LegacyDateRowSchema = Schema.Struct({
+  max_legacy_date: Schema.NullOr(Schema.String),
+});
+
+const StoredLineRowSchema = Schema.Struct({
+  base_minor: Schema.Finite,
+  direction: Schema.String,
+  id: Schema.String,
+  rate: Schema.NullOr(Schema.Finite),
+  rate_as_of: Schema.NullOr(Schema.String),
+  source_currency: Schema.String,
+  source_minor: Schema.Finite,
+  status: Schema.String,
+  value_date: Schema.String,
+});
+
+type StoredLine = typeof StoredLineRowSchema.Type;
+
+type FreshLine = Omit<StoredLine, "id">;
+
 const WiseRatesSchema = Schema.Array(
   Schema.Struct({
     rate: Schema.Finite,
@@ -607,6 +627,131 @@ const directionOf = (
     ? "neutral"
     : activity.sourceAmount.direction;
 
+const wiseExternalIdOf = (activity: WiseNormalizedActivity): string =>
+  `wise-activity-${activity.id}`;
+
+const storedLineOf = (
+  profileId: string,
+  externalId: string
+): Effect.Effect<Option.Option<StoredLine>, StoreUnavailable, SqliteClient> =>
+  Effect.gen(function* readStoredLine() {
+    const [row] = yield* query(
+      "SELECT id, status, direction, value_date, source_minor, source_currency, base_minor, rate, rate_as_of FROM transactions WHERE profile_id = ? AND external_id = ? ORDER BY created_at, id LIMIT 1",
+      [profileId, externalId],
+      StoredLineRowSchema
+    );
+
+    return Option.fromNullishOr(row);
+  });
+
+const reverseOpenLine = (
+  existing: Option.Option<StoredLine>,
+  now: number
+): Effect.Effect<ActivityOutcome, StoreUnavailable, SqliteClient> =>
+  Effect.gen(function* reverseCancelledLine() {
+    if (Option.isSome(existing) && existing.value.status === "pending") {
+      yield* execute(
+        "UPDATE transactions SET status = 'reversed', updated_at = ? WHERE id = ?",
+        [now, existing.value.id]
+      );
+    }
+
+    return skippedOutcome;
+  });
+
+const freshLineOf = (
+  activity: WiseNormalizedActivity,
+  booking: Booking
+): FreshLine => ({
+  base_minor: booking.baseMinor,
+  direction: directionOf(activity),
+  rate: booking.rate,
+  rate_as_of: booking.rateAsOf,
+  source_currency: activity.sourceAmount.currency,
+  source_minor: activity.sourceAmount.minor,
+  status: activity.status,
+  value_date: activity.occurredOn,
+});
+
+const lineDiffers = (existing: StoredLine, fresh: FreshLine): boolean =>
+  existing.status !== fresh.status ||
+  existing.direction !== fresh.direction ||
+  existing.value_date !== fresh.value_date ||
+  existing.source_minor !== fresh.source_minor ||
+  existing.source_currency !== fresh.source_currency ||
+  existing.base_minor !== fresh.base_minor ||
+  existing.rate !== fresh.rate ||
+  existing.rate_as_of !== fresh.rate_as_of;
+
+const settlementMoved = (
+  existing: StoredLine,
+  fresh: FreshLine,
+  activity: WiseNormalizedActivity,
+  baseCurrency: string
+): boolean =>
+  existing.status === "pending" ||
+  existing.status !== fresh.status ||
+  existing.source_minor !== fresh.source_minor ||
+  existing.source_currency !== fresh.source_currency ||
+  (existing.base_minor !== fresh.base_minor &&
+    Option.isSome(settledBookingOf(activity, baseCurrency)));
+
+const refreshStoredLine = (
+  existing: StoredLine,
+  activity: WiseNormalizedActivity,
+  booking: Booking,
+  baseCurrency: string,
+  now: number
+): Effect.Effect<ActivityOutcome, StoreUnavailable, SqliteClient> =>
+  Effect.gen(function* refreshLine() {
+    const fresh = freshLineOf(activity, booking);
+
+    if (
+      lineDiffers(existing, fresh) &&
+      settlementMoved(existing, fresh, activity, baseCurrency)
+    ) {
+      yield* execute(
+        "UPDATE transactions SET status = ?, direction = ?, value_date = ?, source_minor = ?, source_currency = ?, base_minor = ?, rate = ?, rate_as_of = ?, updated_at = ? WHERE id = ?",
+        [
+          fresh.status,
+          fresh.direction,
+          fresh.value_date,
+          fresh.source_minor,
+          fresh.source_currency,
+          fresh.base_minor,
+          fresh.rate,
+          fresh.rate_as_of,
+          now,
+          existing.id,
+        ]
+      );
+    }
+
+    return "duplicate";
+  });
+
+const legacyCopyExists = (
+  profileId: string,
+  activity: WiseNormalizedActivity,
+  merchant: string
+): Effect.Effect<boolean, StoreUnavailable, SqliteClient> =>
+  Effect.gen(function* findLegacyCopy() {
+    const rows = yield* query(
+      "SELECT id FROM transactions WHERE profile_id = ? AND value_date = ? AND source_minor = ? AND source_currency = ? AND direction = ? AND lower(trim(raw_merchant)) = lower(trim(?)) AND external_id NOT LIKE 'wise-activity-%' LIMIT 1",
+      [
+        profileId,
+        activity.occurredOn,
+        activity.sourceAmount.minor,
+        activity.sourceAmount.currency,
+        directionOf(activity),
+        merchant,
+      ],
+      IdRowSchema
+    );
+
+    return rows.length > 0;
+  });
+
 const syncActivity = (
   wiseProfileId: number,
   stored: StoredProfile,
@@ -621,8 +766,12 @@ const syncActivity = (
   HttpClient.HttpClient | SqliteClient
 > =>
   Effect.gen(function* syncStoredActivity() {
+    const externalId = wiseExternalIdOf(activity);
+
+    const existing = yield* storedLineOf(stored.profileId, externalId);
+
     if (activity.status === "skipped") {
-      return skippedOutcome;
+      return yield* reverseOpenLine(existing, now);
     }
 
     const booking = yield* bookingOf(activity, stored.baseCurrency, rateFor);
@@ -631,8 +780,28 @@ const syncActivity = (
       return skippedOutcome;
     }
 
+    if (Option.isSome(existing)) {
+      return yield* refreshStoredLine(
+        existing.value,
+        activity,
+        booking.value,
+        stored.baseCurrency,
+        now
+      );
+    }
+
     const merchant =
       activity.merchant === "" ? activity.description : activity.merchant;
+
+    const legacyCopy = yield* legacyCopyExists(
+      stored.profileId,
+      activity,
+      merchant
+    );
+
+    if (legacyCopy) {
+      return "duplicate";
+    }
 
     const occurredAt = occurredAtOf(activity);
 
@@ -654,7 +823,7 @@ const syncActivity = (
         transactionId,
         stored.profileId,
         accountId,
-        `wise-activity-${activity.id}`,
+        externalId,
         activity.status,
         directionOf(activity),
         occurredAt,
@@ -893,9 +1062,25 @@ const syncWindowOf = (
 
     const sinceDate = row?.since_date ?? null;
 
-    return sinceDate === null
-      ? options
-      : { ...options, since: `${sinceDate}T00:00:00.000Z` };
+    if (sinceDate !== null) {
+      return { ...options, since: `${sinceDate}T00:00:00.000Z` };
+    }
+
+    const [legacy] = yield* query(
+      "SELECT MAX(value_date) AS max_legacy_date FROM transactions WHERE profile_id = ? AND external_id NOT LIKE 'wise-activity-%'",
+      [profileId],
+      LegacyDateRowSchema
+    );
+
+    const legacyDate = legacy?.max_legacy_date ?? null;
+
+    if (legacyDate !== null) {
+      return yield* new StoreUnavailable({
+        reason: `Wise sync refused: profile ${profileId} has legacy transactions but no sync_start_date is configured on any Wise account. A full Wise backfill would count that history twice. Fix: set \`provider_accounts.sync_start_date\` on the profile's Wise accounts.`,
+      });
+    }
+
+    return options;
   });
 
 const PENDING_LINE_LIMIT = 500;

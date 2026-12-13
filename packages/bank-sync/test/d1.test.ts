@@ -7,6 +7,7 @@ import { TestClock } from "effect/testing";
 
 import { syncWiseToD1 } from "../src/d1.js";
 import type { WiseD1SyncOptions } from "../src/d1.js";
+import { StoreUnavailable } from "../src/store-unavailable.js";
 import type { WiseRawActivity } from "../src/wise-live.js";
 
 const options: WiseD1SyncOptions = {
@@ -402,6 +403,66 @@ const ratesOf = Effect.gen(function* readRates() {
     [],
     RateRowSchema
   );
+});
+
+const LifecycleRowSchema = Schema.Struct({
+  base_minor: Schema.Int,
+  categorization: Schema.String,
+  category_id: Schema.NullOr(Schema.String),
+  external_id: Schema.String,
+  id: Schema.String,
+  note: Schema.String,
+  source_minor: Schema.Int,
+  status: Schema.String,
+});
+
+const lifecycleOf = Effect.gen(function* readLifecycle() {
+  const client = yield* SqliteClient;
+
+  return yield* client.query(
+    "SELECT id, external_id, status, source_minor, base_minor, note, category_id, categorization FROM transactions ORDER BY external_id",
+    [],
+    LifecycleRowSchema
+  );
+});
+
+const WiseAccountRowSchema = Schema.Struct({
+  id: Schema.String,
+  profile_id: Schema.String,
+});
+
+const legacyLineId = "0192f0c1-0a00-7000-8000-000000000010";
+
+const seedLegacyLine = (rawMerchant: string) =>
+  Effect.gen(function* insertLegacyLine() {
+    const client = yield* SqliteClient;
+
+    const [account] = yield* client.query(
+      "SELECT id, profile_id FROM provider_accounts WHERE provider_id = 'wise' ORDER BY external_id LIMIT 1",
+      [],
+      WiseAccountRowSchema
+    );
+
+    expect(account).toBeDefined();
+
+    yield* client.execute(
+      "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, base_minor, base_currency, raw_merchant, created_at, updated_at) VALUES (?, ?, ?, 'legacy-demo-grocer', 'posted', 'out', 0, '2026-11-03', 4210, 'EUR', 4210, 'EUR', ?, 0, 0)",
+      [legacyLineId, account?.profile_id ?? "", account?.id ?? "", rawMerchant]
+    );
+  });
+
+const LineIdRowSchema = Schema.Struct({ external_id: Schema.String });
+
+const externalIdsOf = Effect.gen(function* readExternalIds() {
+  const client = yield* SqliteClient;
+
+  const rows = yield* client.query(
+    "SELECT external_id FROM transactions ORDER BY external_id",
+    [],
+    LineIdRowSchema
+  );
+
+  return rows.map((row) => row.external_id);
 });
 
 describe("@pecunia/bank-sync/d1", () => {
@@ -1295,6 +1356,203 @@ describe("@pecunia/bank-sync/d1", () => {
             },
             { ...untouched, external_id: "wise-activity-p-kiosk" },
           ]);
+        })
+      )
+  );
+
+  it.effect(
+    "settles a pending Wise payment on its own row at the final amount, keeps the owner's note and category, and reverses a pending payment Wise cancels",
+    () =>
+      withD1(
+        Effect.gen(function* pendingLifecycle() {
+          const accounts = [
+            balance(11, "EUR", null),
+            balance(12, "GBP", "Travel"),
+          ];
+
+          const held = activity({
+            id: "p-hold",
+            primaryAmount: "12.00 GBP",
+            secondaryAmount: "14.00 EUR",
+            status: "IN_PROGRESS",
+            title: "Demo Cafe",
+          });
+
+          const settled = activity({
+            createdOn: "2026-11-03T18:40:00Z",
+            id: "p-hold",
+            primaryAmount: "12.40 GBP",
+            secondaryAmount: "14.52 EUR",
+            status: "COMPLETED",
+            title: "Demo Cafe",
+          });
+
+          const first = yield* syncAgainst(personalWise(accounts, [held]));
+
+          expect(first.totalInserted).toBe(1);
+
+          const [opened] = yield* lifecycleOf;
+
+          expect(opened).toMatchObject({
+            base_minor: 1400,
+            external_id: "wise-activity-p-hold",
+            source_minor: 1200,
+            status: "pending",
+          });
+
+          const client = yield* SqliteClient;
+
+          const [profile] = yield* client.query(
+            "SELECT id FROM profiles",
+            [],
+            ProfileIdRowSchema
+          );
+
+          const profileId = profile?.id ?? "";
+
+          yield* client.batch([
+            {
+              params: [groceriesId, profileId],
+              sql: "INSERT INTO categories (id, profile_id, name, parent_id, color, spending_type, created_at, archived_at) VALUES (?, ?, 'Groceries', NULL, 'ink', 'personal', 0, NULL)",
+            },
+            {
+              params: [groceriesId, opened?.id ?? ""],
+              sql: "UPDATE transactions SET note = 'Team lunch', category_id = ?, categorization = 'confirmed' WHERE id = ?",
+            },
+          ]);
+
+          yield* TestClock.adjust("1 minute");
+
+          const second = yield* syncAgainst(personalWise(accounts, [settled]));
+
+          expect(second.totalInserted).toBe(0);
+          expect(second.totalDuplicates).toBe(1);
+
+          expect(yield* lifecycleOf).toEqual([
+            {
+              base_minor: 1452,
+              categorization: "confirmed",
+              category_id: groceriesId,
+              external_id: "wise-activity-p-hold",
+              id: opened?.id,
+              note: "Team lunch",
+              source_minor: 1240,
+              status: "posted",
+            },
+          ]);
+
+          const kiosk = {
+            id: "p-kiosk-hold",
+            primaryAmount: "7.00 EUR",
+            title: "Demo Kiosk",
+          };
+
+          yield* TestClock.adjust("1 minute");
+
+          const third = yield* syncAgainst(
+            personalWise(accounts, [
+              settled,
+              activity({ ...kiosk, status: "IN_PROGRESS" }),
+            ])
+          );
+
+          expect(third.totalInserted).toBe(1);
+
+          yield* TestClock.adjust("1 minute");
+
+          const fourth = yield* syncAgainst(
+            personalWise(accounts, [
+              settled,
+              activity({ ...kiosk, status: "CANCELLED" }),
+            ])
+          );
+
+          expect(fourth.totalInserted).toBe(0);
+          expect(fourth.totalSkipped).toBe(1);
+
+          const statuses = (yield* lifecycleOf).map((row) => [
+            row.external_id,
+            row.status,
+          ]);
+
+          expect(statuses).toEqual([
+            ["wise-activity-p-hold", "posted"],
+            ["wise-activity-p-kiosk-hold", "reversed"],
+          ]);
+        })
+      )
+  );
+
+  it.effect(
+    "refuses a full Wise backfill over a profile that already holds imported lines when no Wise account has a sync start date",
+    () =>
+      withD1(
+        Effect.gen(function* legacyWithoutStartDate() {
+          const routes = personalWise(
+            [balance(11, "EUR", null)],
+            [
+              activity({
+                id: "p-grocer",
+                primaryAmount: "42.10 EUR",
+                title: "Demo Grocer",
+              }),
+            ]
+          );
+
+          yield* syncAgainst(personalWise([balance(11, "EUR", null)], []));
+
+          yield* seedLegacyLine("Demo Grocer");
+
+          const refused = yield* Effect.flip(syncAgainst(routes));
+
+          expect(refused).toBeInstanceOf(StoreUnavailable);
+          expect(refused.reason).toContain("sync_start_date");
+          expect(yield* externalIdsOf).toEqual(["legacy-demo-grocer"]);
+        })
+      )
+  );
+
+  it.effect(
+    "skips a Wise payment an earlier import already stored for the same day, amount, direction and merchant, and still stores the rest",
+    () =>
+      withD1(
+        Effect.gen(function* legacyOverlap() {
+          yield* syncAgainst(personalWise([balance(11, "EUR", null)], []));
+
+          const client = yield* SqliteClient;
+
+          yield* client.execute(
+            "UPDATE provider_accounts SET sync_start_date = ? WHERE provider_id = 'wise'",
+            ["2026-11-01"]
+          );
+
+          yield* seedLegacyLine(" demo GROCER ");
+
+          const synced = yield* syncAgainst(
+            personalWise(
+              [balance(11, "EUR", null)],
+              [
+                activity({
+                  id: "p-grocer",
+                  primaryAmount: "42.10 EUR",
+                  title: "Demo Grocer",
+                }),
+                activity({
+                  id: "p-kiosk",
+                  primaryAmount: "3.00 EUR",
+                  title: "Demo Kiosk",
+                }),
+              ]
+            )
+          );
+
+          expect(synced.totalInserted).toBe(1);
+          expect(synced.totalDuplicates).toBe(1);
+          expect(yield* externalIdsOf).toEqual([
+            "legacy-demo-grocer",
+            "wise-activity-p-kiosk",
+          ]);
+          expect(yield* ledgerOf).toEqual([{ row_count: 2, total: 4510 }]);
         })
       )
   );
