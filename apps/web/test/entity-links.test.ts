@@ -11,6 +11,12 @@ import {
 } from "../src/features/pecunia-ui/entity-links.js";
 import { fixedCostsStateFromUrl } from "../src/features/pecunia-ui/fixed-costs.js";
 
+const wellFormedText = Arbitrary.schema(
+  Schema.NonEmptyString.check(
+    Schema.makeFilter((text) => !/\p{Cs}/u.test(text))
+  )
+);
+
 const linkOf = (href: string) => {
   const url = new URL(href, "https://demo.test");
 
@@ -21,8 +27,8 @@ describe("entity links", () => {
   it.prop(
     "a vendor link opens that vendor's all-time history on All expenses",
     {
-      lineId: Arbitrary.schema(Schema.NonEmptyString),
-      vendor: Arbitrary.schema(Schema.NonEmptyString),
+      lineId: wellFormedText,
+      vendor: wellFormedText,
     },
     ({ lineId, vendor }) => {
       const { params, path } = linkOf(
@@ -53,8 +59,8 @@ describe("entity links", () => {
   it.prop(
     "a category link opens Spending filtered to that category",
     {
-      categoryId: Arbitrary.schema(Schema.NonEmptyString),
-      name: Arbitrary.schema(Schema.NonEmptyString),
+      categoryId: wellFormedText,
+      name: wellFormedText,
     },
     ({ categoryId, name }) => {
       const { params, path } = linkOf(
@@ -70,7 +76,7 @@ describe("entity links", () => {
 
   it.prop(
     "only outgoing payments open vendor history, because it lists spend only",
-    { name: Arbitrary.schema(Schema.NonEmptyString) },
+    { name: wellFormedText },
     ({ name }) => {
       const out = linkOf(counterpartyHref(name, "out", { profile: null }));
       const incoming = linkOf(counterpartyHref(name, "in", { profile: null }));

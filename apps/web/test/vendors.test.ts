@@ -25,7 +25,9 @@ const UrlStateSchema = Schema.Struct({
   dir: SortDirSchema,
   preset: TimeframeSchema,
   scope: VendorScopeSchema,
-  search: Schema.String,
+  search: Schema.String.check(
+    Schema.makeFilter((text) => !/\p{Cs}/u.test(text))
+  ),
   sort: VendorSortSchema,
 });
 

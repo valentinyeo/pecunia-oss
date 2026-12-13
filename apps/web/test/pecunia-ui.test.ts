@@ -16,6 +16,7 @@ import {
 import { SetupSchema } from "@pecunia/settings/contracts";
 import { Effect, Layer, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
+import { TestClock } from "effect/testing";
 
 import { PecuniaApi } from "../src/client/pecunia-ui/api.js";
 import {
@@ -773,6 +774,7 @@ describe("@effect/ui PecuniaApp wired to live RPC and migrated D1 SQLite", () =>
           yield* play.click(
             HtmlLocator.role("button", { name: "Time frame: All" })
           );
+          yield* TestClock.adjust("150 millis");
           yield* waitForIdle(() => play.root.pending());
           yield* play.expect(Locator.text("Demo Rail")).toExist();
 
