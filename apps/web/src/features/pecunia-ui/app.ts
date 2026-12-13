@@ -5,12 +5,11 @@ import { Effect, Option, Predicate, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
-  CountInvoiceCoverageQuery,
+  CountTaxYearInvoiceCoverageQuery,
   ReadSavedProfileQuery,
   ReadSetupQuery,
   ReadSidebarCollapsedQuery,
   ReadStudioQuery,
-  ReadTodayQuery,
   readStoredProfileId,
   SaveActiveProfileCommand,
   SaveSidebarCollapsedCommand,
@@ -200,27 +199,9 @@ const renderProfilePicker = (
         )
     : h.p.class(sx(shell.profileText)).children(routeTitle(route));
 
-const ukTaxYearStartMonthOf = (today: string): string => {
-  const year = Number(today.slice(0, 4));
-  const month = Number(today.slice(5, 7));
-
-  return month < 4 ? `${year - 1}-04` : `${year}-04`;
-};
-
 const missingInvoicesOf = (
-  months: readonly { readonly missing: number; readonly month: string }[],
-  fromMonth: string | null
-): number => {
-  let total = 0;
-
-  for (const entry of months) {
-    if (fromMonth === null || entry.month >= fromMonth) {
-      total += entry.missing;
-    }
-  }
-
-  return total;
-};
+  months: readonly { readonly missing: number }[]
+): number => months.reduce((total, entry) => total + entry.missing, 0);
 
 const navBadgeOf = (
   route: PecuniaRouteValue,
@@ -257,7 +238,7 @@ const SidebarNav = Html.component({
         props.activeProfileId.length === 0 || props.hideMissingInvoices
           ? undefined
           : { profileId: props.activeProfileId },
-      query: CountInvoiceCoverageQuery,
+      query: CountTaxYearInvoiceCoverageQuery,
     },
     studio: {
       args: ({ props }) =>
@@ -265,10 +246,6 @@ const SidebarNav = Html.component({
           ? undefined
           : { profileId: props.activeProfileId },
       query: ReadStudioQuery,
-    },
-    today: {
-      args: () => ({}),
-      query: ReadTodayQuery,
     },
   },
 }).make({
@@ -282,13 +259,9 @@ const SidebarNav = Html.component({
       ? h.queries.studio.value.inbox.length
       : 0;
 
-    const fromMonth = AsyncResult.isSuccess(h.queries.today)
-      ? ukTaxYearStartMonthOf(h.queries.today.value)
-      : null;
-
     const missingInvoices =
       !h.props.hideMissingInvoices && AsyncResult.isSuccess(h.queries.coverage)
-        ? missingInvoicesOf(h.queries.coverage.value.months, fromMonth)
+        ? missingInvoicesOf(h.queries.coverage.value.months)
         : 0;
 
     return h.nav

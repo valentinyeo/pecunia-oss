@@ -1,3 +1,4 @@
+import { effectiveSpendingTypeSql } from "@pecunia/database/invoiceability";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
 import type { SqliteClientError } from "@pecunia/database/sqlite-client";
 import { Clock, Effect, Layer, Match, Option, Schema } from "effect";
@@ -171,8 +172,7 @@ const SourceIdRowSchema = Schema.Struct({
 
 const BlocklistJsonSchema = Schema.fromJsonString(BlocklistSchema);
 
-const SELECT_PAYMENT_COLUMNS =
-  "t.id, t.profile_id, t.direction, t.value_date, t.source_minor, t.source_currency, t.raw_merchant, t.raw_description, t.raw_reference, t.payee_id, p.name AS payee_name, COALESCE(t.spending_override, c.spending_type) AS category_spending_type, t.classification AS tx_classification, nh.blocker_kind AS needs_human_blocker_kind, nh.action_note AS needs_human_action_note, nh.portal_url AS needs_human_portal_url, nh.flagged_at AS needs_human_flagged_at";
+const SELECT_PAYMENT_COLUMNS = `t.id, t.profile_id, t.direction, t.value_date, t.source_minor, t.source_currency, t.raw_merchant, t.raw_description, t.raw_reference, t.payee_id, p.name AS payee_name, CASE WHEN ${effectiveSpendingTypeSql("t")} = 'personal' THEN 'personal' ELSE COALESCE(t.spending_override, c.spending_type) END AS category_spending_type, t.classification AS tx_classification, nh.blocker_kind AS needs_human_blocker_kind, nh.action_note AS needs_human_action_note, nh.portal_url AS needs_human_portal_url, nh.flagged_at AS needs_human_flagged_at`;
 
 const PAYMENT_JOINS =
   "LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id LEFT JOIN payees p ON p.id = t.payee_id AND p.profile_id = t.profile_id LEFT JOIN invoice_needs_human nh ON nh.transaction_id = t.id AND nh.profile_id = t.profile_id";
@@ -233,12 +233,7 @@ const merchantOf = (row: TransactionRow): string => {
 };
 
 const spendingTypeOf = (row: TransactionRow): Option.Option<SpendingType> => {
-  if (
-    row.tx_classification === "self_transfer" ||
-    row.tx_classification === "internal_transfer" ||
-    row.tx_classification === "excluded" ||
-    row.tx_classification === "tax_payment"
-  ) {
+  if (row.tx_classification !== "none") {
     return Option.some("transfer");
   }
 
@@ -605,7 +600,7 @@ export const d1InvoiceStoreLayer = Layer.effect(
     ) {
       const rows = yield* client
         .query(
-          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t ${PAYMENT_JOINS} WHERE t.profile_id = ? AND t.status != 'reversed' AND (t.direction != 'out' OR t.source_minor > 0 OR EXISTS (SELECT 1 FROM invoice_documents d WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id)) ORDER BY t.value_date DESC, t.id ASC`,
+          `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t ${PAYMENT_JOINS} WHERE t.profile_id = ? AND t.status = 'posted' AND (t.direction != 'out' OR t.source_minor > 0 OR EXISTS (SELECT 1 FROM invoice_documents d WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id)) ORDER BY t.value_date DESC, t.id ASC`,
           [profileId],
           TransactionRowSchema
         )

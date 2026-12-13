@@ -2412,6 +2412,57 @@ it.effect.each([
   })
 );
 
+it.effect("rejects a tax entity outside company, sole trader or personal", () =>
+  Effect.gen(function* rejectUnknownTaxEntity() {
+    const database = yield* migratedBook;
+
+    const message = rejectedMessage(() => {
+      runStep(
+        database,
+        insertStep("profiles", {
+          base_currency: "GBP",
+          created_at: 1_767_225_600_000,
+          id: "profile-tax-entity-partnership",
+          kind: "business",
+          name: "Example Partnership",
+          tax_entity: "partnership",
+        })
+      );
+    });
+
+    expect(message).toContain("profiles_tax_entity_check");
+  })
+);
+
+it.effect.each([
+  { name: "company", value: "company" },
+  { name: "sole_trader", value: "sole_trader" },
+  { name: "personal", value: "personal" },
+  { name: "absent", value: null },
+])("stores tax entity $name", ({ name, value }) =>
+  Effect.gen(function* storeTaxEntity() {
+    const database = yield* migratedBook;
+
+    runStep(
+      database,
+      insertStep("profiles", {
+        base_currency: "GBP",
+        created_at: 1_767_225_600_000,
+        id: `profile-tax-entity-${name}`,
+        kind: "business",
+        name: `Example Tax Entity ${name}`,
+        tax_entity: value,
+      })
+    );
+
+    const [stored] = database.exec(
+      `SELECT tax_entity FROM profiles WHERE id = 'profile-tax-entity-${name}'`
+    );
+
+    expect(stored?.values).toEqual([[value]]);
+  })
+);
+
 it.effect("rejects a needs-human blocker outside the contract", () =>
   Effect.gen(function* rejectUnknownBlockerKind() {
     const database = yield* migratedBook;

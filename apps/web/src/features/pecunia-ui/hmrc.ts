@@ -1,8 +1,10 @@
 export type HmrcAllowability =
   | "Allowable"
   | "Capital / CGT"
+  | "Capital allowance"
   | "Disallowable"
   | "Mixed"
+  | "Not an expense"
   | "Not taxable"
   | "Personal / Drawings";
 
@@ -18,9 +20,12 @@ export interface HmrcInput {
   readonly spendingType?: string | null;
 }
 
+export type HmrcProfileKind = "company" | "personal" | "sole_trader";
+
 export interface HmrcProfile {
   readonly kind: string;
   readonly name: string;
+  readonly taxEntity?: HmrcProfileKind | null | undefined;
 }
 
 type TaxEntity = "company" | "personal" | "soleTrader";
@@ -36,14 +41,21 @@ interface AllowableGroup extends EntityBoxes {
 
 const COMPANY_KIND = /^(?:company|limited|ltd|uk[ _-]?limited)$/iu;
 
-const COMPANY_NAME = /\b(?:ltd|limited|plc)\b/iu;
-
 const UNCATEGORISED = /^uncategori[sz]ed$/iu;
 
 const CAPITAL = /\b(?:invest|saving|pension|equit|loan)/iu;
 
 const NOT_TAXABLE =
-  /\b(?:transfers?|fraud|fraudulent|disputed?|disputes|tax|taxes|hmrc)\b/iu;
+  /\b(?:tax payments?|hmrc|vat payments?|corporation tax|income tax|self assessment|transfers?|fraud|fraudulent|disputed?|disputes)\b/iu;
+
+const TAX_ONLY = /^(?:tax(?:es)?|vat)$/iu;
+
+const NOT_AN_EXPENSE =
+  /\b(?:drawings?|owner'?s? draws?|dividends?|loan repayments?|director'?s? loans?)\b/iu;
+
+const PENSION = /\bpensions?\b/iu;
+
+const CAPITAL_ALLOWANCE = /\b(?:hardware|computers?|laptops?)\b/iu;
 
 const MIXED =
   /\b(?:rent|utility|utilities|council|phones?|telephone|internet|home)\b/iu;
@@ -54,8 +66,7 @@ const DISALLOWABLE =
 const allowableGroups: readonly AllowableGroup[] = [
   {
     company: "CT600 · Software & office",
-    pattern:
-      /\b(?:software|saas|ai|cloud|hosting|subscriptions?|office|hardware)\b/iu,
+    pattern: /\b(?:software|saas|ai|cloud|hosting|subscriptions?|office)\b/iu,
     soleTrader: "SA103 Box 23 · Office & software",
   },
   {
@@ -76,7 +87,7 @@ const allowableGroups: readonly AllowableGroup[] = [
   {
     company: "CT600 · Professional fees",
     pattern:
-      /\b(?:accountan\w*|legal|bookkeeping|professional|bank (?:fees?|charges))\b/iu,
+      /\b(?:accountan\w*|accounting|legal|bookkeeping|professional|bank (?:fees?|charges))\b/iu,
     soleTrader: "SA103 Box 28 · Professional & bank fees",
   },
   {
@@ -143,16 +154,48 @@ const disallowableOf = (entity: TaxEntity): HmrcClassification =>
         note: "Client entertaining and penalties are not allowable for Income Tax.",
       };
 
-export const hmrcProfileKindOf = (profile?: HmrcProfile): string | null => {
+const notAnExpenseOf = (entity: TaxEntity): HmrcClassification => ({
+  allowability: "Not an expense",
+  box:
+    entity === "company"
+      ? "CT600 · Balance sheet, not P&L"
+      : "SA103 · Drawings, not an expense",
+  note: "Drawings, dividends and loan repayments move money out of the business; they never reduce taxable profit.",
+});
+
+const pensionOf = (entity: TaxEntity): HmrcClassification =>
+  entity === "company"
+    ? {
+        allowability: "Allowable",
+        box: "CT600 · Employer pension contributions",
+        note: "Employer contributions paid by the company are deductible when paid.",
+      }
+    : {
+        allowability: "Not an expense",
+        box: "SA100 · Pension relief, not SA103",
+        note: "A sole trader's own pension contributions get relief on the tax return, not as a business expense.",
+      };
+
+const capitalAllowanceOf = (entity: TaxEntity): HmrcClassification => ({
+  allowability: "Capital allowance",
+  box:
+    entity === "company"
+      ? "CT600 · Capital allowances (AIA)"
+      : "SA103 · Capital allowances (AIA)",
+  note: "Equipment kept and used in the business; claim it through the Annual Investment Allowance.",
+});
+
+export const hmrcProfileKindOf = (
+  profile?: HmrcProfile
+): HmrcProfileKind | null => {
   if (profile === undefined) {
     return null;
   }
 
-  if (profile.kind === "personal") {
-    return "personal";
-  }
-
-  return COMPANY_NAME.test(profile.name) ? "company" : "sole_trader";
+  return (
+    profile.taxEntity ??
+    (profile.kind === "personal" ? "personal" : "sole_trader")
+  );
 };
 
 export const hmrcClassificationOf = (input: HmrcInput): HmrcClassification => {
@@ -171,12 +214,20 @@ export const hmrcClassificationOf = (input: HmrcInput): HmrcClassification => {
     };
   }
 
-  if (NOT_TAXABLE.test(name)) {
+  if (NOT_TAXABLE.test(name) || TAX_ONLY.test(name)) {
     return {
       allowability: "Not taxable",
       box: "Excluded",
       note: "Internal transfer, tax settlement, or disputed charge; excluded from expenses.",
     };
+  }
+
+  if (NOT_AN_EXPENSE.test(name)) {
+    return notAnExpenseOf(entity);
+  }
+
+  if (PENSION.test(name)) {
+    return pensionOf(entity);
   }
 
   if (input.spendingType === "mixed" || MIXED.test(name)) {
@@ -185,6 +236,10 @@ export const hmrcClassificationOf = (input: HmrcInput): HmrcClassification => {
 
   if (DISALLOWABLE.test(name)) {
     return disallowableOf(entity);
+  }
+
+  if (CAPITAL_ALLOWANCE.test(name)) {
+    return capitalAllowanceOf(entity);
   }
 
   const group = allowableGroups.find((candidate) =>

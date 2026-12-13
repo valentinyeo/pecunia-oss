@@ -154,16 +154,174 @@ describe("hmrcClassificationOf", () => {
 });
 
 describe("hmrcProfileKindOf", () => {
-  it("reads a business profile named as a limited company as a company and any other business as a sole trader", () => {
-    expect(hmrcProfileKindOf({ kind: "business", name: "Example Ltd" })).toBe(
-      "company"
-    );
-    expect(
-      hmrcProfileKindOf({ kind: "business", name: "Example Studio" })
-    ).toBe("sole_trader");
-    expect(hmrcProfileKindOf({ kind: "personal", name: "Household" })).toBe(
-      "personal"
-    );
+  it.each([
+    {
+      expected: "company",
+      profile: {
+        kind: "business",
+        name: "Example Studio",
+        taxEntity: "company",
+      },
+    },
+    {
+      expected: "sole_trader",
+      profile: {
+        kind: "business",
+        name: "Example Ltd",
+        taxEntity: "sole_trader",
+      },
+    },
+    {
+      expected: "personal",
+      profile: {
+        kind: "business",
+        name: "Example Ltd",
+        taxEntity: "personal",
+      },
+    },
+    {
+      expected: "sole_trader",
+      profile: {
+        kind: "business",
+        name: "Example Ltd",
+        taxEntity: null,
+      },
+    },
+    {
+      expected: "sole_trader",
+      profile: {
+        kind: "business",
+        name: "Example Studio",
+      },
+    },
+    {
+      expected: "personal",
+      profile: {
+        kind: "personal",
+        name: "Household",
+      },
+    },
+  ] as const)(
+    "reads the stored tax entity before the profile kind, never the name: $profile.name ($profile.kind, $profile.taxEntity) is $expected",
+    ({ expected, profile }) => {
+      expect(hmrcProfileKindOf(profile)).toBe(expected);
+    }
+  );
+
+  it("names no tax entity while the profile is still loading", () => {
     expect(hmrcProfileKindOf()).toBeNull();
   });
+
+  it("files a company without Ltd in its name under CT600 once its tax entity says company", () => {
+    const profileKind = hmrcProfileKindOf({
+      kind: "business",
+      name: "Example Studio",
+      taxEntity: "company",
+    });
+
+    expect(boxOf("Software", profileKind)).toBe("CT600 · Software & office");
+  });
+});
+
+describe("hmrcClassificationOf rule order", () => {
+  it.each([
+    {
+      box: "CT600 · Professional fees",
+      category: "Accountancy & Tax",
+      profileKind: "company",
+    },
+    {
+      box: "SA103 Box 28 · Professional & bank fees",
+      category: "Accountancy & Tax",
+      profileKind: "sole_trader",
+    },
+    {
+      box: "SA103 Box 28 · Professional & bank fees",
+      category: "Accounting & Tax",
+      profileKind: "sole_trader",
+    },
+    { box: "Excluded", category: "Tax", profileKind: "company" },
+    { box: "Excluded", category: "Corporation tax", profileKind: "company" },
+    {
+      box: "Excluded",
+      category: "Self assessment",
+      profileKind: "sole_trader",
+    },
+    { box: "Excluded", category: "VAT payments", profileKind: "company" },
+    { box: "Excluded", category: "Internal transfer", profileKind: "company" },
+  ] as const)(
+    "treats $category on a $profileKind as $box, so only real tax remittances are excluded",
+    ({ box, category, profileKind }) => {
+      expect(boxOf(category, profileKind)).toBe(box);
+    }
+  );
+
+  it.each([
+    { category: "Drawings", profileKind: "sole_trader" },
+    { category: "Owner draw", profileKind: "sole_trader" },
+    { category: "Dividends", profileKind: "company" },
+    { category: "Dividend", profileKind: "sole_trader" },
+    { category: "Loan repayment", profileKind: "company" },
+    { category: "Director loan", profileKind: "company" },
+    { category: "Pension", profileKind: "sole_trader" },
+  ] as const)(
+    "never claims $category on a $profileKind as a business expense",
+    ({ category, profileKind }) => {
+      const hmrc = hmrcClassificationOf({
+        categoryName: category,
+        profileKind,
+        spendingType: "business",
+      });
+
+      expect(hmrc.allowability).toBe("Not an expense");
+      expect(hmrc.box).not.toContain("Other allowable");
+      expect(hmrc.box).not.toContain("Allowable expense");
+    }
+  );
+
+  it("files a company's pension contributions as an employer cost, not as other allowable spend", () => {
+    expect(boxOf("Pension", "company")).toBe(
+      "CT600 · Employer pension contributions"
+    );
+  });
+
+  it.each([
+    {
+      box: "CT600 · Capital allowances (AIA)",
+      category: "Hardware",
+      profileKind: "company",
+    },
+    {
+      box: "SA103 · Capital allowances (AIA)",
+      category: "Hardware",
+      profileKind: "sole_trader",
+    },
+    {
+      box: "SA103 · Capital allowances (AIA)",
+      category: "Laptop",
+      profileKind: "sole_trader",
+    },
+    {
+      box: "CT600 · Capital allowances (AIA)",
+      category: "Computer equipment",
+      profileKind: "company",
+    },
+    {
+      box: "CT600 · Capital allowances (AIA)",
+      category: "Office hardware",
+      profileKind: "company",
+    },
+  ] as const)(
+    "claims $category on a $profileKind through capital allowances, not as office running costs",
+    ({ box, category, profileKind }) => {
+      const hmrc = hmrcClassificationOf({
+        categoryName: category,
+        profileKind,
+        spendingType: "business",
+      });
+
+      expect(hmrc.allowability).toBe("Capital allowance");
+      expect(hmrc.box).toBe(box);
+    }
+  );
 });

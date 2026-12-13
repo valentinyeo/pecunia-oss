@@ -36,6 +36,7 @@ import {
   TransactionIdSchema,
 } from "../src/model.js";
 import { InvoiceService } from "../src/service.js";
+import { missingCountOf } from "../src/status.js";
 
 const demoD1Layer = () =>
   Layer.mergeAll(
@@ -53,8 +54,8 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
           profileId: demoProfileId,
         });
 
-        expect(status.rows).toHaveLength(8);
-        expect(status.missingCount).toBe(6);
+        expect(status.rows).toHaveLength(7);
+        expect(status.missingCount).toBe(3);
 
         const february = yield* Schema.decodeEffect(MonthSchema)("2025-02");
 
@@ -340,7 +341,7 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
           profileId: demoProfileId,
         });
 
-        expect(status.rows).toHaveLength(8);
+        expect(status.rows).toHaveLength(7);
       }).pipe(Effect.provide(demoD1Layer()))
   );
 
@@ -429,7 +430,131 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
         expect(
           status.rows.some((row) => row.transactionId === attachedZeroTxId)
         ).toBe(true);
-        expect(status.missingCount).toBe(6);
+        expect(status.missingCount).toBe(3);
+      }).pipe(Effect.provide(demoD1Layer()))
+  );
+
+  it.effect(
+    "counts the UK tax year's missing invoices from 6 April, leaves out transfers, private, pending and earlier payments, and agrees with the status list",
+    () =>
+      Effect.gen(function* testTaxYearMissingInvoices() {
+        const client = yield* SqliteClient;
+        const softwareCategoryId = "0192f0c1-000d-75e9-8fd7-fd7e43c901ee";
+        const selfTransferTxId = "0192f0c1-00a0-7000-8000-000000000001";
+        const privateTxId = "0192f0c1-00a0-7000-8000-000000000002";
+        const pendingTxId = "0192f0c1-00a0-7000-8000-000000000003";
+        const earlyAprilTxId = "0192f0c1-00a0-7000-8000-000000000004";
+        const businessTxId = "0192f0c1-00a0-7000-8000-000000000005";
+
+        const insertPayment = (payment: {
+          readonly classification: string;
+          readonly counterpartProfileId: string | null;
+          readonly id: string;
+          readonly ruleId: string | null;
+          readonly spendingOverride: string | null;
+          readonly status: string;
+          readonly valueDate: string;
+        }) =>
+          client.execute(
+            "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at, spending_override) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', ?, ?, 'out', 1749600000000, ?, 2500, 'EUR', NULL, NULL, 2500, 'EUR', NULL, NULL, 'Demo Software', '', 'Demo software seat', '', NULL, ?, 'confirmed', NULL, NULL, NULL, ?, ?, NULL, ?, NULL, 1749600000000, 1749600000000, ?)",
+            [
+              payment.id,
+              demoProfileId,
+              `external-${payment.id}`,
+              payment.status,
+              payment.valueDate,
+              softwareCategoryId,
+              payment.classification,
+              payment.ruleId,
+              payment.counterpartProfileId,
+              payment.spendingOverride,
+            ]
+          );
+
+        const plainPayment = {
+          classification: "none",
+          counterpartProfileId: null,
+          ruleId: null,
+          spendingOverride: null,
+          status: "posted",
+        };
+
+        yield* insertPayment({
+          classification: "self_transfer",
+          counterpartProfileId: "0192f0c1-0002-7f50-85ff-5ffb4c3ef459",
+          id: selfTransferTxId,
+          ruleId: "0192f0c1-0016-7311-8199-19910f9eacd3",
+          spendingOverride: null,
+          status: "posted",
+          valueDate: "2025-06-10",
+        });
+
+        yield* insertPayment({
+          ...plainPayment,
+          id: privateTxId,
+          spendingOverride: "personal",
+          valueDate: "2025-06-11",
+        });
+
+        yield* insertPayment({
+          ...plainPayment,
+          id: pendingTxId,
+          status: "pending",
+          valueDate: "2025-06-12",
+        });
+
+        yield* insertPayment({
+          ...plainPayment,
+          id: earlyAprilTxId,
+          valueDate: "2025-04-03",
+        });
+
+        yield* insertPayment({
+          ...plainPayment,
+          id: businessTxId,
+          valueDate: "2025-06-13",
+        });
+
+        const fromDate =
+          yield* Schema.decodeEffect(DateOnlySchema)("2025-04-06");
+
+        const taxYear = yield* countInvoiceCoverage.handler({
+          fromDate,
+          profileId: demoProfileId,
+        });
+
+        const allTime = yield* countInvoiceCoverage.handler({
+          profileId: demoProfileId,
+        });
+
+        const status = yield* listInvoiceStatus.handler({
+          month: Option.none(),
+          profileId: demoProfileId,
+        });
+
+        const missingIn = (coverage: typeof taxYear) =>
+          coverage.months.reduce((total, month) => total + month.missing, 0);
+
+        const rowOf = (transactionId: string) =>
+          status.rows.find((row) => row.transactionId === transactionId);
+
+        const taxYearRows = status.rows.filter((row) => row.paidOn >= fromDate);
+
+        expect(missingIn(taxYear)).toBe(3);
+        expect(missingCountOf(taxYearRows)).toBe(missingIn(taxYear));
+        expect(missingIn(allTime)).toBe(5);
+        expect(status.missingCount).toBe(missingIn(allTime));
+        expect(rowOf(pendingTxId)).toBeUndefined();
+        expect(rowOf(selfTransferTxId)?.spendingType).toBe("transfer");
+        expect(rowOf(privateTxId)?.spendingType).toBe("personal");
+        expect(rowOf(earlyAprilTxId)?.paidOn).toBe("2025-04-03");
+        expect(rowOf(businessTxId)?.spendingType).toBe("business");
+        expect(
+          taxYear.months.find((month) => month.month === "2025-04")
+        ).toBeUndefined();
+        expect(
+          allTime.months.find((month) => month.month === "2025-04")?.missing
+        ).toBe(1);
       }).pipe(Effect.provide(demoD1Layer()))
   );
 

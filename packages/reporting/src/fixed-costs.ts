@@ -2,7 +2,7 @@ import type { Category, Transaction } from "@pecunia/core/model";
 import { Effect, Option } from "effect";
 
 import type { CategoryTree } from "./categories.js";
-import { categorisedIdOf } from "./categories.js";
+import { categorisedIdOf, effectiveSpendingTypeOf } from "./categories.js";
 import { monthOfDate } from "./date.js";
 import type { ReportOverflow } from "./errors.js";
 import { overflowOf } from "./errors.js";
@@ -340,7 +340,7 @@ const bucketsOf = (
   const flowGroups = groupBy(flows, (flow) => {
     const root = rootOf(tree, flow);
     const natural = naturalBucketOf(root);
-    const spendBucket = flow.transaction.spendingOverride ?? natural;
+    const spendBucket = effectiveSpendingTypeOf(flow.transaction, tree.byId);
     const rootKey = rootKeyOf(root);
     const key = spendBucket === natural ? rootKey : `${rootKey}:${spendBucket}`;
 

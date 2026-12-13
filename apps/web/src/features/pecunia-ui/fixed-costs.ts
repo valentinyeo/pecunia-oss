@@ -1724,10 +1724,14 @@ const renderLineDetail = (
         h.dd
           .class(sx(fixedCostsStyles.factValue))
           .children(renderSpendingToggle(h, line, context)),
-        h.dt.class(sx(fixedCostsStyles.factLabel)).children("HMRC"),
-        h.dd
-          .class(sx(fixedCostsStyles.factValue))
-          .children(renderHmrcFact(h, hmrcOfLine(line, model, context))),
+        context.profileKind === null
+          ? null
+          : h.dt.class(sx(fixedCostsStyles.factLabel)).children("HMRC"),
+        context.profileKind === null
+          ? null
+          : h.dd
+              .class(sx(fixedCostsStyles.factValue))
+              .children(renderHmrcFact(h, hmrcOfLine(line, model, context))),
         h.dt.class(sx(fixedCostsStyles.factLabel)).children("Status"),
         h.dd.class(sx(fixedCostsStyles.factValue)).children(line.status),
         line.invoiceStatus === undefined

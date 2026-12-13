@@ -232,6 +232,7 @@ export const Profiles = sqliteTable(
     id: text("id").notNull(),
     kind: text("kind").notNull(),
     name: text("name").notNull(),
+    taxEntity: text("tax_entity"),
   },
   (table) => [
     primaryKey({ columns: [table.id] }),
@@ -245,6 +246,10 @@ export const Profiles = sqliteTable(
     check(
       "profiles_kind_check",
       sql`${table.kind} IN ('personal', 'business')`
+    ),
+    check(
+      "profiles_tax_entity_check",
+      sql`${table.taxEntity} IS NULL OR ${table.taxEntity} IN ('company', 'sole_trader', 'personal')`
     ),
   ]
 );

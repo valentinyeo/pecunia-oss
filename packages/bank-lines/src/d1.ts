@@ -1,3 +1,4 @@
+import { invoiceRequiredSql } from "@pecunia/database/invoiceability";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
 import type {
   SqliteClientError,
@@ -381,7 +382,7 @@ const statementOf = (
 const INVOICE_DOCUMENTS_OF_LINE =
   "FROM invoice_documents WHERE invoice_documents.profile_id = transactions.profile_id AND invoice_documents.transaction_id = transactions.id";
 
-const INVOICE_STATUS_COLUMN = `CASE WHEN transactions.direction <> 'out' OR transactions.status = 'reversed' OR NOT EXISTS (SELECT 1 FROM profiles WHERE profiles.id = transactions.profile_id AND profiles.kind = 'business') THEN NULL WHEN EXISTS (SELECT 1 ${INVOICE_DOCUMENTS_OF_LINE} AND invoice_documents.archive_state = 'archived') THEN 'archived' WHEN EXISTS (SELECT 1 ${INVOICE_DOCUMENTS_OF_LINE}) THEN 'attached' WHEN transactions.source_minor <= 0 OR transactions.classification IN ('income', 'refund', 'self_transfer', 'internal_transfer', 'excluded', 'tax_payment') OR COALESCE(transactions.spending_override, (SELECT categories.spending_type FROM categories WHERE categories.profile_id = transactions.profile_id AND categories.id = transactions.category_id), 'business') = 'personal' THEN NULL WHEN EXISTS (SELECT 1 FROM invoice_exceptions WHERE invoice_exceptions.profile_id = transactions.profile_id AND invoice_exceptions.transaction_id = transactions.id) THEN 'excepted' ELSE 'missing' END AS invoice_status`;
+const INVOICE_STATUS_COLUMN = `CASE WHEN transactions.direction <> 'out' OR transactions.status = 'reversed' OR NOT EXISTS (SELECT 1 FROM profiles WHERE profiles.id = transactions.profile_id AND profiles.kind = 'business') THEN NULL WHEN EXISTS (SELECT 1 ${INVOICE_DOCUMENTS_OF_LINE} AND invoice_documents.archive_state = 'archived') THEN 'archived' WHEN EXISTS (SELECT 1 ${INVOICE_DOCUMENTS_OF_LINE}) THEN 'attached' WHEN NOT (${invoiceRequiredSql("transactions")}) THEN NULL WHEN EXISTS (SELECT 1 FROM invoice_exceptions WHERE invoice_exceptions.profile_id = transactions.profile_id AND invoice_exceptions.transaction_id = transactions.id) THEN 'excepted' ELSE 'missing' END AS invoice_status`;
 
 const INVOICE_DOCUMENT_COLUMN = `(SELECT invoice_documents.id ${INVOICE_DOCUMENTS_OF_LINE} ORDER BY invoice_documents.archive_state = 'archived' DESC, invoice_documents.created_at DESC, invoice_documents.id ASC LIMIT 1) AS invoice_document_id`;
 

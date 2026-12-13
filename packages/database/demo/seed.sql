@@ -1,6 +1,6 @@
-INSERT INTO `profiles` (`id`, `name`, `kind`, `base_currency`, `created_at`, `archived_at`) VALUES
-  ('0192f0c1-0001-702d-8484-48490b729601', 'Example Ltd', 'business', 'EUR', 1735722000000, NULL),
-  ('0192f0c1-0002-7f50-85ff-5ffb4c3ef459', 'Demo Person', 'personal', 'EUR', 1735722000000, NULL);
+INSERT INTO `profiles` (`id`, `name`, `kind`, `base_currency`, `created_at`, `archived_at`, `tax_entity`) VALUES
+  ('0192f0c1-0001-702d-8484-48490b729601', 'Example Ltd', 'business', 'EUR', 1735722000000, NULL, 'company'),
+  ('0192f0c1-0002-7f50-85ff-5ffb4c3ef459', 'Demo Person', 'personal', 'EUR', 1735722000000, NULL, 'personal');
 
 INSERT INTO `members` (`id`, `profile_id`, `email`, `role`, `created_at`) VALUES
   ('0192f0c1-0003-71aa-8452-452301a8c3f5', '0192f0c1-0001-702d-8484-48490b729601', 'demo@example.com', 'owner', 1735722000000),

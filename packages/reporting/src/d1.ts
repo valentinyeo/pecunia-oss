@@ -7,6 +7,7 @@ import type {
   Transaction,
 } from "@pecunia/core/model";
 import { codecs } from "@pecunia/core/model";
+import { invoiceRequiredSql } from "@pecunia/database/invoiceability";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
 import type { SqliteClientError } from "@pecunia/database/sqlite-client";
 import { Clock, DateTime, Effect, Layer, Option, Result, Schema } from "effect";
@@ -889,15 +890,9 @@ export const d1ReportSourceLayer = (
                  COALESCE(SUM(CASE WHEN t.value_date >= ? THEN 1 ELSE 0 END), 0) AS month_count,
                  COUNT(*) AS ninety_day_count
                FROM transactions t
-               LEFT JOIN categories c
-                 ON c.id = t.category_id AND c.profile_id = t.profile_id
                WHERE t.profile_id = ?
-                 AND t.status = 'posted'
-                 AND t.direction = 'out'
-                 AND t.source_minor > 0
                  AND t.value_date >= ?
-                 AND COALESCE(t.spending_override, c.spending_type, 'uncategorized') <> 'personal'
-                 AND t.classification NOT IN ('self_transfer', 'internal_transfer', 'excluded', 'tax_payment')
+                 AND ${invoiceRequiredSql("t")}
                  AND NOT EXISTS (
                    SELECT 1 FROM invoice_documents d
                    WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id

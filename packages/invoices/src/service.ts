@@ -25,6 +25,7 @@ import type {
   ArchivePlaceDraft,
   ArchivedDocuments,
   AttachInvoice,
+  DateOnly,
   DocumentId,
   InvoiceCoverage,
   InvoiceDocument,
@@ -54,6 +55,7 @@ import { archivedPageOf } from "./paging.js";
 import type { ReadScope, WriteScope } from "./scope.js";
 import {
   coverageOf,
+  coveredRowsOf,
   missingCountOf,
   rowsInMonth,
   statusRowsOf,
@@ -165,7 +167,8 @@ export class InvoiceService extends Context.Service<
       | UnknownPayment
     >;
     readonly coverage: (
-      scope: ReadScope
+      scope: ReadScope,
+      fromDate?: DateOnly
     ) => Effect.Effect<InvoiceCoverage, InvoiceStoreError>;
     readonly deleteSource: (
       scope: WriteScope,
@@ -413,11 +416,14 @@ export class InvoiceService extends Context.Service<
     });
 
     const coverage = Effect.fn("InvoiceService.coverage")(function* coverage(
-      scope: ReadScope
+      scope: ReadScope,
+      fromDate?: DateOnly
     ) {
       const book = yield* bookOf(scope.profileId);
 
-      return { months: coverageOf(statusRowsOf(book)) };
+      return {
+        months: coverageOf(coveredRowsOf(statusRowsOf(book), fromDate)),
+      };
     });
 
     const recordException = Effect.fn("InvoiceService.recordException")(

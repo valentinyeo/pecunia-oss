@@ -91,6 +91,10 @@ const renderHmrcHint = (
   category: CategoryItem,
   profileKind: string | null
 ) => {
+  if (profileKind === null) {
+    return null;
+  }
+
   const hmrc = hmrcClassificationOf({
     categoryName: category.name,
     profileKind,

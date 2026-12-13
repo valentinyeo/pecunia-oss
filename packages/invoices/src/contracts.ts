@@ -149,7 +149,7 @@ export const countInvoiceCoverageContract = defineContract(
   {
     annotations: { idempotent: true, readOnly: true },
     description:
-      "Count the profile's outgoing payments month by month: how many have an invoice or an archive, how many carry a written exception, and how many still need an invoice. Months are newest first, and each month's three counts add up to its payment count.",
+      "Count the profile's outgoing payments month by month: how many have an invoice or an archive, how many carry a written exception, and how many still need an invoice. Only posted business payments count; personal, transfer, tax and pending payments never need an invoice unless one is already attached. Passing fromDate counts only payments on or after that day, such as the UK tax year starting on 6 April. Months are newest first, and each month's three counts add up to its payment count.",
     failure: Schema.Union([
       Forbidden,
       InvalidInvoiceRequest,

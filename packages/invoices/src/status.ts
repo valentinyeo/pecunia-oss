@@ -1,6 +1,7 @@
 import { Option, Predicate } from "effect";
 
 import type {
+  DateOnly,
   DocumentId,
   InvoiceCoverageMonth,
   InvoiceDocument,
@@ -157,8 +158,27 @@ export const rowsInMonth = (
 ): readonly InvoiceStatusRow[] =>
   rows.filter((row) => monthOf(row.paidOn) === month);
 
+export const needsInvoice = (row: InvoiceStatusRow): boolean =>
+  row.spendingType !== "personal" && row.spendingType !== "transfer";
+
+const isCovered = (row: InvoiceStatusRow): boolean =>
+  Predicate.isTagged(row.status, "Archived") ||
+  Predicate.isTagged(row.status, "Invoiced") ||
+  needsInvoice(row);
+
+const isOnOrAfter = (row: InvoiceStatusRow, fromDate?: DateOnly): boolean =>
+  fromDate === undefined || row.paidOn >= fromDate;
+
+export const coveredRowsOf = (
+  rows: readonly InvoiceStatusRow[],
+  fromDate?: DateOnly
+): readonly InvoiceStatusRow[] =>
+  rows.filter((row) => isCovered(row) && isOnOrAfter(row, fromDate));
+
 export const missingCountOf = (rows: readonly InvoiceStatusRow[]): number =>
-  rows.filter((row) => Predicate.isTagged(row.status, "Missing")).length;
+  rows.filter(
+    (row) => Predicate.isTagged(row.status, "Missing") && needsInvoice(row)
+  ).length;
 
 interface RunningCount {
   readonly excepted: number;

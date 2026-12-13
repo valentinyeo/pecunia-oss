@@ -101,7 +101,7 @@ const mealsCategoryId = "0192f0c1-0011-79f9-8c9a-c9af5a7eff0d";
 
 describe("invoice state on D1 bank lines", () => {
   it.effect(
-    "gives every business payment the state Invoices shows and leaves income, transfers, excluded lines and tax without one",
+    "gives every posted business payment the state Invoices shows and leaves income, transfers, excluded lines, tax and pending payments without one",
     () =>
       Effect.gen(function* testInvoiceStates() {
         const states = yield* invoiceStatesOfDemoBook;
@@ -133,10 +133,7 @@ describe("invoice state on D1 bank lines", () => {
             document: null,
             status: "missing",
           },
-          "0192f0c1-0032-754e-8db8-db8922229d3c": {
-            document: null,
-            status: "missing",
-          },
+          "0192f0c1-0032-754e-8db8-db8922229d3c": noInvoiceState,
         });
       }).pipe(Effect.provide(demoD1Layer()))
   );

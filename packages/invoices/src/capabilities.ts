@@ -180,7 +180,7 @@ export const listInvoiceStatus = implement(
 
 export const countInvoiceCoverage = implement(
   countInvoiceCoverageContract,
-  decodedHandler(countInvoiceCoverageContract, ({ profileId }) =>
+  decodedHandler(countInvoiceCoverageContract, ({ fromDate, profileId }) =>
     Effect.gen(function* countProfileInvoiceCoverage() {
       const person = yield* CurrentPerson;
 
@@ -188,7 +188,7 @@ export const countInvoiceCoverage = implement(
 
       const service = yield* InvoiceService;
 
-      return yield* service.coverage(scope);
+      return yield* service.coverage(scope, fromDate);
     })
   )
 );

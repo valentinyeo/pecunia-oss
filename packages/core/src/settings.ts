@@ -111,11 +111,20 @@ export const ProfileKindSchema = Schema.Literals(["business", "personal"]);
 
 export type ProfileKind = typeof ProfileKindSchema.Type;
 
+export const TaxEntitySchema = Schema.Literals([
+  "company",
+  "sole_trader",
+  "personal",
+]);
+
+export type TaxEntity = typeof TaxEntitySchema.Type;
+
 export const ProfileSchema = Schema.Struct({
   baseCurrency: CurrencyCodeSchema,
   id: ProfileIdSchema,
   kind: ProfileKindSchema,
   name: ProfileNameSchema,
+  taxEntity: Schema.optional(Schema.NullOr(TaxEntitySchema)),
 });
 
 export type Profile = typeof ProfileSchema.Type;

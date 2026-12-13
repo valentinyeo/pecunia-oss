@@ -154,6 +154,12 @@ jobs:
             quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "packages/database/migrations/d1/20261212150500_transaction_spending_override/migration.sql"
           fi
 
+          tax_entity_column="$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='profiles' AND instr(sql, 'tax_entity') > 0")"
+          if [ "$tax_entity_column" = "[]" ]; then
+            echo "Applying profile tax entity migration"
+            quiet npx wrangler@4 d1 execute "$PECUNIA_LIVE_D1_NAME" -c "$deploy_config" --remote --yes --file "packages/database/migrations/d1/20261213152000_profile_tax_entity/migration.sql"
+          fi
+
           quiet npx wrangler@4 deploy -c "$deploy_config"
           echo "Worker deployed."
 

@@ -6,6 +6,7 @@ import {
   ProfileNameSchema,
   ProfileNameTaken,
   SettingsUnavailable,
+  TaxEntitySchema,
   TimeZoneSchema,
   UnknownProfile,
 } from "@pecunia/core/settings";
@@ -27,6 +28,7 @@ const ProfileRowSchema = Schema.Struct({
   id: ProfileIdSchema,
   kind: ProfileKindSchema,
   name: ProfileNameSchema,
+  tax_entity: Schema.NullOr(TaxEntitySchema),
 });
 
 const SettingRowSchema = Schema.Struct({
@@ -49,6 +51,7 @@ const toProfile = (row: typeof ProfileRowSchema.Type): Profile => ({
   id: row.id,
   kind: row.kind,
   name: row.name,
+  taxEntity: row.tax_entity,
 });
 
 const toSetting = (row: typeof SettingRowSchema.Type): AppSetting => ({
@@ -70,7 +73,7 @@ export const d1SettingsLayer = Layer.effect(
     ): Effect.Effect<Setup, SettingsUnavailable> =>
       Effect.gen(function* querySetup() {
         const profileRows = yield* client.query(
-          "SELECT id, name, kind, base_currency FROM profiles WHERE archived_at IS NULL ORDER BY created_at ASC, id ASC",
+          "SELECT id, name, kind, base_currency, tax_entity FROM profiles WHERE archived_at IS NULL ORDER BY created_at ASC, id ASC",
           [],
           ProfileRowSchema
         );

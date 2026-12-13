@@ -1,4 +1,8 @@
-import type { Categorization, Category } from "@pecunia/core/model";
+import type {
+  Categorization,
+  Category,
+  Transaction,
+} from "@pecunia/core/model";
 import { Effect, Match, Option } from "effect";
 
 import { cycleOf, overflowOf } from "./errors.js";
@@ -9,6 +13,7 @@ import type {
   CategoryId,
   CategoryReference,
   CategorySpend,
+  SpendBucket,
   SpendSplit,
   StackedMonth,
   YearMonth,
@@ -39,6 +44,24 @@ export const categorisedIdOf = (
     Match.tag("None", () => Option.none<CategoryId>()),
     Match.exhaustive
   );
+
+export const effectiveSpendingTypeOf = (
+  transaction: Transaction,
+  categoriesById: ReadonlyMap<CategoryId, Category>
+): SpendBucket => {
+  if (transaction.spendingOverride !== undefined) {
+    return transaction.spendingOverride;
+  }
+
+  const categoryId = Option.getOrUndefined(
+    categorisedIdOf(transaction.categorization)
+  );
+
+  const leaf =
+    categoryId === undefined ? undefined : categoriesById.get(categoryId);
+
+  return leaf?.spendingType ?? "uncategorised";
+};
 
 const cycleIn = (
   categories: readonly Category[]
@@ -308,17 +331,7 @@ export const spendSplitOf = (
     const totals = new Map<SpendSplit["bucket"], bigint>();
 
     for (const flow of spendFlows(flows)) {
-      const categoryId = Option.getOrUndefined(
-        categorisedIdOf(flow.transaction.categorization)
-      );
-
-      const category =
-        categoryId === undefined ? undefined : tree.byId.get(categoryId);
-
-      const bucket: SpendSplit["bucket"] =
-        flow.transaction.spendingOverride ??
-        category?.spendingType ??
-        "uncategorised";
+      const bucket = effectiveSpendingTypeOf(flow.transaction, tree.byId);
 
       totals.set(
         bucket,

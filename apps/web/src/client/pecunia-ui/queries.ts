@@ -58,6 +58,7 @@ import {
   ArchivePlaceSchema,
   ArchivePlacesSchema,
   ArchiveProviderSchema,
+  DateOnlySchema as InvoiceDateOnlySchema,
   DocumentIdSchema as InvoiceDocumentIdSchema,
   ExceptionReasonSchema,
   InvoiceCoverageSchema,
@@ -114,6 +115,7 @@ import { Base64 } from "effect/encoding";
 
 import { PecuniaApi } from "./api.js";
 import { cachedRead, invalidateSnapshotTags } from "./snapshot-cache.js";
+import { ukTaxYearStartOf } from "./tax-year.js";
 
 export const SetupTag = Query.Tag("pecunia/Setup");
 
@@ -1989,6 +1991,51 @@ export class CountInvoiceCoverageQuery extends Query.Service<CountInvoiceCoverag
   );
 }
 
+const decodeInvoiceProfileId = Schema.decodeEffect(InvoiceProfileIdSchema);
+
+const decodeInvoiceDate = Schema.decodeEffect(InvoiceDateOnlySchema);
+
+export class CountTaxYearInvoiceCoverageQuery extends Query.Service<CountTaxYearInvoiceCoverageQuery>()(
+  "pecunia/CountTaxYearInvoiceCoverage",
+  {
+    args: {
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    staleTime: "5 minutes",
+    success: InvoiceCoverageSchema,
+    tags: tagsOf(invoiceReads),
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* makeCountTaxYearInvoiceCoverage() {
+      const api = yield* PecuniaApi;
+
+      return ({ profileId }) =>
+        cachedRead({
+          key: `CountTaxYearInvoiceCoverage:${profileId}`,
+          load: () =>
+            Effect.gen(function* runCountTaxYearInvoiceCoverage() {
+              const today = yield* readToday;
+
+              const start = ukTaxYearStartOf(today);
+
+              const fromDate = yield* decodeInvoiceDate(start);
+
+              const decodedProfile = yield* decodeInvoiceProfileId(profileId);
+
+              return yield* api.countInvoiceCoverage({
+                fromDate,
+                profileId: decodedProfile,
+              });
+            }).pipe(Effect.mapError(toUiError)),
+          schema: InvoiceCoverageSchema,
+          tags: invoiceReads,
+        });
+    })
+  );
+}
+
 export class ListInvoiceDocumentsQuery extends Query.Service<ListInvoiceDocumentsQuery>()(
   "pecunia/ListInvoiceDocuments",
   {
@@ -2685,6 +2732,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   ReadStudioQuery.layer,
   ListInvoiceStatusQuery.layer,
   CountInvoiceCoverageQuery.layer,
+  CountTaxYearInvoiceCoverageQuery.layer,
   ListInvoiceDocumentsQuery.layer,
   MatchInvoicesQuery.layer,
   ReadArchivePlacesQuery.layer,
@@ -2742,6 +2790,7 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   ReadStudioQuery.toLayer(() => Effect.never),
   ListInvoiceStatusQuery.toLayer(() => Effect.never),
   CountInvoiceCoverageQuery.toLayer(() => Effect.never),
+  CountTaxYearInvoiceCoverageQuery.toLayer(() => Effect.never),
   ListInvoiceDocumentsQuery.toLayer(() => Effect.never),
   MatchInvoicesQuery.toLayer(() => Effect.never),
   ReadArchivePlacesQuery.toLayer(() => Effect.never),

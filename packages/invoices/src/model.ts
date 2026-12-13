@@ -584,6 +584,7 @@ export const InvoiceCoverageSchema = Schema.Struct({
 export type InvoiceCoverage = typeof InvoiceCoverageSchema.Type;
 
 export const ReadInvoiceCoverageRequestSchema = Schema.Struct({
+  fromDate: Schema.optional(DateOnlySchema),
   profileId: ProfileIdSchema,
 });
 
