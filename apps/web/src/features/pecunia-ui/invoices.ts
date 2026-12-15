@@ -53,6 +53,163 @@ import type { VendorDisplay } from "./vendor-display.js";
 import { vendorDisplayOf } from "./vendor-display.js";
 import { workstation } from "./workstation.stylex.js";
 
+const mobileSheetStyles = stylex.create({
+  backdrop: {
+    backgroundColor: "rgba(15, 23, 42, 0.52)",
+    borderStyle: "none",
+    borderWidth: 0,
+    bottom: 0,
+    cursor: "pointer",
+    display: {
+      default: "none",
+      "@media (max-width: 960px)": "block",
+    },
+    left: 0,
+    padding: 0,
+    position: "fixed",
+    right: 0,
+    top: 0,
+    zIndex: 60,
+  },
+  closeWrap: {
+    justifySelf: "end",
+  },
+  handle: {
+    backgroundColor: pecunia.rule,
+    borderRadius: "999px",
+    height: "4px",
+    justifySelf: "center",
+    width: "36px",
+  },
+  label: {
+    color: pecunia.inkMuted,
+    fontSize: "0.8125rem",
+    fontWeight: 600,
+    margin: 0,
+  },
+  sheetBase: {
+    borderBottomLeftRadius: {
+      default: null,
+      "@media (max-width: 960px)": 0,
+    },
+    borderBottomRightRadius: {
+      default: null,
+      "@media (max-width: 960px)": 0,
+    },
+    borderTopLeftRadius: {
+      default: null,
+      "@media (max-width: 960px)": "16px",
+    },
+    borderTopRightRadius: {
+      default: null,
+      "@media (max-width: 960px)": "16px",
+    },
+    bottom: {
+      default: null,
+      "@media (max-width: 960px)": 0,
+    },
+    boxShadow: {
+      default: null,
+      "@media (max-width: 960px)": "0 -12px 40px rgba(0, 0, 0, 0.28)",
+    },
+    height: {
+      default: null,
+      "@media (max-width: 960px)": "88dvh",
+    },
+    left: {
+      default: null,
+      "@media (max-width: 960px)": 0,
+    },
+    maxHeight: {
+      default: null,
+      "@media (max-width: 960px)": "88dvh",
+    },
+    overflowY: {
+      default: null,
+      "@media (max-width: 960px)": "auto",
+    },
+    paddingBottom: {
+      default: null,
+      "@media (max-width: 960px)": "env(safe-area-inset-bottom, 0px)",
+    },
+    position: {
+      default: null,
+      "@media (max-width: 960px)": "fixed",
+    },
+    right: {
+      default: null,
+      "@media (max-width: 960px)": 0,
+    },
+    top: {
+      default: null,
+      "@media (max-width: 960px)": "auto",
+    },
+    transitionDuration: {
+      default: null,
+      "@media (max-width: 960px)": "250ms",
+      "@media (prefers-reduced-motion: reduce)": "0ms",
+    },
+    transitionProperty: {
+      default: null,
+      "@media (max-width: 960px)": "transform, visibility",
+    },
+    transitionTimingFunction: {
+      default: null,
+      "@media (max-width: 960px)": "cubic-bezier(0.32, 0.72, 0, 1)",
+    },
+    zIndex: {
+      default: null,
+      "@media (max-width: 960px)": 70,
+    },
+  },
+  sheetClosed: {
+    pointerEvents: {
+      default: null,
+      "@media (max-width: 960px)": "none",
+    },
+    transform: {
+      default: null,
+      "@media (max-width: 960px)": "translateY(104%)",
+    },
+    visibility: {
+      default: null,
+      "@media (max-width: 960px)": "hidden",
+    },
+  },
+  sheetOpen: {
+    pointerEvents: {
+      default: null,
+      "@media (max-width: 960px)": "auto",
+    },
+    transform: {
+      default: null,
+      "@media (max-width: 960px)": "translateY(0)",
+    },
+    visibility: {
+      default: null,
+      "@media (max-width: 960px)": "visible",
+    },
+  },
+  sheetTopBar: {
+    alignItems: "center",
+    backgroundColor: workstation.panel,
+    borderBottomColor: pecunia.rule,
+    borderBottomStyle: "solid",
+    borderBottomWidth: "1px",
+    display: {
+      default: "none",
+      "@media (max-width: 960px)": "grid",
+    },
+    gap: "0.5rem",
+    gridTemplateColumns: "1fr auto 1fr",
+    paddingBlock: "0.55rem",
+    paddingInline: "0.85rem",
+    position: "sticky",
+    top: 0,
+    zIndex: 2,
+  },
+});
+
 const needsHumanStyles = stylex.create({
   badge: {
     backgroundColor: workstation.warningBg,
@@ -674,6 +831,7 @@ export const InvoicesMessage = UiSchema.TaggedEnum({
   ChangedUploadTarget: { value: Schema.String },
   ClickedAttach: { documentId: Schema.String, transactionId: Schema.String },
   ClickedAutoMatch: {},
+  ClickedCloseMobileSheet: {},
   ClickedFilter: { filter: InvoiceFilterSchema },
   ClickedQuickReason: { reason: Schema.String },
   ClickedRemoveDocument: {
@@ -720,6 +878,29 @@ export const InvoicesMessage = UiSchema.TaggedEnum({
 });
 
 type InvoicesHtml = Html.H<typeof InvoicesMessage.Type>;
+
+const renderMobileSheetBackdrop = (h: InvoicesHtml, open: boolean) =>
+  open
+    ? h.button
+        .attr("aria-label", "Close invoice preview")
+        .attr("type", "button")
+        .class(sx(mobileSheetStyles.backdrop))
+        .on("click", InvoicesMessage.ClickedCloseMobileSheet())
+    : null;
+
+const renderMobileSheetBar = (h: InvoicesHtml) =>
+  h.div.class(sx(mobileSheetStyles.sheetTopBar)).children(
+    h.span.class(sx(mobileSheetStyles.label)).children("Invoice preview"),
+    h.span.attr("aria-hidden", "true").class(sx(mobileSheetStyles.handle)),
+    h.div.class(sx(mobileSheetStyles.closeWrap)).children(
+      h.button
+        .attr("aria-label", "Close invoice preview")
+        .attr("type", "button")
+        .class(sx(pecuniaUiStyles.button))
+        .on("click", InvoicesMessage.ClickedCloseMobileSheet())
+        .children("Close")
+    )
+  );
 
 const viewerToggle = (h: InvoicesHtml, expanded: boolean) =>
   h.button
@@ -1947,6 +2128,7 @@ export const InvoicesPage = Html.component({
     exceptionDraft: Schema.String,
     feedback: Schema.NullOr(Schema.String),
     filter: InvoiceFilterSchema,
+    mobileSheetOpen: Schema.Boolean,
     monthChoice: Schema.NullOr(Schema.String),
     search: Schema.String,
     selectedDocId: Schema.NullOr(Schema.String),
@@ -2018,6 +2200,7 @@ export const InvoicesPage = Html.component({
       exceptionDraft: "",
       feedback: null,
       filter: filterOfParam(params.get("filter")),
+      mobileSheetOpen: false,
       monthChoice: monthChoiceOfTimeframe(timeframe),
       search: params.get("q") ?? "",
       selectedDocId: null,
@@ -2032,6 +2215,7 @@ export const InvoicesPage = Html.component({
   },
   subscriptions: () => [
     HtmlSubscription.shortcuts([
+      { key: "Escape", message: InvoicesMessage.ClickedCloseMobileSheet() },
       { key: "j", message: InvoicesMessage.PressedNext() },
       { key: "k", message: InvoicesMessage.PressedPrevious() },
     ]),
@@ -2078,6 +2262,7 @@ export const InvoicesPage = Html.component({
       ChangedMonth: ({ value }) =>
         $.evolve({
           feedback: null,
+          mobileSheetOpen: false,
           monthChoice: value.length === 0 ? ALL_MONTHS : value,
           selectedDocId: null,
           selectedId: null,
@@ -2119,11 +2304,13 @@ export const InvoicesPage = Html.component({
             })
           )
         ),
+      ClickedCloseMobileSheet: () => $.evolve({ mobileSheetOpen: false }),
       ClickedFilter: ({ filter }) =>
         $.evolve({
           exceptionDraft: "",
           feedback: null,
           filter,
+          mobileSheetOpen: false,
           selectedDocId: null,
           selectedId: null,
         }).run(syncInvoicesUrl({ ...$.model, filter })),
@@ -2147,6 +2334,7 @@ export const InvoicesPage = Html.component({
         $.evolve({
           exceptionDraft: "",
           feedback: null,
+          mobileSheetOpen: true,
           selectedDocId: null,
           selectedId: id,
         }),
@@ -2165,6 +2353,7 @@ export const InvoicesPage = Html.component({
         $.evolve({
           exceptionDraft: "",
           feedback: null,
+          mobileSheetOpen: false,
           monthChoice: monthChoiceOfTimeframe(timeframe),
           selectedDocId: null,
           selectedId: null,
@@ -2423,9 +2612,20 @@ export const InvoicesPage = Html.component({
       )
       .children(
         rail,
+        renderMobileSheetBackdrop(h, model.mobileSheetOpen),
         h.div
-          .class(sx(pecuniaUiStyles.panel, pecuniaUiStyles.invoiceViewerPane))
+          .class(
+            sx(
+              pecuniaUiStyles.panel,
+              pecuniaUiStyles.invoiceViewerPane,
+              mobileSheetStyles.sheetBase,
+              model.mobileSheetOpen
+                ? mobileSheetStyles.sheetOpen
+                : mobileSheetStyles.sheetClosed
+            )
+          )
           .children(
+            renderMobileSheetBar(h),
             model.viewerExpanded ? renderFeedback(h, model.feedback) : null,
             renderRightPane({
               activeAttachedDoc,
