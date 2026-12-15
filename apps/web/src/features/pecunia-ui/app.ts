@@ -554,106 +554,160 @@ const renderMobileBottomBar = ({
     );
 };
 
-const renderMobileOverflowMenu = ({
-  activePath,
-  counts,
-  h,
-  menuOpen,
-  profileParam,
-}: MobileNavInput) => {
-  if (!menuOpen) {
+const renderMobileOverflowItem = (
+  { activePath, counts, h, profileParam }: MobileNavInput,
+  item: (typeof navItems)[number]
+) => {
+  const path = PecuniaRoute.print(item.route);
+  const href = hrefWithProfile(path, profileParam);
+  const active = path === activePath;
+  const badge = navBadgeOf(item.route, counts);
+
+  const badgeNode =
+    badge > 0
+      ? h.span
+          .attr("aria-hidden", "true")
+          .class(sx(pecuniaUiStyles.badge))
+          .children(String(badge))
+      : null;
+
+  const link = h.a
+    .attr("aria-current", active ? "page" : "false")
+    .attr("href", href)
+    .class(
+      sx(
+        mobileNavStyles.menuLink,
+        active && mobileNavStyles.menuLinkActive,
+        styles.focus
+      )
+    )
+    .on("click", SidebarNavMessage.ClickedCloseMobileMenu())
+    .children(h.span.children(item.label), badgeNode);
+
+  return h.li.key(path).children(link);
+};
+
+const renderMobileOverflowSection = (
+  input: MobileNavInput,
+  heading: (typeof navSections)[number]
+) => {
+  const sectionItems = navItems.flatMap((item) =>
+    item.section === heading &&
+    !mobilePrimaryPaths.has(PecuniaRoute.print(item.route))
+      ? [item]
+      : []
+  );
+
+  if (sectionItems.length === 0) {
+    return [];
+  }
+
+  const { h } = input;
+
+  const title = h.p
+    .class(sx(mobileNavStyles.menuSectionTitle))
+    .children(heading);
+
+  const list = h.ul.class(sx(mobileNavStyles.menuList));
+
+  const items = sectionItems.map((item) =>
+    renderMobileOverflowItem(input, item)
+  );
+
+  return [h.div.key(heading).children(title, list.children(...items))];
+};
+
+const renderMobileOverflowMenu = (input: MobileNavInput) => {
+  if (!input.menuOpen) {
     return null;
   }
 
-  return h.div.class(sx(mobileNavStyles.navWrap)).children(
-    h.button
-      .attr("aria-label", "Close navigation menu")
-      .attr("type", "button")
-      .class(sx(mobileNavStyles.menuBackdrop))
-      .on("click", SidebarNavMessage.ClickedCloseMobileMenu()),
-    h.div
-      .attr("aria-label", "More navigation")
-      .attr("role", "dialog")
-      .class(sx(mobileNavStyles.menuSheet))
-      .children(
-        h.div.class(sx(mobileNavStyles.menuHead)).children(
-          h.p.class(sx(mobileNavStyles.menuTitle)).children("Menu"),
-          h.span
-            .attr("aria-hidden", "true")
-            .class(sx(mobileNavStyles.menuHandle)),
-          h.div
-            .class(sx(mobileNavStyles.menuCloseWrap))
-            .children(
-              h.button
-                .attr("aria-label", "Close navigation menu")
-                .attr("type", "button")
-                .class(sx(pecuniaUiStyles.button, styles.focus))
-                .on("click", SidebarNavMessage.ClickedCloseMobileMenu())
-                .children("Close")
-            )
-        ),
-        h.div
-          .class(sx(mobileNavStyles.menuBody))
-          .children(
-            ...navSections.flatMap((heading) => {
-              const sectionItems = navItems.flatMap((item) =>
-                item.section === heading &&
-                !mobilePrimaryPaths.has(PecuniaRoute.print(item.route))
-                  ? [item]
-                  : []
-              );
+  const { h } = input;
 
-              if (sectionItems.length === 0) {
-                return [];
-              }
+  const backdrop = h.button
+    .attr("aria-label", "Close navigation menu")
+    .attr("type", "button")
+    .class(sx(mobileNavStyles.menuBackdrop))
+    .on("click", SidebarNavMessage.ClickedCloseMobileMenu());
 
-              return [
-                h.div.key(heading).children(
-                  h.p
-                    .class(sx(mobileNavStyles.menuSectionTitle))
-                    .children(heading),
-                  h.ul
-                    .class(sx(mobileNavStyles.menuList))
-                    .children(
-                      ...sectionItems.map((item) => {
-                        const path = PecuniaRoute.print(item.route);
-                        const href = hrefWithProfile(path, profileParam);
-                        const active = path === activePath;
-                        const badge = navBadgeOf(item.route, counts);
+  const title = h.p.class(sx(mobileNavStyles.menuTitle)).children("Menu");
 
-                        return h.li.key(path).children(
-                          h.a
-                            .attr("aria-current", active ? "page" : "false")
-                            .attr("href", href)
-                            .class(
-                              sx(
-                                mobileNavStyles.menuLink,
-                                active && mobileNavStyles.menuLinkActive,
-                                styles.focus
-                              )
-                            )
-                            .on(
-                              "click",
-                              SidebarNavMessage.ClickedCloseMobileMenu()
-                            )
-                            .children(
-                              h.span.children(item.label),
-                              badge > 0
-                                ? h.span
-                                    .attr("aria-hidden", "true")
-                                    .class(sx(pecuniaUiStyles.badge))
-                                    .children(String(badge))
-                                : null
-                            )
-                        );
-                      })
-                    )
-                ),
-              ];
-            })
-          )
-      )
+  const handle = h.span
+    .attr("aria-hidden", "true")
+    .class(sx(mobileNavStyles.menuHandle));
+
+  const closeButton = h.button
+    .attr("aria-label", "Close navigation menu")
+    .attr("type", "button")
+    .class(sx(pecuniaUiStyles.button, styles.focus))
+    .on("click", SidebarNavMessage.ClickedCloseMobileMenu())
+    .children("Close");
+
+  const closeWrap = h.div
+    .class(sx(mobileNavStyles.menuCloseWrap))
+    .children(closeButton);
+
+  const head = h.div
+    .class(sx(mobileNavStyles.menuHead))
+    .children(title, handle, closeWrap);
+
+  const sections = navSections.flatMap((heading) =>
+    renderMobileOverflowSection(input, heading)
   );
+
+  const body = h.div.class(sx(mobileNavStyles.menuBody)).children(...sections);
+
+  const sheet = h.div
+    .attr("aria-label", "More navigation")
+    .attr("role", "dialog")
+    .class(sx(mobileNavStyles.menuSheet))
+    .children(head, body);
+
+  const wrap = h.div.class(sx(mobileNavStyles.navWrap));
+
+  return wrap.children(backdrop, sheet);
+};
+
+const renderDesktopNavSection = (
+  h: SidebarNavHtml,
+  heading: (typeof navSections)[number],
+  activePath: string,
+  profileParam: string | null,
+  counts: { readonly inbox: number; readonly missingInvoices: number }
+) => {
+  const items = navItems.flatMap((item) => {
+    if (item.section !== heading) {
+      return [];
+    }
+
+    const path = PecuniaRoute.print(item.route);
+    const href = hrefWithProfile(path, profileParam);
+    const active = path === activePath;
+    const badge = navBadgeOf(item.route, counts);
+
+    const badgeNode =
+      badge > 0
+        ? h.span
+            .attr("aria-hidden", "true")
+            .attr("style", "margin-left: auto;")
+            .class(sx(pecuniaUiStyles.badge))
+            .children(String(badge))
+        : null;
+
+    const link = h.a
+      .attr("aria-current", active ? "page" : "false")
+      .attr("aria-label", item.label)
+      .attr("href", href)
+      .class(sx(shell.navLink, active && shell.navLinkActive, styles.focus))
+      .children(h.span.children(item.label), badgeNode);
+
+    return [h.li.key(path).children(link)];
+  });
+
+  const label = h.p.class(sx(shell.navHeading)).children(heading);
+  const list = h.ul.class(sx(shell.navList)).children(...items);
+
+  return h.div.key(heading).class(sx(shell.navSection)).children(label, list);
 };
 
 const SidebarNav = Html.component({
@@ -717,60 +771,25 @@ const SidebarNav = Html.component({
       profileParam: h.props.profileParam,
     };
 
-    return h.div.class(sx(mobileNavStyles.navWrap)).children(
-      h.nav
-        .attr("aria-label", "Main")
-        .class(sx(shell.nav, mobileNavStyles.desktopNav))
-        .children(
-          navSections.map((heading) =>
-            h.div
-              .key(heading)
-              .class(sx(shell.navSection))
-              .children(
-                h.p.class(sx(shell.navHeading)).children(heading),
-                h.ul
-                  .class(sx(shell.navList))
-                  .children(
-                    navItems.flatMap((item) => {
-                      if (item.section !== heading) {
-                        return [];
-                      }
+    const desktopSections = navSections.map((heading) =>
+      renderDesktopNavSection(
+        h,
+        heading,
+        h.props.activePath,
+        h.props.profileParam,
+        counts
+      )
+    );
 
-                      const path = PecuniaRoute.print(item.route);
-                      const href = hrefWithProfile(path, h.props.profileParam);
-                      const active = path === h.props.activePath;
-                      const badge = navBadgeOf(item.route, counts);
+    const desktopNav = h.nav
+      .attr("aria-label", "Main")
+      .class(sx(shell.nav, mobileNavStyles.desktopNav))
+      .children(...desktopSections);
 
-                      return [
-                        h.li.key(path).children(
-                          h.a
-                            .attr("aria-current", active ? "page" : "false")
-                            .attr("aria-label", item.label)
-                            .attr("href", href)
-                            .class(
-                              sx(
-                                shell.navLink,
-                                active && shell.navLinkActive,
-                                styles.focus
-                              )
-                            )
-                            .children(
-                              h.span.children(item.label),
-                              badge > 0
-                                ? h.span
-                                    .attr("aria-hidden", "true")
-                                    .attr("style", "margin-left: auto;")
-                                    .class(sx(pecuniaUiStyles.badge))
-                                    .children(String(badge))
-                                : null
-                            )
-                        ),
-                      ];
-                    })
-                  )
-              )
-          )
-        ),
+    const wrap = h.div.class(sx(mobileNavStyles.navWrap));
+
+    return wrap.children(
+      desktopNav,
       renderMobileBottomBar(mobileInput),
       renderMobileOverflowMenu(mobileInput)
     );
