@@ -43,6 +43,7 @@ import {
   readSearchParams,
   replaceUrlParams,
 } from "../../client/pecunia-ui/url-state.js";
+import { pecunia } from "../pecunia/tokens.stylex.js";
 import { AliasesPage } from "./aliases.js";
 import { CategoriesPage } from "./categories.js";
 import { DashboardPage } from "./dashboard.js";
@@ -67,7 +68,6 @@ import {
   workstationDark,
 } from "./styles.js";
 import { SubscriptionsPage } from "./subscriptions.js";
-import { pecunia } from "./tokens.stylex.js";
 import { TransactionsPage } from "./transactions.js";
 import { VendorsPage } from "./vendors.js";
 import { workstation } from "./workstation.stylex.js";
@@ -581,68 +581,77 @@ const renderMobileOverflowMenu = ({
           h.span
             .attr("aria-hidden", "true")
             .class(sx(mobileNavStyles.menuHandle)),
-          h.div.class(sx(mobileNavStyles.menuCloseWrap)).children(
-            h.button
-              .attr("aria-label", "Close navigation menu")
-              .attr("type", "button")
-              .class(sx(pecuniaUiStyles.button, styles.focus))
-              .on("click", SidebarNavMessage.ClickedCloseMobileMenu())
-              .children("Close")
-          )
+          h.div
+            .class(sx(mobileNavStyles.menuCloseWrap))
+            .children(
+              h.button
+                .attr("aria-label", "Close navigation menu")
+                .attr("type", "button")
+                .class(sx(pecuniaUiStyles.button, styles.focus))
+                .on("click", SidebarNavMessage.ClickedCloseMobileMenu())
+                .children("Close")
+            )
         ),
-        h.div.class(sx(mobileNavStyles.menuBody)).children(
-          ...navSections.flatMap((heading) => {
-            const sectionItems = navItems.flatMap((item) =>
-              item.section === heading &&
-              !mobilePrimaryPaths.has(PecuniaRoute.print(item.route))
-                ? [item]
-                : []
-            );
+        h.div
+          .class(sx(mobileNavStyles.menuBody))
+          .children(
+            ...navSections.flatMap((heading) => {
+              const sectionItems = navItems.flatMap((item) =>
+                item.section === heading &&
+                !mobilePrimaryPaths.has(PecuniaRoute.print(item.route))
+                  ? [item]
+                  : []
+              );
 
-            if (sectionItems.length === 0) {
-              return [];
-            }
+              if (sectionItems.length === 0) {
+                return [];
+              }
 
-            return [
-              h.div.key(heading).children(
-                h.p
-                  .class(sx(mobileNavStyles.menuSectionTitle))
-                  .children(heading),
-                h.ul.class(sx(mobileNavStyles.menuList)).children(
-                  ...sectionItems.map((item) => {
-                    const path = PecuniaRoute.print(item.route);
-                    const href = hrefWithProfile(path, profileParam);
-                    const active = path === activePath;
-                    const badge = navBadgeOf(item.route, counts);
+              return [
+                h.div.key(heading).children(
+                  h.p
+                    .class(sx(mobileNavStyles.menuSectionTitle))
+                    .children(heading),
+                  h.ul
+                    .class(sx(mobileNavStyles.menuList))
+                    .children(
+                      ...sectionItems.map((item) => {
+                        const path = PecuniaRoute.print(item.route);
+                        const href = hrefWithProfile(path, profileParam);
+                        const active = path === activePath;
+                        const badge = navBadgeOf(item.route, counts);
 
-                    return h.li.key(path).children(
-                      h.a
-                        .attr("aria-current", active ? "page" : "false")
-                        .attr("href", href)
-                        .class(
-                          sx(
-                            mobileNavStyles.menuLink,
-                            active && mobileNavStyles.menuLinkActive,
-                            styles.focus
-                          )
-                        )
-                        .on("click", SidebarNavMessage.ClickedCloseMobileMenu())
-                        .children(
-                          h.span.children(item.label),
-                          badge > 0
-                            ? h.span
-                                .attr("aria-hidden", "true")
-                                .class(sx(pecuniaUiStyles.badge))
-                                .children(String(badge))
-                            : null
-                        )
-                    );
-                  })
-                )
-              ),
-            ];
-          })
-        )
+                        return h.li.key(path).children(
+                          h.a
+                            .attr("aria-current", active ? "page" : "false")
+                            .attr("href", href)
+                            .class(
+                              sx(
+                                mobileNavStyles.menuLink,
+                                active && mobileNavStyles.menuLinkActive,
+                                styles.focus
+                              )
+                            )
+                            .on(
+                              "click",
+                              SidebarNavMessage.ClickedCloseMobileMenu()
+                            )
+                            .children(
+                              h.span.children(item.label),
+                              badge > 0
+                                ? h.span
+                                    .attr("aria-hidden", "true")
+                                    .class(sx(pecuniaUiStyles.badge))
+                                    .children(String(badge))
+                                : null
+                            )
+                        );
+                      })
+                    )
+                ),
+              ];
+            })
+          )
       )
   );
 };
@@ -719,44 +728,46 @@ const SidebarNav = Html.component({
               .class(sx(shell.navSection))
               .children(
                 h.p.class(sx(shell.navHeading)).children(heading),
-                h.ul.class(sx(shell.navList)).children(
-                  navItems.flatMap((item) => {
-                    if (item.section !== heading) {
-                      return [];
-                    }
+                h.ul
+                  .class(sx(shell.navList))
+                  .children(
+                    navItems.flatMap((item) => {
+                      if (item.section !== heading) {
+                        return [];
+                      }
 
-                    const path = PecuniaRoute.print(item.route);
-                    const href = hrefWithProfile(path, h.props.profileParam);
-                    const active = path === h.props.activePath;
-                    const badge = navBadgeOf(item.route, counts);
+                      const path = PecuniaRoute.print(item.route);
+                      const href = hrefWithProfile(path, h.props.profileParam);
+                      const active = path === h.props.activePath;
+                      const badge = navBadgeOf(item.route, counts);
 
-                    return [
-                      h.li.key(path).children(
-                        h.a
-                          .attr("aria-current", active ? "page" : "false")
-                          .attr("aria-label", item.label)
-                          .attr("href", href)
-                          .class(
-                            sx(
-                              shell.navLink,
-                              active && shell.navLinkActive,
-                              styles.focus
+                      return [
+                        h.li.key(path).children(
+                          h.a
+                            .attr("aria-current", active ? "page" : "false")
+                            .attr("aria-label", item.label)
+                            .attr("href", href)
+                            .class(
+                              sx(
+                                shell.navLink,
+                                active && shell.navLinkActive,
+                                styles.focus
+                              )
                             )
-                          )
-                          .children(
-                            h.span.children(item.label),
-                            badge > 0
-                              ? h.span
-                                  .attr("aria-hidden", "true")
-                                  .attr("style", "margin-left: auto;")
-                                  .class(sx(pecuniaUiStyles.badge))
-                                  .children(String(badge))
-                              : null
-                          )
-                      ),
-                    ];
-                  })
-                )
+                            .children(
+                              h.span.children(item.label),
+                              badge > 0
+                                ? h.span
+                                    .attr("aria-hidden", "true")
+                                    .attr("style", "margin-left: auto;")
+                                    .class(sx(pecuniaUiStyles.badge))
+                                    .children(String(badge))
+                                : null
+                            )
+                        ),
+                      ];
+                    })
+                  )
               )
           )
         ),
