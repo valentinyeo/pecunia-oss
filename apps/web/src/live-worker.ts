@@ -1644,6 +1644,9 @@ const OPAQUE_CONTENT_TYPE = "application/octet-stream";
 
 const INVOICE_FILE_CSP = "default-src 'none'; sandbox";
 
+const INVOICE_PDF_CSP =
+  "default-src 'none'; object-src 'self'; frame-ancestors 'self'";
+
 const safeInlineContentTypeOf = (raw: string): Option.Option<string> => {
   const essence = (raw.split(";").at(0) ?? "").trim().toLowerCase();
 
@@ -1735,12 +1738,17 @@ const invoiceFileResponse = (
       ? `inline; filename="${safeName}"`
       : `attachment; filename="${safeName}"`;
 
+    const contentType = Option.getOrElse(inlineType, () => OPAQUE_CONTENT_TYPE);
+
+    const contentSecurityPolicy =
+      contentType === "application/pdf" ? INVOICE_PDF_CSP : INVOICE_FILE_CSP;
+
     return new Response(object.body, {
       headers: {
         "Cache-Control": "private, max-age=300",
         "Content-Disposition": disposition,
-        "Content-Security-Policy": INVOICE_FILE_CSP,
-        "Content-Type": Option.getOrElse(inlineType, () => OPAQUE_CONTENT_TYPE),
+        "Content-Security-Policy": contentSecurityPolicy,
+        "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",
       },
       status: 200,
