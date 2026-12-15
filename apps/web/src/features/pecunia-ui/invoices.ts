@@ -892,14 +892,16 @@ const renderMobileSheetBar = (h: InvoicesHtml) =>
   h.div.class(sx(mobileSheetStyles.sheetTopBar)).children(
     h.span.class(sx(mobileSheetStyles.label)).children("Invoice preview"),
     h.span.attr("aria-hidden", "true").class(sx(mobileSheetStyles.handle)),
-    h.div.class(sx(mobileSheetStyles.closeWrap)).children(
-      h.button
-        .attr("aria-label", "Close invoice preview")
-        .attr("type", "button")
-        .class(sx(pecuniaUiStyles.button))
-        .on("click", InvoicesMessage.ClickedCloseMobileSheet())
-        .children("Close")
-    )
+    h.div
+      .class(sx(mobileSheetStyles.closeWrap))
+      .children(
+        h.button
+          .attr("aria-label", "Close invoice preview")
+          .attr("type", "button")
+          .class(sx(pecuniaUiStyles.button))
+          .on("click", InvoicesMessage.ClickedCloseMobileSheet())
+          .children("Close")
+      )
   );
 
 const viewerToggle = (h: InvoicesHtml, expanded: boolean) =>
