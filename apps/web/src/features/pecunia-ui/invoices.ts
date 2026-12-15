@@ -888,21 +888,30 @@ const renderMobileSheetBackdrop = (h: InvoicesHtml, open: boolean) =>
         .on("click", InvoicesMessage.ClickedCloseMobileSheet())
     : null;
 
-const renderMobileSheetBar = (h: InvoicesHtml) =>
-  h.div.class(sx(mobileSheetStyles.sheetTopBar)).children(
-    h.span.class(sx(mobileSheetStyles.label)).children("Invoice preview"),
-    h.span.attr("aria-hidden", "true").class(sx(mobileSheetStyles.handle)),
-    h.div
-      .class(sx(mobileSheetStyles.closeWrap))
-      .children(
-        h.button
-          .attr("aria-label", "Close invoice preview")
-          .attr("type", "button")
-          .class(sx(pecuniaUiStyles.button))
-          .on("click", InvoicesMessage.ClickedCloseMobileSheet())
-          .children("Close")
-      )
-  );
+const renderMobileSheetBar = (h: InvoicesHtml) => {
+  const label = h.span
+    .class(sx(mobileSheetStyles.label))
+    .children("Invoice preview");
+
+  const handle = h.span
+    .attr("aria-hidden", "true")
+    .class(sx(mobileSheetStyles.handle));
+
+  const closeButton = h.button
+    .attr("aria-label", "Close invoice preview")
+    .attr("type", "button")
+    .class(sx(pecuniaUiStyles.button))
+    .on("click", InvoicesMessage.ClickedCloseMobileSheet())
+    .children("Close");
+
+  const closeWrap = h.div
+    .class(sx(mobileSheetStyles.closeWrap))
+    .children(closeButton);
+
+  const bar = h.div.class(sx(mobileSheetStyles.sheetTopBar));
+
+  return bar.children(label, handle, closeWrap);
+};
 
 const viewerToggle = (h: InvoicesHtml, expanded: boolean) =>
   h.button
