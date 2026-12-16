@@ -937,8 +937,8 @@ const filterUnlinkedDocuments = (
 interface NeedsHumanVendorGroup {
   readonly actionNote: string;
   readonly blockers: readonly NeedsHumanBlockerKind[];
-  readonly earliestDate: DateOnly;
-  readonly latestDate: DateOnly;
+  readonly earliestDate: string;
+  readonly latestDate: string;
   readonly portalHref: string | null;
   readonly rows: readonly InvoiceStatusRow[];
   readonly totalsText: string;
@@ -1078,7 +1078,7 @@ const needsHumanGroupsOf = (
   return summaries.toSorted(compareVendorGroups);
 };
 
-const dateSpanOf = (earliest: DateOnly, latest: DateOnly): string =>
+const dateSpanOf = (earliest: string, latest: string): string =>
   earliest === latest
     ? formatDay(latest)
     : `${formatDay(earliest)} to ${formatDay(latest)}`;
