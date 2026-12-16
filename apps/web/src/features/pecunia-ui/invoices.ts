@@ -259,6 +259,150 @@ const needsHumanStyles = stylex.create({
   },
 });
 
+const needsHumanGroupStyles = stylex.create({
+  card: {
+    borderBottomColor: pecunia.rule,
+    borderBottomStyle: "solid",
+    borderBottomWidth: "1px",
+    display: "flex",
+    flexDirection: "column",
+  },
+  cardBody: {
+    backgroundColor: workstation.navHover,
+    borderTopColor: pecunia.rule,
+    borderTopStyle: "solid",
+    borderTopWidth: "1px",
+    listStyle: "none",
+    margin: 0,
+    padding: 0,
+    paddingLeft: "0.75rem",
+  },
+  cardFoot: {
+    alignItems: "center",
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "0.45rem",
+    justifyContent: "space-between",
+    paddingBottom: "0.65rem",
+    paddingInline: "0.85rem",
+    paddingTop: "0.2rem",
+  },
+  cardHead: {
+    alignItems: "flex-start",
+    backgroundColor: "transparent",
+    borderStyle: "none",
+    borderWidth: 0,
+    color: pecunia.ink,
+    cursor: "pointer",
+    display: "flex",
+    flexDirection: "column",
+    fontFamily: "inherit",
+    gap: "0.3rem",
+    paddingBottom: "0.25rem",
+    paddingInline: "0.85rem",
+    paddingTop: "0.65rem",
+    textAlign: "left",
+    width: "100%",
+  },
+  cardTop: {
+    alignItems: "center",
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "0.45rem",
+    justifyContent: "space-between",
+    width: "100%",
+  },
+  chevron: {
+    color: pecunia.inkMuted,
+    display: "inline-block",
+    fontSize: "0.75rem",
+    width: "0.9rem",
+  },
+  controls: {
+    borderBottomColor: pecunia.rule,
+    borderBottomStyle: "solid",
+    borderBottomWidth: "1px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.45rem",
+    paddingBlock: "0.55rem",
+    paddingInline: "0.85rem",
+  },
+  controlsTop: {
+    alignItems: "center",
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "0.4rem",
+    justifyContent: "space-between",
+  },
+  countBadge: {
+    backgroundColor: workstation.warningBg,
+    borderColor: workstation.warning,
+    borderRadius: "999px",
+    borderStyle: "solid",
+    borderWidth: "1px",
+    color: workstation.warning,
+    fontSize: "0.75rem",
+    fontWeight: 700,
+    paddingBlock: "0.08rem",
+    paddingInline: "0.45rem",
+    whiteSpace: "nowrap",
+  },
+  noteSnippet: {
+    color: pecunia.inkMuted,
+    fontSize: "0.8125rem",
+    margin: 0,
+    maxWidth: "100%",
+    overflowWrap: "anywhere",
+  },
+  pills: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "0.35rem",
+  },
+  portalLink: {
+    color: pecunia.accentText,
+    fontSize: "0.8125rem",
+    fontWeight: 600,
+    textDecoration: "none",
+    whiteSpace: "nowrap",
+  },
+  vendorHeading: {
+    alignItems: "center",
+    display: "inline-flex",
+    gap: "0.35rem",
+    minWidth: 0,
+  },
+});
+
+const BlockerKindSchema = Schema.Literals([
+  "account_suspended",
+  "ask_contractor",
+  "captcha_gate",
+  "in_store_or_rent",
+  "login_missing",
+  "sms_2fa",
+  "tos_accept",
+]);
+
+const blockerOrder: readonly NeedsHumanBlockerKind[] = [
+  "captcha_gate",
+  "login_missing",
+  "sms_2fa",
+  "in_store_or_rent",
+  "ask_contractor",
+  "account_suspended",
+  "tos_accept",
+];
+
+const blockerOfParam = (raw: string | null): NeedsHumanBlockerKind | null => {
+  if (raw === null) {
+    return null;
+  }
+
+  return blockerOrder.find((kind) => kind === raw) ?? null;
+};
+
 const blockerLabels: Readonly<Record<NeedsHumanBlockerKind, string>> = {
   account_suspended: "Account suspended",
   ask_contractor: "Ask contractor",
@@ -299,6 +443,7 @@ const filterChoices: readonly {
 ];
 
 interface InvoiceUrlState {
+  readonly blockerFilter: NeedsHumanBlockerKind | null;
   readonly filter: InvoiceFilter;
   readonly search: string;
   readonly showPersonal: boolean;
@@ -310,8 +455,14 @@ const filterOfParam = (raw: string | null): InvoiceFilter =>
 const filterParamOf = (filter: InvoiceFilter): string =>
   filterChoices.find((choice) => choice.id === filter)?.param ?? "all";
 
-const syncInvoicesUrl = ({ filter, search, showPersonal }: InvoiceUrlState) =>
+const syncInvoicesUrl = ({
+  blockerFilter,
+  filter,
+  search,
+  showPersonal,
+}: InvoiceUrlState) =>
   replaceUrlParams({
+    blocker: filter === "NeedsHuman" ? blockerFilter : null,
     filter: filterParamOf(filter),
     personal: showPersonal ? "1" : null,
     q: search,
@@ -783,10 +934,160 @@ const filterUnlinkedDocuments = (
   });
 };
 
+interface NeedsHumanVendorGroup {
+  readonly actionNote: string;
+  readonly blockers: readonly NeedsHumanBlockerKind[];
+  readonly earliestDate: DateOnly;
+  readonly latestDate: DateOnly;
+  readonly portalHref: string | null;
+  readonly rows: readonly InvoiceStatusRow[];
+  readonly totalsText: string;
+  readonly vendor: string;
+}
+
+const blockerCountsOf = (
+  rows: readonly InvoiceStatusRow[]
+): ReadonlyMap<NeedsHumanBlockerKind, number> => {
+  const counts = new Map<NeedsHumanBlockerKind, number>();
+
+  for (const row of rows) {
+    if (row.needsHuman !== undefined) {
+      const kind = row.needsHuman.blockerKind;
+
+      counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    }
+  }
+
+  return counts;
+};
+
+const filterByBlockerOf = (
+  rows: readonly InvoiceStatusRow[],
+  blockerFilter: NeedsHumanBlockerKind | null
+): readonly InvoiceStatusRow[] =>
+  blockerFilter === null
+    ? rows
+    : rows.filter((row) => row.needsHuman?.blockerKind === blockerFilter);
+
+const formatGroupTotals = (rows: readonly InvoiceStatusRow[]): string => {
+  const totals = new Map<string, number>();
+
+  for (const row of rows) {
+    const { currency, minor } = row.amount;
+
+    totals.set(currency, (totals.get(currency) ?? 0) + minor);
+  }
+
+  const currencies = [...totals.keys()].toSorted((left, right) =>
+    left.localeCompare(right)
+  );
+
+  return currencies
+    .map((currency) => formatMinor(totals.get(currency) ?? 0, currency))
+    .join(" + ");
+};
+
+const compareVendorGroups = (
+  left: NeedsHumanVendorGroup,
+  right: NeedsHumanVendorGroup
+): number => {
+  if (left.rows.length !== right.rows.length) {
+    return right.rows.length - left.rows.length;
+  }
+
+  if (left.latestDate !== right.latestDate) {
+    return left.latestDate < right.latestDate ? 1 : -1;
+  }
+
+  return left.vendor.localeCompare(right.vendor);
+};
+
+const summarizeVendorGroup = (
+  vendor: string,
+  firstRow: InvoiceStatusRow,
+  rows: readonly InvoiceStatusRow[]
+): NeedsHumanVendorGroup => {
+  let earliestDate = firstRow.paidOn;
+  let latestDate = firstRow.paidOn;
+  let portalHref: string | null = null;
+  let actionNote = "";
+  const seenBlockers = new Set<NeedsHumanBlockerKind>();
+
+  for (const row of rows) {
+    if (row.paidOn < earliestDate) {
+      earliestDate = row.paidOn;
+    }
+
+    if (row.paidOn > latestDate) {
+      latestDate = row.paidOn;
+    }
+
+    if (row.needsHuman !== undefined) {
+      seenBlockers.add(row.needsHuman.blockerKind);
+
+      if (actionNote.length === 0) {
+        actionNote = row.needsHuman.actionNote;
+      }
+
+      if (portalHref === null) {
+        portalHref = portalHrefOf(row.needsHuman.portalUrl);
+      }
+    }
+  }
+
+  const blockers = blockerOrder.filter((kind) => seenBlockers.has(kind));
+
+  return {
+    actionNote,
+    blockers,
+    earliestDate,
+    latestDate,
+    portalHref,
+    rows,
+    totalsText: formatGroupTotals(rows),
+    vendor,
+  };
+};
+
+const needsHumanGroupsOf = (
+  rows: readonly InvoiceStatusRow[]
+): readonly NeedsHumanVendorGroup[] => {
+  const grouped = new Map<string, InvoiceStatusRow[]>();
+
+  for (const row of rows) {
+    const vendor = rowDisplayOf(row).name;
+    const list = grouped.get(vendor);
+
+    if (list === undefined) {
+      grouped.set(vendor, [row]);
+    } else {
+      list.push(row);
+    }
+  }
+
+  const summaries: NeedsHumanVendorGroup[] = [];
+
+  for (const [vendor, vendorRows] of grouped) {
+    const [firstRow] = vendorRows;
+
+    if (firstRow !== undefined) {
+      summaries.push(summarizeVendorGroup(vendor, firstRow, vendorRows));
+    }
+  }
+
+  return summaries.toSorted(compareVendorGroups);
+};
+
+const dateSpanOf = (earliest: DateOnly, latest: DateOnly): string =>
+  earliest === latest
+    ? formatDay(latest)
+    : `${formatDay(earliest)} to ${formatDay(latest)}`;
+
 const visibleIdsFrom = (
   rows: readonly InvoiceStatusRow[],
   documents: readonly InvoiceDocument[],
   filter: InvoiceFilter,
+  blockerFilter: NeedsHumanBlockerKind | null,
   search: string
 ): readonly string[] => {
   if (filter === "Unlinked") {
@@ -794,10 +1095,14 @@ const visibleIdsFrom = (
   }
 
   const documentsById = new Map(documents.map((doc) => [doc.id, doc] as const));
+  const baseRows = filterPaymentRows(rows, filter, search, documentsById);
 
-  return filterPaymentRows(rows, filter, search, documentsById).map(
-    (row) => row.transactionId
-  );
+  const visibleRows =
+    filter === "NeedsHuman"
+      ? filterByBlockerOf(baseRows, blockerFilter)
+      : baseRows;
+
+  return visibleRows.map((row) => row.transactionId);
 };
 
 const nextSelectedId = (
@@ -831,8 +1136,10 @@ export const InvoicesMessage = UiSchema.TaggedEnum({
   ChangedUploadTarget: { value: Schema.String },
   ClickedAttach: { documentId: Schema.String, transactionId: Schema.String },
   ClickedAutoMatch: {},
+  ClickedBlockerFilter: { blocker: Schema.NullOr(BlockerKindSchema) },
   ClickedCloseMobileSheet: {},
   ClickedFilter: { filter: InvoiceFilterSchema },
+  ClickedNeedsHumanGrouping: { grouped: Schema.Boolean },
   ClickedQuickReason: { reason: Schema.String },
   ClickedRemoveDocument: {
     documentId: Schema.String,
@@ -845,6 +1152,7 @@ export const InvoicesMessage = UiSchema.TaggedEnum({
   ClickedTogglePersonal: {},
   ClickedToggleUpload: {},
   ClickedToggleViewerExpanded: {},
+  ClickedVendorGroup: { firstRowId: Schema.String, vendor: Schema.String },
   FailedAction: { message: Schema.String },
   PressedNext: {},
   PressedPrevious: {},
@@ -1364,10 +1672,13 @@ const renderMissingOrExceptedPane = ({
 interface LeftPaneInput {
   readonly activeRow: InvoiceStatusRow | undefined;
   readonly activeUnlinkedDoc: InvoiceDocument | undefined;
+  readonly expandedVendorGroup: string | null;
   readonly filter: InvoiceFilter;
   readonly filteredPayments: readonly InvoiceStatusRow[];
   readonly filteredUnlinked: readonly InvoiceDocument[];
   readonly h: InvoicesHtml;
+  readonly needsHumanGrouped: boolean;
+  readonly needsHumanGroups: readonly NeedsHumanVendorGroup[];
   readonly showPersonal: boolean;
 }
 
@@ -1432,13 +1743,216 @@ const renderPaymentRow = (
   );
 };
 
+interface NeedsHumanControlsInput {
+  readonly blockerCounts: ReadonlyMap<NeedsHumanBlockerKind, number>;
+  readonly blockerFilter: NeedsHumanBlockerKind | null;
+  readonly groupCount: number;
+  readonly grouped: boolean;
+  readonly h: InvoicesHtml;
+  readonly totalNeedsHuman: number;
+  readonly visibleRows: number;
+}
+
+const renderNeedsHumanControls = ({
+  blockerCounts,
+  blockerFilter,
+  groupCount,
+  grouped,
+  h,
+  totalNeedsHuman,
+  visibleRows,
+}: NeedsHumanControlsInput) => {
+  const byVendorBtn = h.button
+    .attr("aria-pressed", String(grouped))
+    .attr("type", "button")
+    .class(sx(pecuniaUiStyles.segment, grouped && pecuniaUiStyles.segmentOn))
+    .on("click", InvoicesMessage.ClickedNeedsHumanGrouping({ grouped: true }))
+    .children(`By vendor (${groupCount})`);
+
+  const flatBtn = h.button
+    .attr("aria-pressed", String(!grouped))
+    .attr("type", "button")
+    .class(sx(pecuniaUiStyles.segment, !grouped && pecuniaUiStyles.segmentOn))
+    .on("click", InvoicesMessage.ClickedNeedsHumanGrouping({ grouped: false }))
+    .children(`Flat list (${visibleRows})`);
+
+  const modeGroup = h.div
+    .attr("aria-label", "Needs human layout")
+    .attr("role", "group")
+    .class(sx(needsHumanGroupStyles.pills))
+    .children(byVendorBtn, flatBtn);
+
+  const summary = h.span
+    .class(sx(pecuniaUiStyles.rowMeta))
+    .children(`${groupCount} vendors · ${visibleRows} payments`);
+
+  const topRow = h.div
+    .class(sx(needsHumanGroupStyles.controlsTop))
+    .children(modeGroup, summary);
+
+  const allActive = blockerFilter === null;
+
+  const allBlockersBtn = h.button
+    .attr("aria-pressed", String(allActive))
+    .attr("type", "button")
+    .class(sx(pecuniaUiStyles.segment, allActive && pecuniaUiStyles.segmentOn))
+    .on("click", InvoicesMessage.ClickedBlockerFilter({ blocker: null }))
+    .children(`All blockers ${totalNeedsHuman}`);
+
+  const blockerButtons = blockerOrder.flatMap((kind) => {
+    const count = blockerCounts.get(kind) ?? 0;
+
+    if (count === 0) {
+      return [];
+    }
+
+    const active = blockerFilter === kind;
+
+    const btn = h.button
+      .key(kind)
+      .attr("aria-pressed", String(active))
+      .attr("type", "button")
+      .class(sx(pecuniaUiStyles.segment, active && pecuniaUiStyles.segmentOn))
+      .on("click", InvoicesMessage.ClickedBlockerFilter({ blocker: kind }))
+      .children(`${blockerLabels[kind]} ${count}`);
+
+    return [btn];
+  });
+
+  const blockerRow = h.div
+    .attr("aria-label", "Filter by blocker")
+    .attr("role", "group")
+    .class(sx(needsHumanGroupStyles.pills))
+    .children(allBlockersBtn, ...blockerButtons);
+
+  return h.div
+    .class(sx(needsHumanGroupStyles.controls))
+    .children(topRow, blockerRow);
+};
+
+interface VendorGroupRowInput {
+  readonly activeRow: InvoiceStatusRow | undefined;
+  readonly expanded: boolean;
+  readonly group: NeedsHumanVendorGroup;
+  readonly h: InvoicesHtml;
+  readonly showPersonal: boolean;
+}
+
+const renderNeedsHumanVendorGroup = ({
+  activeRow,
+  expanded,
+  group,
+  h,
+  showPersonal,
+}: VendorGroupRowInput) => {
+  const firstRowId = group.rows[0]?.transactionId ?? "";
+
+  const chevron = h.span
+    .attr("aria-hidden", "true")
+    .class(sx(needsHumanGroupStyles.chevron))
+    .children(expanded ? "▾" : "▸");
+
+  const vendorTitle = h.span
+    .class(sx(pecuniaUiStyles.rowTitle))
+    .children(group.vendor);
+
+  const countPill = h.span
+    .class(sx(needsHumanGroupStyles.countBadge))
+    .children(`${group.rows.length}×`);
+
+  const heading = h.span
+    .class(sx(needsHumanGroupStyles.vendorHeading))
+    .children(chevron, vendorTitle, countPill);
+
+  const badgeItems = group.blockers.map((kind) =>
+    h.span
+      .key(kind)
+      .class(sx(needsHumanStyles.badge))
+      .children(blockerLabels[kind])
+  );
+
+  const blockerBadges = h.div
+    .class(sx(needsHumanGroupStyles.pills))
+    .children(badgeItems);
+
+  const topLine = h.div
+    .class(sx(needsHumanGroupStyles.cardTop))
+    .children(heading, blockerBadges);
+
+  const span = dateSpanOf(group.earliestDate, group.latestDate);
+
+  const metaLine = h.span
+    .class(sx(pecuniaUiStyles.rowMeta))
+    .children(`${span} · ${group.totalsText}`);
+
+  const noteLine =
+    group.actionNote.length > 0
+      ? h.p
+          .class(sx(needsHumanGroupStyles.noteSnippet))
+          .children(group.actionNote)
+      : null;
+
+  const clickGroup = InvoicesMessage.ClickedVendorGroup({
+    firstRowId,
+    vendor: group.vendor,
+  });
+
+  const toggleBtn = h.button
+    .attr("aria-expanded", String(expanded))
+    .attr("type", "button")
+    .class(sx(needsHumanGroupStyles.cardHead))
+    .on("click", clickGroup)
+    .children(topLine, metaLine, noteLine);
+
+  const portalLink =
+    group.portalHref === null
+      ? null
+      : h.a
+          .attr("href", group.portalHref)
+          .attr("rel", "noopener noreferrer")
+          .attr("target", "_blank")
+          .class(sx(needsHumanGroupStyles.portalLink))
+          .children("Open portal ↗");
+
+  const hint = h.span
+    .class(sx(pecuniaUiStyles.rowMeta))
+    .children(expanded ? "Hide payments" : "Show payments");
+
+  const footer = h.div
+    .class(sx(needsHumanGroupStyles.cardFoot))
+    .children(portalLink, hint);
+
+  const rowItems = expanded
+    ? group.rows.map((row) =>
+        renderPaymentRow(
+          h,
+          row,
+          activeRow?.transactionId === row.transactionId,
+          showPersonal
+        )
+      )
+    : [];
+
+  const nestedRows = expanded
+    ? h.ul.class(sx(needsHumanGroupStyles.cardBody)).children(rowItems)
+    : null;
+
+  return h.li
+    .key(group.vendor)
+    .class(sx(needsHumanGroupStyles.card))
+    .children(toggleBtn, footer, nestedRows);
+};
+
 const renderLeftPane = ({
   activeRow,
   activeUnlinkedDoc,
+  expandedVendorGroup,
   filter,
   filteredPayments,
   filteredUnlinked,
   h,
+  needsHumanGrouped,
+  needsHumanGroups,
   showPersonal,
 }: LeftPaneInput) => {
   if (filter === "Unlinked") {
@@ -1492,6 +2006,22 @@ const renderLeftPane = ({
     return h.p
       .class(sx(pecuniaUiStyles.muted, pecuniaUiStyles.panelBody))
       .children("No outgoing payments match this filter.");
+  }
+
+  if (filter === "NeedsHuman" && needsHumanGrouped) {
+    const items = needsHumanGroups.map((group) =>
+      renderNeedsHumanVendorGroup({
+        activeRow,
+        expanded: expandedVendorGroup === group.vendor,
+        group,
+        h,
+        showPersonal,
+      })
+    );
+
+    const list = h.ul.class(sx(pecuniaUiStyles.invoiceList));
+
+    return list.children(items);
   }
 
   return h.ul
@@ -2005,6 +2535,7 @@ const renderDetailAlert = (h: InvoicesHtml, text: string | null) =>
 
 interface SelectionMoveInput {
   readonly allRows: readonly InvoiceStatusRow[];
+  readonly blockerFilter: NeedsHumanBlockerKind | null;
   readonly coverageMonths: readonly InvoiceCoverageMonth[];
   readonly currentId: string | null;
   readonly delta: -1 | 1;
@@ -2018,6 +2549,7 @@ interface SelectionMoveInput {
 
 const movedSelectionIdOf = ({
   allRows,
+  blockerFilter,
   coverageMonths,
   currentId,
   delta,
@@ -2042,7 +2574,14 @@ const movedSelectionIdOf = ({
   );
 
   const eligibleMonthRows = eligibleRowsOf(monthScopedRows, showPersonal);
-  const ids = visibleIdsFrom(eligibleMonthRows, documents, filter, search);
+
+  const ids = visibleIdsFrom(
+    eligibleMonthRows,
+    documents,
+    filter,
+    blockerFilter,
+    search
+  );
 
   return nextSelectedId(ids, currentId, delta);
 };
@@ -2050,6 +2589,7 @@ const movedSelectionIdOf = ({
 interface DerivedViewInput {
   readonly allDocuments: readonly InvoiceDocument[];
   readonly allRows: readonly InvoiceStatusRow[];
+  readonly blockerFilter: NeedsHumanBlockerKind | null;
   readonly fallbackMonths: readonly InvoiceCoverageMonth[];
   readonly filter: InvoiceFilter;
   readonly monthChoice: string | null;
@@ -2063,6 +2603,7 @@ interface DerivedViewInput {
 const deriveInvoicesViewData = ({
   allDocuments,
   allRows,
+  blockerFilter,
   fallbackMonths,
   filter,
   monthChoice,
@@ -2099,12 +2640,25 @@ const deriveInvoicesViewData = ({
 
   const counts = countsOf(eligibleMonthRows, unlinkedDocs.length);
 
-  const filteredPayments = filterPaymentRows(
+  const baseFilteredPayments = filterPaymentRows(
     eligibleMonthRows,
     filter,
     search,
     documentsById
   );
+
+  const needsHumanBlockerCounts =
+    filter === "NeedsHuman"
+      ? blockerCountsOf(baseFilteredPayments)
+      : new Map<NeedsHumanBlockerKind, number>();
+
+  const filteredPayments =
+    filter === "NeedsHuman"
+      ? filterByBlockerOf(baseFilteredPayments, blockerFilter)
+      : baseFilteredPayments;
+
+  const needsHumanGroups =
+    filter === "NeedsHuman" ? needsHumanGroupsOf(filteredPayments) : [];
 
   const filteredUnlinked = filterUnlinkedDocuments(allDocuments, search);
 
@@ -2125,6 +2679,9 @@ const deriveInvoicesViewData = ({
     filteredUnlinked,
     hiddenPersonalCount,
     missingRows,
+    needsHumanBlockerCounts,
+    needsHumanGroups,
+    needsHumanTotal: baseFilteredPayments.length,
     unlinkedDocs,
     visibleMonths,
   };
@@ -2135,12 +2692,15 @@ export const InvoicesPage = Html.component({
   model: Schema.Struct({
     attachDocPick: Schema.String,
     attachPaymentPick: Schema.String,
+    blockerFilter: Schema.NullOr(BlockerKindSchema),
     driveFolderDraft: Schema.String,
     exceptionDraft: Schema.String,
+    expandedVendorGroup: Schema.NullOr(Schema.String),
     feedback: Schema.NullOr(Schema.String),
     filter: InvoiceFilterSchema,
     mobileSheetOpen: Schema.Boolean,
     monthChoice: Schema.NullOr(Schema.String),
+    needsHumanGrouped: Schema.Boolean,
     search: Schema.String,
     selectedDocId: Schema.NullOr(Schema.String),
     selectedId: Schema.NullOr(Schema.String),
@@ -2200,19 +2760,30 @@ export const InvoicesPage = Html.component({
   head: () => [Head.title("Invoices")],
   init: () => {
     const params = readSearchParams();
+    const filter = filterOfParam(params.get("filter"));
+    const windowParam = timeframeOfParam(params.get("window"));
 
     const timeframe =
-      timeframeOfParam(params.get("window")) ?? DEFAULT_TIMEFRAME;
+      windowParam ?? (filter === "NeedsHuman" ? "All" : DEFAULT_TIMEFRAME);
+
+    const monthChoice =
+      filter === "NeedsHuman" && windowParam === null
+        ? ALL_MONTHS
+        : monthChoiceOfTimeframe(timeframe);
 
     return {
       attachDocPick: "",
       attachPaymentPick: "",
+      blockerFilter:
+        filter === "NeedsHuman" ? blockerOfParam(params.get("blocker")) : null,
       driveFolderDraft: "",
       exceptionDraft: "",
+      expandedVendorGroup: null,
       feedback: null,
-      filter: filterOfParam(params.get("filter")),
+      filter,
       mobileSheetOpen: false,
-      monthChoice: monthChoiceOfTimeframe(timeframe),
+      monthChoice,
+      needsHumanGrouped: true,
       search: params.get("q") ?? "",
       selectedDocId: null,
       selectedId: null,
@@ -2244,6 +2815,7 @@ export const InvoicesPage = Html.component({
           statusLoaded ? $.queries.status.value.rows : [],
           boundsOf($.model.timeframe, today)
         ),
+        blockerFilter: $.model.blockerFilter,
         coverageMonths: AsyncResult.isSuccess($.queries.coverage)
           ? $.queries.coverage.value.months
           : [],
@@ -2315,16 +2887,49 @@ export const InvoicesPage = Html.component({
             })
           )
         ),
-      ClickedCloseMobileSheet: () => $.evolve({ mobileSheetOpen: false }),
-      ClickedFilter: ({ filter }) =>
+      ClickedBlockerFilter: ({ blocker }) =>
         $.evolve({
+          blockerFilter: blocker,
           exceptionDraft: "",
+          expandedVendorGroup: null,
           feedback: null,
-          filter,
           mobileSheetOpen: false,
           selectedDocId: null,
           selectedId: null,
-        }).run(syncInvoicesUrl({ ...$.model, filter })),
+        }).run(syncInvoicesUrl({ ...$.model, blockerFilter: blocker })),
+      ClickedCloseMobileSheet: () => $.evolve({ mobileSheetOpen: false }),
+      ClickedFilter: ({ filter }) => {
+        const expandForNeedsHuman = filter === "NeedsHuman";
+        const nextBlocker = expandForNeedsHuman ? $.model.blockerFilter : null;
+        const nextTimeframe = expandForNeedsHuman ? "All" : $.model.timeframe;
+
+        const nextMonthChoice = expandForNeedsHuman
+          ? ALL_MONTHS
+          : $.model.monthChoice;
+
+        return $.evolve({
+          blockerFilter: nextBlocker,
+          exceptionDraft: "",
+          expandedVendorGroup: null,
+          feedback: null,
+          filter,
+          mobileSheetOpen: false,
+          monthChoice: nextMonthChoice,
+          selectedDocId: null,
+          selectedId: null,
+          timeframe: nextTimeframe,
+        }).run(
+          replaceUrlParams({
+            blocker: expandForNeedsHuman ? nextBlocker : null,
+            filter: filterParamOf(filter),
+            personal: $.model.showPersonal ? "1" : null,
+            q: $.model.search,
+            window: timeframeParamOf(nextTimeframe),
+          })
+        );
+      },
+      ClickedNeedsHumanGrouping: ({ grouped }) =>
+        $.evolve({ expandedVendorGroup: null, needsHumanGrouped: grouped }),
       ClickedQuickReason: ({ reason }) => $.evolve({ exceptionDraft: reason }),
       ClickedRemoveDocument: ({ documentId, filename }) =>
         $.evolve({ feedback: null }).run(
@@ -2381,6 +2986,15 @@ export const InvoicesPage = Html.component({
         $.evolve({ feedback: null, uploadOpen: !$.model.uploadOpen }),
       ClickedToggleViewerExpanded: () =>
         $.evolve({ viewerExpanded: !$.model.viewerExpanded }),
+      ClickedVendorGroup: ({ firstRowId, vendor }) =>
+        $.evolve({
+          exceptionDraft: "",
+          expandedVendorGroup:
+            $.model.expandedVendorGroup === vendor ? null : vendor,
+          feedback: null,
+          selectedDocId: null,
+          selectedId: firstRowId.length > 0 ? firstRowId : $.model.selectedId,
+        }),
       FailedAction: ({ message: text }) => $.evolve({ feedback: text }),
       PressedNext: () => moveSelection(1),
       PressedPrevious: () => moveSelection(-1),
@@ -2511,6 +3125,9 @@ export const InvoicesPage = Html.component({
       filteredUnlinked,
       hiddenPersonalCount,
       missingRows,
+      needsHumanBlockerCounts,
+      needsHumanGroups,
+      needsHumanTotal,
       unlinkedDocs,
       visibleMonths,
     } = deriveInvoicesViewData({
@@ -2519,6 +3136,7 @@ export const InvoicesPage = Html.component({
         statusLoaded ? h.queries.status.value.rows : [],
         boundsOf(model.timeframe, today)
       ),
+      blockerFilter: model.blockerFilter,
       fallbackMonths: AsyncResult.isSuccess(h.queries.coverage)
         ? h.queries.coverage.value.months
         : [],
@@ -2600,14 +3218,28 @@ export const InvoicesPage = Html.component({
                 )
               : null,
             renderFeedback(h, model.feedback),
+            model.filter === "NeedsHuman" && statusNotice === null
+              ? renderNeedsHumanControls({
+                  blockerCounts: needsHumanBlockerCounts,
+                  blockerFilter: model.blockerFilter,
+                  groupCount: needsHumanGroups.length,
+                  grouped: model.needsHumanGrouped,
+                  h,
+                  totalNeedsHuman: needsHumanTotal,
+                  visibleRows: filteredPayments.length,
+                })
+              : null,
             h.div.class(sx(pecuniaUiStyles.invoiceRailList)).children(
               renderRailList(h, statusNotice, {
                 activeRow,
                 activeUnlinkedDoc,
+                expandedVendorGroup: model.expandedVendorGroup,
                 filter: model.filter,
                 filteredPayments,
                 filteredUnlinked,
                 h,
+                needsHumanGrouped: model.needsHumanGrouped,
+                needsHumanGroups,
                 showPersonal: model.showPersonal,
               })
             )
