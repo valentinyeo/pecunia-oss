@@ -304,7 +304,7 @@ const sharedJwksCacheLayer = Layer.effect(
   })
 ).pipe(Layer.provide(FetchHttpClient.layer));
 
-const READ_RPC_CACHE_TTL_MILLIS = 60_000;
+const READ_RPC_CACHE_TTL_MILLIS = 300_000;
 
 const READ_RPC_CACHE_LIMIT = 128;
 
@@ -335,9 +335,9 @@ const rememberEdgeOrigin = (origin: string): void => {
   }
 };
 
-const EDGE_EPOCH_CACHE_CONTROL = "public, max-age=3600";
+const EDGE_EPOCH_CACHE_CONTROL = "public, max-age=86400";
 
-const EDGE_RPC_CACHE_CONTROL = "public, max-age=60";
+const EDGE_RPC_CACHE_CONTROL = "public, max-age=3600";
 
 interface EdgeCacheLike {
   readonly match: (url: string) => Promise<Response | undefined>;
