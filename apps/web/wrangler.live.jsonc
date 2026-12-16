@@ -13,6 +13,12 @@
     "binding": "ASSETS",
     "html_handling": "drop-trailing-slash",
     "not_found_handling": "none",
-    "run_worker_first": ["/", "/app/rpc", "/app/rpc/*", "/app/sync/*"],
+    "run_worker_first": [
+      "/",
+      "/assets/*",
+      "/app/rpc",
+      "/app/rpc/*",
+      "/app/sync/*",
+    ],
   },
 }
