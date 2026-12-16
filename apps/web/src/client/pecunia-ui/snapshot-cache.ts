@@ -2,11 +2,11 @@ import { Clock, Effect, Option, Schema } from "effect";
 
 const SNAPSHOT_PREFIX = "pecunia.snapshot.v1:";
 
-const FRESH_FOR_MS = 180_000;
+const STALE_FOR_MS = 86_400_000;
 
 const REFRESH_AFTER_MS = 20_000;
 
-const MAX_SNAPSHOT_CHARS = 350_000;
+const MAX_SNAPSHOT_CHARS = 1_000_000;
 
 const StoredSnapshotSchema = Schema.Struct({
   payload: Schema.String,
@@ -235,7 +235,7 @@ export const cachedRead = <S extends SnapshotSchema, E>(options: {
       Option.flatMap((entry) => {
         const age = now - entry.savedAt;
 
-        return age >= 0 && age < FRESH_FOR_MS
+        return age >= 0 && age < STALE_FOR_MS
           ? decodeValue(entry.payload).pipe(
               Option.map((value) => ({ age, value }))
             )
