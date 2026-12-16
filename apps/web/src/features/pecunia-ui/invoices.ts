@@ -1023,15 +1023,15 @@ const summarizeVendorGroup = (
     }
 
     if (row.needsHuman !== undefined) {
-      seenBlockers.add(row.needsHuman.blockerKind);
+      const { actionNote: rowNote, blockerKind, portalUrl } = row.needsHuman;
+
+      seenBlockers.add(blockerKind);
 
       if (actionNote.length === 0) {
-        actionNote = row.needsHuman.actionNote;
+        actionNote = rowNote;
       }
 
-      if (portalHref === null) {
-        portalHref = portalHrefOf(row.needsHuman.portalUrl);
-      }
+      portalHref ??= portalHrefOf(portalUrl);
     }
   }
 
