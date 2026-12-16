@@ -6,7 +6,7 @@ import type {
   Transaction,
 } from "@pecunia/core/model";
 import { Context } from "effect";
-import type { Effect } from "effect";
+import type { Effect, Option } from "effect";
 
 import type { ReportSourceError } from "./errors.js";
 import type {
@@ -17,9 +17,11 @@ import type {
   DateOnly,
   EntityProfile,
   HoldingPosition,
+  PayeeId,
   ProfileId,
   RecurringCharge,
   StaleFeedAccount,
+  YearMonth,
 } from "./model.js";
 import type { MerchantAliasRule } from "./vendor-canonical.js";
 
@@ -28,6 +30,13 @@ export interface EntityComplianceSnapshot {
   readonly missingInvoices90dCount: number;
   readonly missingInvoicesMonthCount: number;
   readonly staleAccounts: readonly StaleFeedAccount[];
+}
+
+export interface SpendVendorMonth {
+  readonly month: YearMonth;
+  readonly payeeId: Option.Option<PayeeId>;
+  readonly rawDescription: string;
+  readonly rawMerchant: string;
 }
 
 export class ReportSource extends Context.Service<
@@ -51,6 +60,12 @@ export class ReportSource extends Context.Service<
     readonly merchantAliases?: (
       profileId: ProfileId
     ) => Effect.Effect<readonly MerchantAliasRule[], ReportSourceError>;
+    readonly mixesBaseCurrency?: (
+      profileId: ProfileId
+    ) => Effect.Effect<boolean, ReportSourceError>;
+    readonly months?: (
+      profileId: ProfileId
+    ) => Effect.Effect<readonly YearMonth[], ReportSourceError>;
     readonly obligations: (
       profileId: ProfileId
     ) => Effect.Effect<readonly TaxObligation[], ReportSourceError>;
@@ -64,6 +79,9 @@ export class ReportSource extends Context.Service<
     readonly recurring: (
       profileId: ProfileId
     ) => Effect.Effect<readonly RecurringCharge[], ReportSourceError>;
+    readonly spendVendorMonths?: (
+      profileId: ProfileId
+    ) => Effect.Effect<readonly SpendVendorMonth[], ReportSourceError>;
     readonly today: (
       profileId: ProfileId
     ) => Effect.Effect<DateOnly, ReportSourceError>;

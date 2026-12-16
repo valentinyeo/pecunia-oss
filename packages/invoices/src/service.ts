@@ -270,12 +270,15 @@ export class InvoiceService extends Context.Service<
     const bookOf = Effect.fn("InvoiceService.bookOf")(function* bookOf(
       profileId: ProfileId
     ) {
-      const documents = yield* store.documents(profileId);
-      const exceptions = yield* store.exceptions(profileId);
-      const payments = yield* store.payments(profileId);
-      const sources = yield* store.sources(profileId);
-
-      const book: InvoiceBook = { documents, exceptions, payments, sources };
+      const book: InvoiceBook = yield* Effect.all(
+        {
+          documents: store.documents(profileId),
+          exceptions: store.exceptions(profileId),
+          payments: store.payments(profileId),
+          sources: store.sources(profileId),
+        },
+        { concurrency: "unbounded" }
+      );
 
       return book;
     });

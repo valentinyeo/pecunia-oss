@@ -1,5 +1,5 @@
 import type { Payee, RateLookup } from "@pecunia/core/model";
-import { Context, Effect, Layer, Match, Option } from "effect";
+import { Context, Effect, Layer, Match, Option, Predicate } from "effect";
 
 import { taxOwedOf, totalBalanceOf } from "./balance.js";
 import {
@@ -28,7 +28,7 @@ import {
 } from "./date.js";
 import { ReportSourceError, unknownCategoryOf } from "./errors.js";
 import type { ReportContractFailure } from "./errors.js";
-import { fixedCostsOf } from "./fixed-costs.js";
+import { fixedCostsOf, recurringVendorKeysFromMonths } from "./fixed-costs.js";
 import {
   dailySpend,
   flowsIn,
@@ -546,6 +546,24 @@ export class ReportService extends Context.Service<
     const months = Effect.fn("ReportService.months")(function* months(
       scope: ReadScope
     ) {
+      const heldMonths = source.months;
+      const { mixesBaseCurrency } = source;
+
+      if (heldMonths !== undefined && mixesBaseCurrency !== undefined) {
+        const [, mixed, held] = yield* Effect.all(
+          [
+            source.baseCurrency(scope.profileId),
+            mixesBaseCurrency(scope.profileId),
+            heldMonths(scope.profileId),
+          ],
+          { concurrency: "unbounded" }
+        );
+
+        if (!mixed) {
+          return { months: held };
+        }
+      }
+
       const book = yield* ledgerOf(scope);
 
       return { months: monthsHeld(book.flows) };
@@ -589,13 +607,60 @@ export class ReportService extends Context.Service<
 
     const fixedCosts = Effect.fn("ReportService.fixedCosts")(
       function* fixedCosts(scope: ReadScope, window: FixedCostsWindow) {
+        const aliasesOf =
+          source.merchantAliases === undefined
+            ? Effect.succeed<readonly MerchantAliasRule[]>([])
+            : source.merchantAliases(scope.profileId);
+
+        const vendorMonthsOf = source.spendVendorMonths;
+        const { mixesBaseCurrency } = source;
+        const today = yield* source.today(scope.profileId);
+        const bound = resolveFixedCostsWindow(window, today);
+
+        if (
+          vendorMonthsOf !== undefined &&
+          mixesBaseCurrency !== undefined &&
+          Predicate.isTagged(bound, "Between")
+        ) {
+          const [windowRead, recurring, aliases, vendorMonths, mixed] =
+            yield* Effect.all(
+              [
+                Effect.result(bookOf(scope, bound)),
+                source.recurring(scope.profileId),
+                aliasesOf,
+                vendorMonthsOf(scope.profileId),
+                mixesBaseCurrency(scope.profileId),
+              ],
+              { concurrency: "unbounded" }
+            );
+
+          if (!mixed) {
+            const windowBook = yield* Effect.fromResult(windowRead);
+
+            return yield* fixedCostsOf({
+              allFlows: windowBook.flows,
+              bound,
+              currency: windowBook.currency,
+              merchantAliases: aliases,
+              payees: windowBook.payees,
+              recurringCharges: recurring,
+              recurringVendorKeys: recurringVendorKeysFromMonths(
+                vendorMonths,
+                windowBook.payees,
+                recurring,
+                aliases
+              ),
+              today,
+              tree: windowBook.tree,
+            });
+          }
+        }
+
         const [book, charges, merchantAliases] = yield* Effect.all(
           [
             bookOf(scope, wholeBook),
             source.recurring(scope.profileId),
-            source.merchantAliases === undefined
-              ? Effect.succeed<readonly MerchantAliasRule[]>([])
-              : source.merchantAliases(scope.profileId),
+            aliasesOf,
           ],
           { concurrency: "unbounded" }
         );

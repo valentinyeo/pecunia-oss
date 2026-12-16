@@ -28,25 +28,58 @@ const nonEmpty = <A>(head: A, rest: readonly A[]): readonly [A, ...A[]] => [
   ...rest,
 ];
 
+interface PaymentLinks {
+  readonly documents: ReadonlyMap<string, readonly InvoiceDocument[]>;
+  readonly exceptions: ReadonlyMap<string, readonly InvoiceException[]>;
+}
+
+const byTransaction = <A>(
+  items: readonly A[],
+  transactionIdOf: (item: A) => string | undefined
+): ReadonlyMap<string, readonly A[]> => {
+  const grouped = new Map<string, A[]>();
+
+  for (const item of items) {
+    const transactionId = transactionIdOf(item);
+
+    if (transactionId !== undefined) {
+      const group = grouped.get(transactionId) ?? [];
+
+      group.push(item);
+      grouped.set(transactionId, group);
+    }
+  }
+
+  return grouped;
+};
+
+const documentTransactionIdOf = (
+  document: InvoiceDocument
+): string | undefined => Option.getOrUndefined(document.transactionId);
+
+const exceptionTransactionIdOf = (exception: InvoiceException): string =>
+  exception.transactionId;
+
+const linksOf = (book: InvoiceBook): PaymentLinks => ({
+  documents: byTransaction(book.documents, documentTransactionIdOf),
+  exceptions: byTransaction(book.exceptions, exceptionTransactionIdOf),
+});
+
 const documentsFor = (
-  book: InvoiceBook,
+  links: PaymentLinks,
   payment: Payment
 ): readonly InvoiceDocument[] =>
-  book.documents.filter(
-    (document) =>
-      document.profileId === payment.profileId &&
-      Option.getOrUndefined(document.transactionId) === payment.id
+  (links.documents.get(payment.id) ?? []).filter(
+    (document) => document.profileId === payment.profileId
   );
 
 const exceptionFor = (
-  book: InvoiceBook,
+  links: PaymentLinks,
   payment: Payment
 ): Option.Option<InvoiceException> =>
   Option.fromUndefinedOr(
-    book.exceptions.find(
-      (exception) =>
-        exception.profileId === payment.profileId &&
-        exception.transactionId === payment.id
+    (links.exceptions.get(payment.id) ?? []).find(
+      (exception) => exception.profileId === payment.profileId
     )
   );
 
@@ -67,18 +100,18 @@ const invoicedStatus = (
     : PaymentInvoiceStatusSchema.cases.Invoiced.make({ documents: ids });
 };
 
-export const statusOf = (
-  book: InvoiceBook,
+const linkedStatusOf = (
+  links: PaymentLinks,
   payment: Payment
 ): PaymentInvoiceStatus => {
-  const documents = documentsFor(book, payment);
+  const documents = documentsFor(links, payment);
   const [head, ...rest] = documents;
 
   if (head !== undefined) {
     return invoicedStatus(nonEmpty(head, rest));
   }
 
-  return Option.match(exceptionFor(book, payment), {
+  return Option.match(exceptionFor(links, payment), {
     onNone: () => PaymentInvoiceStatusSchema.cases.Missing.make({}),
     onSome: (exception) =>
       PaymentInvoiceStatusSchema.cases.Excepted.make({
@@ -102,16 +135,22 @@ const compareRows = (
   return left.transactionId < right.transactionId ? -1 : 1;
 };
 
+export const statusOf = (
+  book: InvoiceBook,
+  payment: Payment
+): PaymentInvoiceStatus => linkedStatusOf(linksOf(book), payment);
+
 export const outgoingPaymentsOf = (
   payments: readonly Payment[]
 ): readonly Payment[] =>
   payments.filter((payment) => payment.direction === "out");
 
-export const statusRowOf = (
+const linkedStatusRowOf = (
   book: InvoiceBook,
+  links: PaymentLinks,
   payment: Payment
 ): InvoiceStatusRow => {
-  const status = statusOf(book, payment);
+  const status = linkedStatusOf(links, payment);
 
   const needsHuman = Predicate.isTagged(status, "Missing")
     ? payment.needsHuman
@@ -147,10 +186,20 @@ export const statusRowOf = (
     : { ...withRawDescription, spendingType: payment.spendingType };
 };
 
-export const statusRowsOf = (book: InvoiceBook): readonly InvoiceStatusRow[] =>
-  outgoingPaymentsOf(book.payments)
-    .map((payment) => statusRowOf(book, payment))
+export const statusRowOf = (
+  book: InvoiceBook,
+  payment: Payment
+): InvoiceStatusRow => linkedStatusRowOf(book, linksOf(book), payment);
+
+export const statusRowsOf = (
+  book: InvoiceBook
+): readonly InvoiceStatusRow[] => {
+  const links = linksOf(book);
+
+  return outgoingPaymentsOf(book.payments)
+    .map((payment) => linkedStatusRowOf(book, links, payment))
     .toSorted(compareRows);
+};
 
 export const rowsInMonth = (
   rows: readonly InvoiceStatusRow[],

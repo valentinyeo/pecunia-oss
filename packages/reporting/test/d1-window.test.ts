@@ -1,19 +1,24 @@
 import { describe, expect, it } from "@effect/vitest";
 import { CurrentPerson, PersonSchema } from "@pecunia/access";
 import { openDemoSqliteLayer } from "@pecunia/database/node-sqlite";
+import { SqliteClient } from "@pecunia/database/sqlite-client";
 import { Effect, Layer, Option, Ref, Schema } from "effect";
 
 import {
+  listMonths,
+  readFixedCosts,
   readIncome,
   readSpending,
   spendingSummary,
 } from "../src/capabilities.js";
 import { d1ReportSourceLayer } from "../src/d1.js";
 import { wholeBook } from "../src/date.js";
-import type { Bound, ProfileId } from "../src/model.js";
+import { MixedCurrency } from "../src/errors.js";
+import type { Bound, FixedCostsWindow, ProfileId } from "../src/model.js";
 import {
   BoundSchema,
   DateOnlySchema,
+  FixedCostsWindowSchema,
   PeriodChoiceSchema,
   ProfileIdSchema,
   YearMonthSchema,
@@ -22,6 +27,36 @@ import { ReportService } from "../src/service.js";
 import { ReportSource } from "../src/source.js";
 
 const seededProfileId = "0192f0c1-0001-702d-8484-48490b729601";
+
+type Source = ReportSource["Service"];
+
+const wholeBookSourceOf = (
+  source: Source,
+  transactions: Source["transactions"]
+): Source => {
+  const base: Source = {
+    accounts: source.accounts,
+    baseCurrency: source.baseCurrency,
+    categories: source.categories,
+    holdings: source.holdings,
+    obligations: source.obligations,
+    payees: source.payees,
+    profile: source.profile,
+    rates: source.rates,
+    recurring: source.recurring,
+    today: source.today,
+    transactions,
+  };
+
+  const withCompliance: Source =
+    source.compliance === undefined
+      ? base
+      : { ...base, compliance: source.compliance };
+
+  return source.merchantAliases === undefined
+    ? withCompliance
+    : { ...withCompliance, merchantAliases: source.merchantAliases };
+};
 
 const recordingBookLayer = (
   loaded: Ref.Ref<readonly string[]>,
@@ -56,7 +91,9 @@ const recordingBookLayer = (
             );
         };
 
-        return { ...source, transactions };
+        return honourWindow
+          ? { ...source, transactions }
+          : wholeBookSourceOf(source, transactions);
       })
     ).pipe(Layer.provide(d1ReportSourceLayer({ today })));
 
@@ -90,11 +127,46 @@ const readBoundedReports = Effect.gen(function* readBoundedBook() {
   };
 });
 
-const readWith = (honourWindow: boolean) =>
+const seededProfile = Schema.decodeEffect(ProfileIdSchema)(seededProfileId);
+
+const heldMonths = seededProfile.pipe(
+  Effect.flatMap((profileId) => listMonths.handler({ profileId }))
+);
+
+const fixedCostsFor = (window: FixedCostsWindow) =>
+  seededProfile.pipe(
+    Effect.flatMap((profileId) => readFixedCosts.handler({ profileId, window }))
+  );
+
+const lastMonth = FixedCostsWindowSchema.cases.LastMonth.make({});
+
+const lastTwelveMonths = FixedCostsWindowSchema.cases.Months.make({
+  count: 12,
+});
+
+const withForeignBaseRow = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* storeForeignBaseRow() {
+    const sqlite = yield* SqliteClient;
+
+    yield* sqlite.execute("PRAGMA foreign_keys = OFF");
+
+    yield* sqlite.execute(
+      "UPDATE transactions SET source_currency = 'USD', base_currency = 'USD' WHERE external_id = 'transaction-demo-06'"
+    );
+
+    yield* sqlite.execute("PRAGMA foreign_keys = ON");
+
+    return yield* read;
+  });
+
+const readWith = <A, E>(
+  honourWindow: boolean,
+  read: Effect.Effect<A, E, CurrentPerson | ReportService | SqliteClient>
+) =>
   Effect.gen(function* readThroughRecordingBook() {
     const loaded = yield* Ref.make<readonly string[]>([]);
 
-    const reports = yield* readBoundedReports.pipe(
+    const reports = yield* read.pipe(
       Effect.provide(recordingBookLayer(loaded, honourWindow))
     );
 
@@ -106,8 +178,8 @@ describe("period-scoped reports read only the period's rows from D1", () => {
     "gives the same Spending, Income and spending summary totals while loading only lines dated inside the period",
     () =>
       Effect.gen(function* compareWindowedReads() {
-        const windowed = yield* readWith(true);
-        const wholeBookRead = yield* readWith(false);
+        const windowed = yield* readWith(true, readBoundedReports);
+        const wholeBookRead = yield* readWith(false, readBoundedReports);
 
         expect(windowed.reports).toEqual(wholeBookRead.reports);
         expect(windowed.loaded.length).toBeGreaterThan(0);
@@ -120,6 +192,104 @@ describe("period-scoped reports read only the period's rows from D1", () => {
         );
 
         expect(outside).toEqual([]);
+      })
+  );
+});
+
+describe("month list and fixed costs skip the whole-book row read", () => {
+  it.effect(
+    "lists the months that hold counted lines without loading a single transaction row",
+    () =>
+      Effect.gen(function* compareMonthLists() {
+        const fast = yield* readWith(true, heldMonths);
+        const wholeBookRead = yield* readWith(false, heldMonths);
+
+        expect(fast.reports).toEqual(wholeBookRead.reports);
+
+        expect(fast.reports.months).toEqual([
+          "2025-11",
+          "2025-10",
+          "2025-09",
+          "2025-05",
+          "2025-04",
+          "2025-03",
+          "2025-02",
+          "2025-01",
+        ]);
+
+        expect(fast.loaded).toEqual([]);
+        expect(wholeBookRead.loaded.length).toBeGreaterThan(0);
+      })
+  );
+
+  it.effect(
+    "gives the same fixed costs for last month and the last twelve months while last month loads only November's lines",
+    () =>
+      Effect.gen(function* compareFixedCosts() {
+        const fastLastMonth = yield* readWith(true, fixedCostsFor(lastMonth));
+
+        const wholeLastMonth = yield* readWith(false, fixedCostsFor(lastMonth));
+
+        const fastLastYear = yield* readWith(
+          true,
+          fixedCostsFor(lastTwelveMonths)
+        );
+
+        const wholeLastYear = yield* readWith(
+          false,
+          fixedCostsFor(lastTwelveMonths)
+        );
+
+        expect(fastLastMonth.reports).toEqual(wholeLastMonth.reports);
+        expect(fastLastYear.reports).toEqual(wholeLastYear.reports);
+
+        const coffee = fastLastMonth.reports.categories
+          .flatMap((category) => category.vendors)
+          .filter((vendor) => vendor.vendor === "Demo Coffee");
+
+        expect(coffee.map((vendor) => vendor.recurring)).toEqual([true]);
+
+        const outside = fastLastMonth.loaded.filter(
+          (date) => date < "2025-11-01" || date > "2025-11-30"
+        );
+
+        expect(fastLastMonth.loaded.length).toBeGreaterThan(0);
+        expect(outside).toEqual([]);
+
+        expect(wholeLastMonth.loaded.length).toBeGreaterThan(
+          fastLastMonth.loaded.length
+        );
+      })
+  );
+
+  it.effect(
+    "still refuses a book with a line in another base currency, even an ignored line outside the window",
+    () =>
+      Effect.gen(function* compareMixedCurrencyRefusals() {
+        const fastMonths = yield* readWith(
+          true,
+          withForeignBaseRow(heldMonths).pipe(Effect.flip)
+        );
+
+        const wholeMonths = yield* readWith(
+          false,
+          withForeignBaseRow(heldMonths).pipe(Effect.flip)
+        );
+
+        const fastCosts = yield* readWith(
+          true,
+          withForeignBaseRow(fixedCostsFor(lastMonth)).pipe(Effect.flip)
+        );
+
+        const wholeCosts = yield* readWith(
+          false,
+          withForeignBaseRow(fixedCostsFor(lastMonth)).pipe(Effect.flip)
+        );
+
+        expect(fastMonths.reports).toBeInstanceOf(MixedCurrency);
+        expect(fastMonths.reports).toEqual(wholeMonths.reports);
+        expect(fastCosts.reports).toBeInstanceOf(MixedCurrency);
+        expect(fastCosts.reports).toEqual(wholeCosts.reports);
       })
   );
 });

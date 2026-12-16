@@ -32,6 +32,7 @@ import type {
   HoldingPosition,
   ProfileId,
   RecurringCharge,
+  YearMonth,
 } from "./model.js";
 import {
   AccountBalanceSchema,
@@ -40,11 +41,14 @@ import {
   DateOnlySchema,
   EntityProfileSchema,
   HoldingPositionSchema,
+  PayeeIdSchema,
   RecurringChargeSchema,
   StaleFeedAccountSchema,
+  YearMonthSchema,
 } from "./model.js";
+import { compareText } from "./money.js";
 import { ReportSource } from "./source.js";
-import type { EntityComplianceSnapshot } from "./source.js";
+import type { EntityComplianceSnapshot, SpendVendorMonth } from "./source.js";
 import type { MerchantAliasRule } from "./vendor-canonical.js";
 
 const ProfileCurrencyRowSchema = Schema.Struct({
@@ -139,6 +143,21 @@ const TransactionRowSchema = Schema.Struct({
   value_date: Schema.String,
 });
 
+const HeldMonthRowSchema = Schema.Struct({
+  month: YearMonthSchema,
+});
+
+const SpendVendorMonthRowSchema = Schema.Struct({
+  month: YearMonthSchema,
+  payee_id: Schema.NullOr(PayeeIdSchema),
+  raw_description: Schema.String,
+  raw_merchant: Schema.String,
+});
+
+const MixedCurrencyRowSchema = Schema.Struct({
+  mixed: Schema.Int,
+});
+
 const ProfileRowSchema = Schema.Struct({
   kind: Schema.String,
   name: Schema.String,
@@ -194,6 +213,11 @@ const MS_PER_DAY = 86_400_000;
 const STALE_FEED_DAYS = 7;
 
 const MISSING_INVOICES_WINDOW_DAYS = 90;
+
+const COUNTED_FLOW_SQL =
+  "t.status = 'posted' AND t.direction <> 'neutral' AND t.classification NOT IN ('excluded', 'internal_transfer', 'self_transfer')";
+
+const SPEND_FLOW_SQL = `${COUNTED_FLOW_SQL} AND t.direction = 'out' AND t.classification <> 'tax_payment'`;
 
 type ObligationRow = typeof ObligationRowSchema.Type;
 
@@ -824,6 +848,72 @@ export const d1ReportSourceLayer = (
           );
       };
 
+      const mixesBaseCurrency = (
+        profileId: ProfileId
+      ): Effect.Effect<boolean, ReportSourceError> =>
+        sqlite
+          .query(
+            `SELECT EXISTS (
+               SELECT 1
+               FROM transactions t
+               JOIN profiles p ON p.id = t.profile_id
+               WHERE t.profile_id = ? AND t.base_currency <> p.base_currency
+             ) AS mixed`,
+            [profileId],
+            MixedCurrencyRowSchema
+          )
+          .pipe(
+            Effect.mapError(sourceFailed("check transaction base currencies")),
+            Effect.map((rows) => rows.some((row) => row.mixed !== 0))
+          );
+
+      const months = (
+        profileId: ProfileId
+      ): Effect.Effect<readonly YearMonth[], ReportSourceError> =>
+        sqlite
+          .query(
+            `SELECT DISTINCT substr(t.value_date, 1, 7) AS month
+             FROM transactions t
+             WHERE t.profile_id = ? AND ${COUNTED_FLOW_SQL}`,
+            [profileId],
+            HeldMonthRowSchema
+          )
+          .pipe(
+            Effect.mapError(sourceFailed("read transaction months")),
+            Effect.map((rows) =>
+              rows
+                .map((row) => row.month)
+                .toSorted((left, right) => compareText(right, left))
+            )
+          );
+
+      const spendVendorMonths = (
+        profileId: ProfileId
+      ): Effect.Effect<readonly SpendVendorMonth[], ReportSourceError> =>
+        sqlite
+          .query(
+            `SELECT DISTINCT
+               substr(t.value_date, 1, 7) AS month,
+               t.payee_id,
+               t.raw_merchant,
+               t.raw_description
+             FROM transactions t
+             WHERE t.profile_id = ? AND ${SPEND_FLOW_SQL}`,
+            [profileId],
+            SpendVendorMonthRowSchema
+          )
+          .pipe(
+            Effect.mapError(sourceFailed("read spend vendor months")),
+            Effect.map((rows) =>
+              rows.map((row) => ({
+                month: row.month,
+                payeeId: Option.fromNullishOr(row.payee_id),
+                rawDescription: row.raw_description,
+                rawMerchant: row.raw_merchant,
+              }))
+            )
+          );
+
       const profile = (
         profileId: ProfileId
       ): Effect.Effect<EntityProfile, ReportSourceError> =>
@@ -1037,12 +1127,15 @@ export const d1ReportSourceLayer = (
         compliance,
         holdings,
         merchantAliases,
+        mixesBaseCurrency,
+        months,
         obligations,
         payees,
         profile,
         rates: () => (query) =>
           Option.fromNullishOr(rateCache.get(rateKey(query.from, query.to))),
         recurring,
+        spendVendorMonths,
         today: resolveToday,
         transactions,
       };
