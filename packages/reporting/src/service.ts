@@ -16,6 +16,7 @@ import {
 import { controlRoomOf, entityOf } from "./control-room.js";
 import type { EntitySummary } from "./control-room.js";
 import {
+  boundOf,
   endOfMonth,
   monthBound,
   monthOfDate,
@@ -90,6 +91,24 @@ const periodOf = (choice: PeriodChoice, today: DateOnly): Period => ({
   bound: resolvePeriod(choice, today),
   choice,
 });
+
+const unionBound = (left: Bound, right: Bound): Bound =>
+  Match.value(left).pipe(
+    Match.tag("All", () => wholeBook),
+    Match.tag("Between", (first) =>
+      Match.value(right).pipe(
+        Match.tag("All", () => wholeBook),
+        Match.tag("Between", (second) =>
+          boundOf(
+            first.from < second.from ? first.from : second.from,
+            first.to > second.to ? first.to : second.to
+          )
+        ),
+        Match.exhaustive
+      )
+    ),
+    Match.exhaustive
+  );
 
 const spanOfBound = (
   bound: Bound,
@@ -182,12 +201,13 @@ export class ReportService extends Context.Service<
     const source = yield* ReportSource;
 
     const ledgerOf = Effect.fn("ReportService.ledger")(function* ledgerOf(
-      scope: ReadScope
+      scope: ReadScope,
+      bound: Bound = wholeBook
     ) {
       const tables = yield* Effect.all(
         {
           currency: source.baseCurrency(scope.profileId),
-          transactions: source.transactions(scope.profileId, wholeBook),
+          transactions: source.transactions(scope.profileId, bound),
         },
         { concurrency: "unbounded" }
       );
@@ -282,20 +302,23 @@ export class ReportService extends Context.Service<
       scope: ReadScope,
       choice: PeriodChoice
     ) {
+      const today = yield* source.today(scope.profileId);
+      const period = periodOf(choice, today);
+      const month = monthOfDate(today);
+      const window = unionBound(period.bound, monthBound(month));
+
       const [book, accountBalances, obligations] = yield* Effect.all(
         [
-          bookOf(scope, wholeBook),
+          bookOf(scope, window),
           source.accounts(scope.profileId),
           source.obligations(scope.profileId),
         ],
         { concurrency: "unbounded" }
       );
 
-      const period = periodOf(choice, book.today);
       const flows = flowsIn(book.flows, period.bound);
       const totals = yield* totalsOf(flows, book.currency);
       const span = spanOfBound(period.bound, flows);
-      const month = monthOfDate(book.today);
 
       const monthSpend = yield* totalsOf(
         byMonth(book.flows, month),
@@ -592,7 +615,7 @@ export class ReportService extends Context.Service<
 
     const monthlyTotals = Effect.fn("ReportService.monthlyTotals")(
       function* monthlyTotals(scope: ReadScope, bound: Bound) {
-        const book = yield* ledgerOf(scope);
+        const book = yield* ledgerOf(scope, bound);
         const flows = flowsIn(book.flows, bound);
         const periodMonths = monthsOfPeriod(bound, flows);
 
