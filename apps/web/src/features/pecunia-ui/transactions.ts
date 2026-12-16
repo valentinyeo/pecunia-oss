@@ -7,7 +7,6 @@ import * as stylex from "@stylexjs/stylex";
 import { Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
-import type { SpendingOverrideChoice } from "../../client/pecunia-ui/queries.js";
 import {
   DirectionFilterName,
   EditBankLineCategoryCommand,
@@ -367,7 +366,9 @@ const hmrcCountsOf = (
   };
 };
 
-const spendingOverrideMessageOf = (choice: SpendingOverrideChoice): string => {
+const spendingOverrideMessageOf = (
+  choice: typeof SpendingOverrideChoiceSchema.Type
+): string => {
   if (choice === null) {
     return "Transaction follows its category HMRC rule again.";
   }
@@ -451,23 +452,24 @@ const renderNonBusinessBanner = ({
   const body = h.div.class(sx(txHmrcStyles.alertBody)).children(title, note);
   const viewingFlagged = tax === "non_business";
 
+  const actionClass = sx(
+    pecuniaUiStyles.button,
+    !viewingFlagged && pecuniaUiStyles.buttonPrimary
+  );
+
+  const clickAction = TransactionsMessage.ClickedTaxFilter({
+    tax: viewingFlagged ? "all" : "non_business",
+  });
+
+  const actionLabel = viewingFlagged
+    ? "Show all transactions"
+    : "Show non-business only";
+
   const actionBtn = h.button
     .attr("type", "button")
-    .class(
-      sx(
-        pecuniaUiStyles.button,
-        !viewingFlagged && pecuniaUiStyles.buttonPrimary
-      )
-    )
-    .on(
-      "click",
-      TransactionsMessage.ClickedTaxFilter({
-        tax: viewingFlagged ? "all" : "non_business",
-      })
-    )
-    .children(
-      viewingFlagged ? "Show all transactions" : "Show non-business only"
-    );
+    .class(actionClass)
+    .on("click", clickAction)
+    .children(actionLabel);
 
   return h.div
     .attr("role", "region")
@@ -616,9 +618,7 @@ const renderMerchantCell = ({
 
   const rawDesc =
     line.raw.description.length > 0 && line.raw.description !== title
-      ? h.span
-          .class(sx(pecuniaUiStyles.rowMeta))
-          .children(line.raw.description)
+      ? h.span.class(sx(pecuniaUiStyles.rowMeta)).children(line.raw.description)
       : null;
 
   const noteMeta =
@@ -824,17 +824,16 @@ const renderTransactionRow = ({
 
   const categoryCell = renderCategoryCell({ categoryOptions, h, line, title });
 
-  return h.tr
-    .key(line.id)
-    .class(rowClass)
-    .children(
-      h.td.class(lineCellClass.date).children(formatDay(line.valueDate)),
-      descCell,
-      categoryCell,
-      h.td.class(lineCellClass.review).children(statusBadges),
-      h.td.class(lineCellClass.amount).children(amountText),
-      h.td.class(lineCellClass.actions).children(actionRow)
-    );
+  const rowEl = h.tr.key(line.id).class(rowClass);
+
+  return rowEl.children(
+    h.td.class(lineCellClass.date).children(formatDay(line.valueDate)),
+    descCell,
+    categoryCell,
+    h.td.class(lineCellClass.review).children(statusBadges),
+    h.td.class(lineCellClass.amount).children(amountText),
+    h.td.class(lineCellClass.actions).children(actionRow)
+  );
 };
 
 export const TransactionsPage = Html.component({
