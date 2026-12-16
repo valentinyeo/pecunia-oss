@@ -13,7 +13,7 @@ import {
   stackedMonthsOf,
   uncategorisedOf,
 } from "./categories.js";
-import { controlRoomOf, entityOf } from "./control-room.js";
+import { baselineMonthsOf, controlRoomOf, entityOf } from "./control-room.js";
 import type { EntitySummary } from "./control-room.js";
 import {
   boundOf,
@@ -136,6 +136,13 @@ const summaryMonthsOf = (bound: Bound): readonly YearMonth[] =>
     Match.tag("Between", () => monthsOfBound(bound)),
     Match.exhaustive
   );
+
+const paceBoundOf = (today: DateOnly): Bound => {
+  const baseline = baselineMonthsOf(today);
+  const firstMonth = baseline.at(0) ?? monthOfDate(today);
+
+  return boundOf(startOfMonth(firstMonth), endOfMonth(monthOfDate(today)));
+};
 
 const byMonth = (flows: readonly Flow[], month: YearMonth): readonly Flow[] =>
   flows.filter((flow) => monthOfDate(flow.transaction.valueDate) === month);
@@ -349,33 +356,86 @@ export class ReportService extends Context.Service<
     });
 
     const entityBookOf = Effect.fn("ReportService.entityBook")(
-      function* entityBookOf(scope: ReadScope) {
+      function* entityBookOf(scope: ReadScope, choice: PeriodChoice) {
+        const { controlRoomSummary, mixesBaseCurrency } = source;
+
+        const entityTables = Effect.gen(function* readEntityTables() {
+          const tables = yield* Effect.all(
+            {
+              accounts: source.accounts(scope.profileId),
+              charges: source.recurring(scope.profileId),
+              compliance: complianceOf(scope),
+              holdings: source.holdings(scope.profileId),
+              obligations: source.obligations(scope.profileId),
+              profile: source.profile(scope.profileId),
+            },
+            { concurrency: "unbounded" }
+          );
+
+          return {
+            ...tables,
+            compliance: Option.getOrUndefined(tables.compliance),
+            profileId: scope.profileId,
+            rates: ratesOf(scope),
+          };
+        });
+
+        if (
+          controlRoomSummary === undefined ||
+          mixesBaseCurrency === undefined
+        ) {
+          const read = yield* Effect.all(
+            {
+              book: categorisedOf(scope, wholeBook),
+              entity: entityTables,
+              today: source.today(scope.profileId),
+            },
+            { concurrency: "unbounded" }
+          );
+
+          return {
+            ...read.entity,
+            currency: read.book.currency,
+            flows: read.book.flows,
+            today: read.today,
+            tree: read.book.tree,
+          };
+        }
+
+        const today = yield* source.today(scope.profileId);
+        const bound = resolvePeriod(choice, today);
+
         const tables = yield* Effect.all(
           {
-            accounts: source.accounts(scope.profileId),
-            book: bookOf(scope, wholeBook),
-            charges: source.recurring(scope.profileId),
-            compliance: complianceOf(scope),
-            holdings: source.holdings(scope.profileId),
-            obligations: source.obligations(scope.profileId),
-            profile: source.profile(scope.profileId),
+            book: Effect.result(categorisedOf(scope, paceBoundOf(today))),
+            entity: entityTables,
+            mixed: mixesBaseCurrency(scope.profileId),
+            summary: controlRoomSummary(scope.profileId, today, bound),
           },
           { concurrency: "unbounded" }
         );
 
+        if (!tables.mixed && Option.isSome(tables.summary)) {
+          const book = yield* Effect.fromResult(tables.book);
+
+          return {
+            ...tables.entity,
+            currency: book.currency,
+            flows: book.flows,
+            summary: tables.summary.value,
+            today,
+            tree: book.tree,
+          };
+        }
+
+        const whole = yield* categorisedOf(scope, wholeBook);
+
         return {
-          accounts: tables.accounts,
-          charges: tables.charges,
-          compliance: Option.getOrUndefined(tables.compliance),
-          currency: tables.book.currency,
-          flows: tables.book.flows,
-          holdings: tables.holdings,
-          obligations: tables.obligations,
-          profile: tables.profile,
-          profileId: scope.profileId,
-          rates: ratesOf(scope),
-          today: tables.book.today,
-          tree: tables.book.tree,
+          ...tables.entity,
+          currency: whole.currency,
+          flows: whole.flows,
+          today,
+          tree: whole.tree,
         };
       }
     );
@@ -385,9 +445,11 @@ export class ReportService extends Context.Service<
         scopes: readonly ReadScope[],
         choice: PeriodChoice
       ) {
-        const books = yield* Effect.forEach(scopes, entityBookOf, {
-          concurrency: "unbounded",
-        });
+        const books = yield* Effect.forEach(
+          scopes,
+          (scope) => entityBookOf(scope, choice),
+          { concurrency: "unbounded" }
+        );
 
         const [first] = books;
 

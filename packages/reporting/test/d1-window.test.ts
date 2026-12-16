@@ -6,6 +6,7 @@ import { Effect, Layer, Option, Ref, Schema } from "effect";
 
 import {
   listMonths,
+  readControlRoom,
   readFixedCosts,
   readIncome,
   readSpending,
@@ -14,7 +15,12 @@ import {
 import { d1ReportSourceLayer } from "../src/d1.js";
 import { wholeBook } from "../src/date.js";
 import { MixedCurrency } from "../src/errors.js";
-import type { Bound, FixedCostsWindow, ProfileId } from "../src/model.js";
+import type {
+  Bound,
+  FixedCostsWindow,
+  PeriodChoice,
+  ProfileId,
+} from "../src/model.js";
 import {
   BoundSchema,
   DateOnlySchema,
@@ -142,6 +148,21 @@ const lastMonth = FixedCostsWindowSchema.cases.LastMonth.make({});
 
 const lastTwelveMonths = FixedCostsWindowSchema.cases.Months.make({
   count: 12,
+});
+
+const controlRoomFor = (period: PeriodChoice) =>
+  seededProfile.pipe(
+    Effect.flatMap((profileId) =>
+      readControlRoom.handler({ period, profileIds: [profileId] })
+    )
+  );
+
+const thisMonth = PeriodChoiceSchema.cases.Month.make({});
+
+const wholeHistory = PeriodChoiceSchema.cases.All.make({});
+
+const february = PeriodChoiceSchema.cases.NamedMonth.make({
+  month: YearMonthSchema.make("2025-02"),
 });
 
 const withForeignBaseRow = <A, E, R>(read: Effect.Effect<A, E, R>) =>
@@ -290,6 +311,48 @@ describe("month list and fixed costs skip the whole-book row read", () => {
         expect(fastMonths.reports).toEqual(wholeMonths.reports);
         expect(fastCosts.reports).toBeInstanceOf(MixedCurrency);
         expect(fastCosts.reports).toEqual(wholeCosts.reports);
+      })
+  );
+});
+
+describe("the control room reads only the pace window from D1", () => {
+  it.effect(
+    "gives the same control room for this month, all time and a month before the window while loading only September to December lines",
+    () =>
+      Effect.gen(function* compareControlRooms() {
+        for (const period of [thisMonth, wholeHistory, february]) {
+          const fast = yield* readWith(true, controlRoomFor(period));
+          const wholeBookRead = yield* readWith(false, controlRoomFor(period));
+
+          expect(fast.reports).toEqual(wholeBookRead.reports);
+          expect(fast.loaded.length).toBeGreaterThan(0);
+          expect(fast.loaded.length).toBeLessThan(wholeBookRead.loaded.length);
+
+          const outside = fast.loaded.filter(
+            (date) => date < "2025-09-01" || date > "2025-12-31"
+          );
+
+          expect(outside).toEqual([]);
+        }
+      })
+  );
+
+  it.effect(
+    "still refuses a book with a line in another base currency, even outside the pace window",
+    () =>
+      Effect.gen(function* compareControlRoomRefusals() {
+        const fast = yield* readWith(
+          true,
+          withForeignBaseRow(controlRoomFor(thisMonth)).pipe(Effect.flip)
+        );
+
+        const wholeBookRead = yield* readWith(
+          false,
+          withForeignBaseRow(controlRoomFor(thisMonth)).pipe(Effect.flip)
+        );
+
+        expect(fast.reports).toBeInstanceOf(MixedCurrency);
+        expect(fast.reports).toEqual(wholeBookRead.reports);
       })
   );
 });

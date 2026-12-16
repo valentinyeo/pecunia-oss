@@ -42,6 +42,7 @@ import type {
   SavingsRate,
   SpendMover,
   StaleFeedAccount,
+  Totals,
   VatThresholdWatchdog,
   WatchdogSeverity,
   YearMonth,
@@ -53,7 +54,10 @@ import {
   moneyOf,
   roundHalfAwayFromZero,
 } from "./money.js";
-import type { EntityComplianceSnapshot } from "./source.js";
+import type {
+  ControlRoomLedgerSummary,
+  EntityComplianceSnapshot,
+} from "./source.js";
 
 export const BASELINE_MONTHS = 3;
 
@@ -96,6 +100,7 @@ export interface EntityBook {
   readonly profile: EntityProfile;
   readonly profileId: ProfileId;
   readonly rates: RateLookup;
+  readonly summary?: ControlRoomLedgerSummary | undefined;
   readonly today: DateOnly;
   readonly tree: CategoryTree;
 }
@@ -369,13 +374,55 @@ export const spendMoversOf = (
     return movers;
   });
 
+const incomeOf = (totals: Totals): bigint =>
+  BigInt(totals.incomeMinor) + BigInt(totals.otherInMinor);
+
+const periodRawOf = (
+  book: EntityBook,
+  bound: Bound
+): Effect.Effect<
+  { readonly incomeMinor: bigint; readonly spendMinor: bigint },
+  ReportOverflow
+> => {
+  const { summary } = book;
+
+  if (summary !== undefined) {
+    return Effect.succeed({
+      incomeMinor: summary.periodIncomeMinor,
+      spendMinor: summary.periodSpendMinor,
+    });
+  }
+
+  return totalsOf(flowsIn(book.flows, bound), book.currency).pipe(
+    Effect.map((totals) => ({
+      incomeMinor: incomeOf(totals),
+      spendMinor: BigInt(totals.spendMinor),
+    }))
+  );
+};
+
+const rollingIncomeOf = (
+  book: EntityBook
+): Effect.Effect<bigint, ReportOverflow> => {
+  const { summary } = book;
+
+  if (summary !== undefined) {
+    return Effect.succeed(summary.rolling12mIncomeMinor);
+  }
+
+  return totalsOf(
+    flowsIn(book.flows, boundOf(addDays(book.today, -364), book.today)),
+    book.currency
+  ).pipe(Effect.map(incomeOf));
+};
+
 export const entityOf = (
   book: EntityBook,
   bound: Bound,
   currency: CurrencyCode
 ): Effect.Effect<EntitySummary, BalanceFailure> =>
   Effect.gen(function* entitySummary() {
-    const totals = yield* totalsOf(flowsIn(book.flows, bound), book.currency);
+    const period = yield* periodRawOf(book, bound);
     const month = monthOfDate(book.today);
 
     const monthTotals = yield* totalsOf(
@@ -400,31 +447,28 @@ export const entityOf = (
     const incomeMinor = yield* inCurrency(
       book,
       currency,
-      BigInt(totals.incomeMinor) + BigInt(totals.otherInMinor),
+      period.incomeMinor,
       "income in the period"
     );
 
     const spendMinor = yield* inCurrency(
       book,
       currency,
-      BigInt(totals.spendMinor),
+      period.spendMinor,
       "spend in the period"
     );
 
     const balance = yield* totalBalanceOf(book.accounts, currency, book.rates);
     const invested = yield* investedOf(book.holdings, currency, book.rates);
     const recurring = yield* recurringOf(book.charges, currency, book.rates);
-    const inbox = inboxOf(book.flows);
+
+    const inbox =
+      book.summary === undefined ? inboxOf(book.flows) : book.summary.inbox;
+
     const income = BigInt(incomeMinor);
     const spend = BigInt(spendMinor);
 
-    const rollingTotals = yield* totalsOf(
-      flowsIn(book.flows, boundOf(addDays(book.today, -364), book.today)),
-      book.currency
-    );
-
-    const rollingRaw =
-      BigInt(rollingTotals.incomeMinor) + BigInt(rollingTotals.otherInMinor);
+    const rollingRaw = yield* rollingIncomeOf(book);
 
     const rolling12mRoomMinor = yield* inCurrency(
       book,

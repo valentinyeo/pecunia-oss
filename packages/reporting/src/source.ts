@@ -17,6 +17,7 @@ import type {
   DateOnly,
   EntityProfile,
   HoldingPosition,
+  InboxCounts,
   PayeeId,
   ProfileId,
   RecurringCharge,
@@ -24,6 +25,13 @@ import type {
   YearMonth,
 } from "./model.js";
 import type { MerchantAliasRule } from "./vendor-canonical.js";
+
+export interface ControlRoomLedgerSummary {
+  readonly inbox: InboxCounts;
+  readonly periodIncomeMinor: bigint;
+  readonly periodSpendMinor: bigint;
+  readonly rolling12mIncomeMinor: bigint;
+}
 
 export interface EntityComplianceSnapshot {
   readonly cancelledRebills: readonly CancelledRebill[];
@@ -54,6 +62,14 @@ export class ReportSource extends Context.Service<
     readonly compliance?: (
       profileId: ProfileId
     ) => Effect.Effect<EntityComplianceSnapshot, ReportSourceError>;
+    readonly controlRoomSummary?: (
+      profileId: ProfileId,
+      today: DateOnly,
+      bound: Bound
+    ) => Effect.Effect<
+      Option.Option<ControlRoomLedgerSummary>,
+      ReportSourceError
+    >;
     readonly holdings: (
       profileId: ProfileId
     ) => Effect.Effect<readonly HoldingPosition[], ReportSourceError>;

@@ -48,7 +48,11 @@ import {
 } from "./model.js";
 import { compareText } from "./money.js";
 import { ReportSource } from "./source.js";
-import type { EntityComplianceSnapshot, SpendVendorMonth } from "./source.js";
+import type {
+  ControlRoomLedgerSummary,
+  EntityComplianceSnapshot,
+  SpendVendorMonth,
+} from "./source.js";
 import type { MerchantAliasRule } from "./vendor-canonical.js";
 
 const ProfileCurrencyRowSchema = Schema.Struct({
@@ -154,6 +158,14 @@ const SpendVendorMonthRowSchema = Schema.Struct({
   raw_merchant: Schema.String,
 });
 
+const ControlRoomSummaryRowSchema = Schema.Struct({
+  period_income_minor: Schema.Finite,
+  period_spend_minor: Schema.Finite,
+  rolling_income_minor: Schema.Finite,
+  suggested_count: Schema.Int,
+  uncategorized_count: Schema.Int,
+});
+
 const MixedCurrencyRowSchema = Schema.Struct({
   mixed: Schema.Int,
 });
@@ -218,6 +230,13 @@ const COUNTED_FLOW_SQL =
   "t.status = 'posted' AND t.direction <> 'neutral' AND t.classification NOT IN ('excluded', 'internal_transfer', 'self_transfer')";
 
 const SPEND_FLOW_SQL = `${COUNTED_FLOW_SQL} AND t.direction = 'out' AND t.classification <> 'tax_payment'`;
+
+const INCOME_FLOW_SQL = `${COUNTED_FLOW_SQL} AND t.direction = 'in' AND t.classification <> 'refund'`;
+
+const BASE_AMOUNT_SQL =
+  "CASE WHEN t.source_currency = t.base_currency THEN t.source_minor ELSE t.base_minor END";
+
+type ControlRoomSummaryRow = typeof ControlRoomSummaryRowSchema.Type;
 
 type ObligationRow = typeof ObligationRowSchema.Type;
 
@@ -311,6 +330,31 @@ const transactionWindowOf = (bound: Bound): TransactionWindow =>
       }),
     })
   );
+
+const controlRoomSummaryOf = (
+  row: ControlRoomSummaryRow
+): Option.Option<ControlRoomLedgerSummary> => {
+  const sums = [
+    row.period_income_minor,
+    row.period_spend_minor,
+    row.rolling_income_minor,
+  ];
+
+  if (!sums.every((sum) => Number.isSafeInteger(sum))) {
+    return Option.none();
+  }
+
+  return Option.some({
+    inbox: {
+      suggestedCount: row.suggested_count,
+      totalNeedsAction: row.suggested_count + row.uncategorized_count,
+      uncategorizedCount: row.uncategorized_count,
+    },
+    periodIncomeMinor: BigInt(row.period_income_minor),
+    periodSpendMinor: BigInt(row.period_spend_minor),
+    rolling12mIncomeMinor: BigInt(row.rolling_income_minor),
+  });
+};
 
 const isoOf = (millis: number): string =>
   DateTime.formatIso(DateTime.makeUnsafe(millis));
@@ -848,6 +892,69 @@ export const d1ReportSourceLayer = (
           );
       };
 
+      const controlRoomSummary = (
+        profileId: ProfileId,
+        today: DateOnly,
+        bound: Bound
+      ): Effect.Effect<
+        Option.Option<ControlRoomLedgerSummary>,
+        ReportSourceError
+      > => {
+        const period = transactionWindowOf(bound);
+        const rollingFrom = addDays(today, -364);
+
+        return sqlite
+          .query(
+            `SELECT
+               COUNT(
+                 CASE WHEN f.kind = 'spend' AND f.categorization = 'suggested'
+                 THEN 1 END
+               ) AS suggested_count,
+               COUNT(
+                 CASE WHEN f.kind = 'spend'
+                   AND f.categorization NOT IN ('applied', 'confirmed', 'suggested')
+                 THEN 1 END
+               ) AS uncategorized_count,
+               COALESCE(SUM(
+                 CASE WHEN f.kind = 'income' AND f.in_period = 1
+                 THEN f.amount_minor END
+               ), 0) AS period_income_minor,
+               COALESCE(SUM(
+                 CASE WHEN f.kind = 'spend' AND f.in_period = 1
+                 THEN f.amount_minor END
+               ), 0) AS period_spend_minor,
+               COALESCE(SUM(
+                 CASE WHEN f.kind = 'income' AND f.in_rolling = 1
+                 THEN f.amount_minor END
+               ), 0) AS rolling_income_minor
+             FROM (
+               SELECT
+                 CASE
+                   WHEN ${SPEND_FLOW_SQL} THEN 'spend'
+                   WHEN ${INCOME_FLOW_SQL} THEN 'income'
+                   ELSE 'other'
+                 END AS kind,
+                 t.categorization,
+                 ${BASE_AMOUNT_SQL} AS amount_minor,
+                 CASE WHEN 1 = 1${period.sql} THEN 1 ELSE 0 END AS in_period,
+                 CASE WHEN t.value_date >= ? AND t.value_date <= ?
+                   THEN 1 ELSE 0 END AS in_rolling
+               FROM transactions t
+               WHERE t.profile_id = ?
+             ) f`,
+            [...period.params, rollingFrom, today, profileId],
+            ControlRoomSummaryRowSchema
+          )
+          .pipe(
+            Effect.mapError(sourceFailed("read control room summary")),
+            Effect.map((rows) =>
+              Option.fromNullishOr(rows.at(0)).pipe(
+                Option.flatMap(controlRoomSummaryOf)
+              )
+            )
+          );
+      };
+
       const mixesBaseCurrency = (
         profileId: ProfileId
       ): Effect.Effect<boolean, ReportSourceError> =>
@@ -1125,6 +1232,7 @@ export const d1ReportSourceLayer = (
         baseCurrency,
         categories,
         compliance,
+        controlRoomSummary,
         holdings,
         merchantAliases,
         mixesBaseCurrency,
