@@ -1333,14 +1333,12 @@ export const pecuniaUiStyles = stylex.create({
     },
   },
   txAmount: {
+    alignSelf: "center",
     fontSize: {
       default: null,
       "@media (max-width: 840px)": "0.95rem",
     },
-    fontWeight: {
-      default: null,
-      "@media (max-width: 840px)": 600,
-    },
+    fontWeight: 600,
     gridArea: "amount",
   },
   txBody: {
@@ -1376,6 +1374,7 @@ export const pecuniaUiStyles = stylex.create({
       default: "0.6rem",
       "@media (max-width: 840px)": "0",
     },
+    verticalAlign: "middle",
   },
   txDate: {
     alignSelf: "center",
@@ -1459,7 +1458,7 @@ export const pecuniaUiStyles = stylex.create({
       "@media (max-width: 840px)": "grid",
     },
     gridTemplateAreas:
-      '"title amount" "date review" "meta meta" "category actions"',
+      '"title amount" "date review" "meta meta" "category category" "actions actions"',
     gridTemplateColumns: "minmax(0, 1fr) auto",
     paddingBlock: {
       default: null,
