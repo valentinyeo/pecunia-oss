@@ -6,14 +6,32 @@ import { Effect, Option, Predicate, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import {
+  CountInvoiceCoverageQuery,
   CountTaxYearInvoiceCoverageQuery,
+  ListBankLinesQuery,
+  ListInvoiceDocumentsQuery,
+  ListMonthsQuery,
+  ListSubscriptionsQuery,
+  MatchInvoicesQuery,
+  ReadCategoriesQuery,
+  ReadControlRoomQuery,
+  ReadDashboardQuery,
+  ReadFixedCostsQuery,
+  ReadIncomeQuery,
+  ReadPortfolioQuery,
   ReadSavedProfileQuery,
   ReadSetupQuery,
   ReadSidebarCollapsedQuery,
+  ReadSpendingQuery,
   ReadStudioQuery,
   readStoredProfileId,
   SaveActiveProfileCommand,
   SaveSidebarCollapsedCommand,
+} from "../../client/pecunia-ui/queries.js";
+import type {
+  DirectionFilterNameType,
+  ReviewFilterNameType,
+  SubscriptionFilterNameType,
 } from "../../client/pecunia-ui/queries.js";
 import {
   navItems,
@@ -53,6 +71,7 @@ import { IncomePage } from "./income.js";
 import { InvestmentsPage } from "./investments.js";
 import { InvoicesPage } from "./invoices.js";
 import { MonthsPage } from "./months.js";
+import { periodChoiceOf } from "./period.js";
 import { ReviewPage } from "./review.js";
 import { RulesPage } from "./rules.js";
 import { SettingsPage } from "./settings.js";
@@ -68,6 +87,7 @@ import {
   workstationDark,
 } from "./styles.js";
 import { SubscriptionsPage } from "./subscriptions.js";
+import { DEFAULT_TIMEFRAME, windowOfTimeframe } from "./timeframe.js";
 import { TransactionsPage } from "./transactions.js";
 import { VendorsPage } from "./vendors.js";
 import { workstation } from "./workstation.stylex.js";
@@ -456,10 +476,34 @@ const navBadgeOf = (
   return 0;
 };
 
+const DEFAULT_PREFETCH_PERIOD = periodChoiceOf("LastMonth");
+
+const ALL_PREFETCH_PERIOD = periodChoiceOf("All");
+
+const DEFAULT_PREFETCH_WINDOW = windowOfTimeframe(DEFAULT_TIMEFRAME);
+
+const ANY_DIRECTION: DirectionFilterNameType = "Any";
+
+const ANY_REVIEW: ReviewFilterNameType = "Any";
+
+const ALL_SUBSCRIPTIONS: SubscriptionFilterNameType = "All";
+
 const SidebarNavMessage = UiSchema.TaggedEnum({
   ClickedCloseMobileMenu: {},
   ClickedToggleMobileMenu: {},
+  HoveredRoute: { route: PecuniaRoute },
 });
+
+type SidebarNavRouteTag = PecuniaRouteValue["_tag"];
+
+const prefetchMatch = (
+  route: PecuniaRouteValue | null,
+  profileId: string,
+  tags: readonly SidebarNavRouteTag[]
+): boolean =>
+  profileId.length > 0 &&
+  route !== null &&
+  tags.some((tag) => Predicate.isTagged(route, tag));
 
 type SidebarNavHtml = Html.H<typeof SidebarNavMessage.Type>;
 
@@ -518,6 +562,15 @@ const renderMobileBottomBar = ({
             )
           )
           .on("click", SidebarNavMessage.ClickedCloseMobileMenu())
+          .on("focus", SidebarNavMessage.HoveredRoute({ route: tab.route }))
+          .on(
+            "pointerdown",
+            SidebarNavMessage.HoveredRoute({ route: tab.route })
+          )
+          .on(
+            "mouseenter",
+            SidebarNavMessage.HoveredRoute({ route: tab.route })
+          )
           .children(
             renderMobileIcon(h, tab.icon),
             h.span.class(sx(mobileNavStyles.tabLabel)).children(tab.label),
@@ -582,6 +635,9 @@ const renderMobileOverflowItem = (
       )
     )
     .on("click", SidebarNavMessage.ClickedCloseMobileMenu())
+    .on("focus", SidebarNavMessage.HoveredRoute({ route: item.route }))
+    .on("pointerdown", SidebarNavMessage.HoveredRoute({ route: item.route }))
+    .on("mouseenter", SidebarNavMessage.HoveredRoute({ route: item.route }))
     .children(h.span.children(item.label), badgeNode);
 
   return h.li.key(path).children(link);
@@ -699,6 +755,9 @@ const renderDesktopNavSection = (
       .attr("aria-label", item.label)
       .attr("href", href)
       .class(sx(shell.navLink, active && shell.navLinkActive, styles.focus))
+      .on("focus", SidebarNavMessage.HoveredRoute({ route: item.route }))
+      .on("pointerdown", SidebarNavMessage.HoveredRoute({ route: item.route }))
+      .on("mouseenter", SidebarNavMessage.HoveredRoute({ route: item.route }))
       .children(h.span.children(item.label), badgeNode);
 
     return [h.li.key(path).children(link)];
@@ -714,6 +773,7 @@ const SidebarNav = Html.component({
   message: SidebarNavMessage,
   model: Schema.Struct({
     mobileMenuOpen: Schema.Boolean,
+    prefetchRoute: Schema.NullOr(PecuniaRoute),
   }),
   name: "SidebarNav",
   props: Schema.Struct({
@@ -721,6 +781,7 @@ const SidebarNav = Html.component({
     activeProfileId: Schema.String,
     hideMissingInvoices: Schema.Boolean,
     profileParam: Schema.NullOr(Schema.String),
+    scopeProfileIds: Schema.String,
   }),
   queries: {
     coverage: {
@@ -729,6 +790,150 @@ const SidebarNav = Html.component({
           ? undefined
           : { profileId: props.activeProfileId },
       query: CountTaxYearInvoiceCoverageQuery,
+    },
+    prefetchBankLines: {
+      args: ({ model, props }) =>
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, [
+          "Transactions",
+        ])
+          ? {
+              direction: ANY_DIRECTION,
+              profileId: props.activeProfileId,
+              review: ANY_REVIEW,
+              search: "",
+              window: DEFAULT_PREFETCH_WINDOW,
+            }
+          : undefined,
+      query: ListBankLinesQuery,
+    },
+    prefetchCategories: {
+      args: ({ model, props }) => {
+        if (
+          prefetchMatch(model.prefetchRoute, props.activeProfileId, [
+            "Categories",
+            "Dashboard",
+          ])
+        ) {
+          return {
+            period: DEFAULT_PREFETCH_PERIOD,
+            profileId: props.activeProfileId,
+          };
+        }
+
+        return prefetchMatch(model.prefetchRoute, props.activeProfileId, [
+          "Transactions",
+        ])
+          ? {
+              period: ALL_PREFETCH_PERIOD,
+              profileId: props.activeProfileId,
+            }
+          : undefined;
+      },
+      query: ReadCategoriesQuery,
+    },
+    prefetchControlRoom: {
+      args: ({ model, props }) =>
+        props.scopeProfileIds.length > 0 &&
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, ["Dashboard"])
+          ? {
+              period: DEFAULT_PREFETCH_PERIOD,
+              profileIds: props.scopeProfileIds,
+            }
+          : undefined,
+      query: ReadControlRoomQuery,
+    },
+    prefetchDashboard: {
+      args: ({ model, props }) =>
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, ["Dashboard"])
+          ? {
+              period: DEFAULT_PREFETCH_PERIOD,
+              profileId: props.activeProfileId,
+            }
+          : undefined,
+      query: ReadDashboardQuery,
+    },
+    prefetchFixedCosts: {
+      args: ({ model, props }) =>
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, [
+          "FixedCosts",
+        ])
+          ? {
+              profileId: props.activeProfileId,
+              window: DEFAULT_PREFETCH_WINDOW,
+            }
+          : undefined,
+      query: ReadFixedCostsQuery,
+    },
+    prefetchIncome: {
+      args: ({ model, props }) =>
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, ["Income"])
+          ? {
+              clientId: "",
+              period: DEFAULT_PREFETCH_PERIOD,
+              profileId: props.activeProfileId,
+            }
+          : undefined,
+      query: ReadIncomeQuery,
+    },
+    prefetchInvoiceCoverage: {
+      args: ({ model, props }) =>
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, ["Invoices"])
+          ? { profileId: props.activeProfileId }
+          : undefined,
+      query: CountInvoiceCoverageQuery,
+    },
+    prefetchInvoiceDocuments: {
+      args: ({ model, props }) =>
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, ["Invoices"])
+          ? { profileId: props.activeProfileId }
+          : undefined,
+      query: ListInvoiceDocumentsQuery,
+    },
+    prefetchInvoiceMatches: {
+      args: ({ model, props }) =>
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, ["Invoices"])
+          ? { profileId: props.activeProfileId }
+          : undefined,
+      query: MatchInvoicesQuery,
+    },
+    prefetchMonths: {
+      args: ({ model, props }) =>
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, ["Months"])
+          ? { profileId: props.activeProfileId }
+          : undefined,
+      query: ListMonthsQuery,
+    },
+    prefetchPortfolio: {
+      args: ({ model, props }) =>
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, [
+          "Investments",
+        ])
+          ? { profileId: props.activeProfileId }
+          : undefined,
+      query: ReadPortfolioQuery,
+    },
+    prefetchSpending: {
+      args: ({ model, props }) =>
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, [
+          "Categories",
+          "Spending",
+        ])
+          ? {
+              period: DEFAULT_PREFETCH_PERIOD,
+              profileId: props.activeProfileId,
+            }
+          : undefined,
+      query: ReadSpendingQuery,
+    },
+    prefetchSubscriptions: {
+      args: ({ model, props }) =>
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, [
+          "FixedCosts",
+          "Subscriptions",
+        ])
+          ? { filter: ALL_SUBSCRIPTIONS, profileId: props.activeProfileId }
+          : undefined,
+      query: ListSubscriptionsQuery,
     },
     studio: {
       args: ({ props }) =>
@@ -739,7 +944,7 @@ const SidebarNav = Html.component({
     },
   },
 }).make({
-  init: () => ({ mobileMenuOpen: false }),
+  init: () => ({ mobileMenuOpen: false, prefetchRoute: null }),
   subscriptions: () => [
     HtmlSubscription.shortcuts([
       { key: "Escape", message: SidebarNavMessage.ClickedCloseMobileMenu() },
@@ -750,6 +955,10 @@ const SidebarNav = Html.component({
       ClickedCloseMobileMenu: () => $.evolve({ mobileMenuOpen: false }),
       ClickedToggleMobileMenu: () =>
         $.evolve({ mobileMenuOpen: !$.model.mobileMenuOpen }),
+      HoveredRoute: ({ route }) =>
+        PecuniaRoute.print(route) === $.props.activePath
+          ? $.model
+          : $.evolve({ prefetchRoute: route }),
     }),
   view: (h, model) => {
     const inbox = AsyncResult.isSuccess(h.queries.studio)
@@ -802,6 +1011,7 @@ interface SidebarInput {
   readonly h: PecuniaHtml;
   readonly profileParam: string | null;
   readonly route: PecuniaRouteValue;
+  readonly scopeProfileIds: string;
   readonly setup: Setup | null;
 }
 
@@ -811,6 +1021,7 @@ const renderSidebar = ({
   h,
   profileParam,
   route,
+  scopeProfileIds,
   setup,
 }: SidebarInput) =>
   h.div.class(sx(shell.sidebar, collapsed && shell.sidebarHidden)).children(
@@ -846,6 +1057,7 @@ const renderSidebar = ({
           setup?.profiles.find((profile) => profile.id === activeProfileId)
             ?.kind === "personal",
         profileParam,
+        scopeProfileIds,
       },
     })
   );
@@ -1205,6 +1417,7 @@ export const PecuniaApp = Html.component({
           h,
           profileParam,
           route: model.route,
+          scopeProfileIds,
           setup,
         }),
         h.main
