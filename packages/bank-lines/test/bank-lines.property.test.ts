@@ -86,7 +86,7 @@ const WORDS = [
 
 const DIRECTIONS = ["in", "neutral", "out"] as const;
 
-const SEARCH_TEXTS = ["", "...", "zzz-not-a-word", "Demo"] as const;
+const SEARCH_TEXTS = ["", "...", "zzz-not-a-word", "Demo", "line-1"] as const;
 
 const STATUSES = ["pending", "posted", "reversed"] as const;
 
@@ -393,6 +393,7 @@ const referenceSearchKeeps = (search: string, line: BankLine) => {
   }
 
   const text = [
+    line.id,
     line.raw.description,
     line.raw.merchant,
     line.raw.reference,

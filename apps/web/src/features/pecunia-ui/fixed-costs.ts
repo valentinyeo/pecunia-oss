@@ -84,6 +84,7 @@ import {
   timeframes,
   windowOfTimeframe,
 } from "./timeframe.js";
+import { TxIdBadge } from "./tx-id-badge.js";
 import { vendorDisplayOf } from "./vendor-display.js";
 
 const windows = FixedCostsWindowSchema.cases;
@@ -1792,10 +1793,13 @@ const renderLineDetail = (
                 renderInvoiceAction(h, line, profileParam)
               )
             ),
-        h.dt.class(sx(fixedCostsStyles.factLabel)).children("ID"),
-        h.dd
-          .class(sx(fixedCostsStyles.factValue))
-          .children(line.id.slice(0, 8)),
+        h.dt.class(sx(fixedCostsStyles.factLabel)).children("Transaction ID"),
+        h.dd.class(sx(fixedCostsStyles.factValue)).children(
+          TxIdBadge(h, {
+            key: `txid:detail:${line.id}`,
+            props: { transactionId: line.id },
+          })
+        ),
         display.processorFact === null
           ? null
           : h.dt.class(sx(fixedCostsStyles.factLabel)).children("Processor"),
@@ -1928,9 +1932,15 @@ const renderLedger = (
                     .class(sx(pecuniaUiStyles.linkButton, styles.focus))
                     .children(formatDay(line.valueDate))
                 ),
-              h.td
-                .class(sx(pecuniaUiStyles.tableCell))
-                .children(line.raw.description),
+              h.td.class(sx(pecuniaUiStyles.tableCell)).children(
+                h.span.class(sx(pecuniaUiStyles.actionRow)).children(
+                  line.raw.description,
+                  TxIdBadge(h, {
+                    key: `txid:ledger:${line.id}`,
+                    props: { transactionId: line.id },
+                  })
+                )
+              ),
               h.td.class(sx(pecuniaUiStyles.tableCell)).children(
                 h.span.class(sx(pecuniaUiStyles.actionRow)).children(
                   Predicate.isTagged(line.review, "Reviewed")

@@ -1915,6 +1915,36 @@ export class SaveSidebarCollapsedCommand extends Command.Service<SaveSidebarColl
   );
 }
 
+export class CopyTransactionIdCommand extends Command.Service<CopyTransactionIdCommand>()(
+  "pecunia/CopyTransactionId",
+  {
+    args: {
+      transactionId: Schema.String,
+    },
+    error: PecuniaUiError,
+    mode: "switch",
+    success: Schema.Boolean,
+  }
+) {
+  static readonly layer = this.toLayer(({ transactionId }) =>
+    Effect.gen(function* copyTransactionId() {
+      if (
+        typeof navigator === "undefined" ||
+        navigator.clipboard === undefined
+      ) {
+        return false;
+      }
+
+      yield* Effect.tryPromise({
+        catch: () => ({ message: "Could not copy transaction ID." }),
+        try: () => navigator.clipboard.writeText(transactionId),
+      });
+
+      return true;
+    })
+  );
+}
+
 export class ListInvoiceStatusQuery extends Query.Service<ListInvoiceStatusQuery>()(
   "pecunia/ListInvoiceStatus",
   {
@@ -2760,6 +2790,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   CreateProfileCommand.layer,
   SaveActiveProfileCommand.layer,
   SaveSidebarCollapsedCommand.layer,
+  CopyTransactionIdCommand.layer,
   AttachInvoiceCommand.layer,
   AutoMatchInvoicesCommand.layer,
   RecordInvoiceExceptionCommand.layer,
@@ -2818,6 +2849,7 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   CreateProfileCommand.toLayer(() => Effect.never),
   SaveActiveProfileCommand.toLayer(() => Effect.never),
   SaveSidebarCollapsedCommand.toLayer(() => Effect.never),
+  CopyTransactionIdCommand.toLayer(() => Effect.never),
   AttachInvoiceCommand.toLayer(() => Effect.never),
   AutoMatchInvoicesCommand.toLayer(() => Effect.never),
   RecordInvoiceExceptionCommand.toLayer(() => Effect.never),

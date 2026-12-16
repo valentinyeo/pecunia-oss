@@ -18,6 +18,7 @@ import {
 } from "./entity-links.js";
 import { categoryLabelOf, sharePercentOf } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
+import { TxIdBadge } from "./tx-id-badge.js";
 
 export const MonthsMessage = UiSchema.TaggedEnum({
   IgnoredMonths: {},
@@ -353,7 +354,11 @@ export const MonthsPage = Html.component({
                                     .class(sx(pecuniaUiStyles.rowMeta))
                                     .children(
                                       `${formatDay(payment.occurredAt.slice(0, 10))} · ${categoryLabelOf(payment.category)}`
-                                    )
+                                    ),
+                                  TxIdBadge(h, {
+                                    key: `txid:${payment.id}`,
+                                    props: { transactionId: payment.id },
+                                  })
                                 ),
                                 h.span
                                   .class(sx(styles.accountValue))

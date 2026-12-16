@@ -34,6 +34,7 @@ import {
   sharePercentOf,
 } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
+import { TxIdBadge } from "./tx-id-badge.js";
 
 const bucketColors = {
   business: "#1e6091",
@@ -431,7 +432,11 @@ export const SpendingPage = Html.component({
                                                   styles.focus
                                                 )
                                               )
-                                              .children(merchant)
+                                              .children(merchant),
+                                        TxIdBadge(h, {
+                                          key: `txid:${payment.id}`,
+                                          props: { transactionId: payment.id },
+                                        })
                                       ),
                                     h.td
                                       .class(

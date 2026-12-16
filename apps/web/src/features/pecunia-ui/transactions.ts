@@ -42,6 +42,7 @@ import {
   timeframeParamOf,
   windowOfTimeframe,
 } from "./timeframe.js";
+import { TxIdBadge } from "./tx-id-badge.js";
 import { vendorDisplayOf } from "./vendor-display.js";
 import { workstation } from "./workstation.stylex.js";
 
@@ -659,9 +660,14 @@ const renderMerchantCell = ({
           )
       : null;
 
+  const txIdBadge = TxIdBadge(h, {
+    key: `txid:${line.id}`,
+    props: { transactionId: line.id },
+  });
+
   const merchantMeta = h.div
     .class(sx(pecuniaUiStyles.txDescMeta))
-    .children(hmrcLine, rawDesc, noteMeta, researchMeta, noteForm);
+    .children(hmrcLine, txIdBadge, rawDesc, noteMeta, researchMeta, noteForm);
 
   return h.td
     .class(lineCellClass.description)

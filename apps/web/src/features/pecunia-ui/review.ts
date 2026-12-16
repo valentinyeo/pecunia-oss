@@ -14,6 +14,7 @@ import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { vendorHistoryHref, vendorNameOf } from "./entity-links.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
+import { TxIdBadge } from "./tx-id-badge.js";
 
 export const ReviewMessage = UiSchema.TaggedEnum({
   ChangedCategory: { categoryId: Schema.String, lineId: Schema.String },
@@ -71,7 +72,11 @@ const inboxRow = (
             .children(titleSpan),
       item.description.length > 0 && item.description !== title
         ? h.span.class(sx(pecuniaUiStyles.rowMeta)).children(item.description)
-        : null
+        : null,
+      TxIdBadge(h, {
+        key: `txid:${item.id}`,
+        props: { transactionId: item.id },
+      })
     ),
     h.td
       .class(sx(pecuniaUiStyles.tableCell, pecuniaUiStyles.tableCellRight))

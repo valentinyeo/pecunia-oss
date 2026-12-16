@@ -49,6 +49,7 @@ import {
   timeframeOfParam,
   timeframeParamOf,
 } from "./timeframe.js";
+import { shortTransactionId, TxIdBadge } from "./tx-id-badge.js";
 import type { VendorDisplay } from "./vendor-display.js";
 import { vendorDisplayOf } from "./vendor-display.js";
 import { workstation } from "./workstation.stylex.js";
@@ -550,9 +551,12 @@ const matchesVendorSearch = (
 ): boolean => {
   const display = rowDisplayOf(row);
 
-  return [display.name, display.processorBadge ?? "", row.merchant].some(
-    (text) => text.toLowerCase().includes(needle)
-  );
+  return [
+    display.name,
+    display.processorBadge ?? "",
+    row.merchant,
+    row.transactionId,
+  ].some((text) => text.toLowerCase().includes(needle));
 };
 
 const isPersonalOrTransfer = (row: InvoiceStatusRow): boolean =>
@@ -1347,18 +1351,22 @@ const renderDocumentViewer = (input: DocumentViewerInput) => {
 
   return h.div.class(sx(pecuniaUiStyles.viewerBody)).children(
     h.div.class(sx(pecuniaUiStyles.viewerHead)).children(
-      h.div
-        .class(sx(pecuniaUiStyles.viewerTitle))
-        .children(
-          h.h2
-            .class(sx(pecuniaUiStyles.viewerFilename))
-            .children(document.originalFilename),
-          h.span
-            .class(sx(pecuniaUiStyles.rowMeta))
-            .children(
-              `${formatDay(document.documentDate)} · ${formatKilobytes(document.sizeBytes)} · ${amountText}`
-            )
-        ),
+      h.div.class(sx(pecuniaUiStyles.viewerTitle)).children(
+        h.h2
+          .class(sx(pecuniaUiStyles.viewerFilename))
+          .children(document.originalFilename),
+        h.span
+          .class(sx(pecuniaUiStyles.rowMeta))
+          .children(
+            `${formatDay(document.documentDate)} · ${formatKilobytes(document.sizeBytes)} · ${amountText}`
+          ),
+        Option.isSome(document.transactionId)
+          ? TxIdBadge(h, {
+              key: `txid:${document.transactionId.value}`,
+              props: { transactionId: document.transactionId.value },
+            })
+          : null
+      ),
       h.div.class(sx(pecuniaUiStyles.actionRow)).children(
         h.span.class(sx(archiveBadge.style)).children(archiveBadge.label),
         viewerToggle(h, expanded),
@@ -1565,7 +1573,11 @@ const renderMissingOrExceptedPane = ({
           .class(sx(pecuniaUiStyles.rowMeta))
           .children(
             `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
-          )
+          ),
+        TxIdBadge(h, {
+          key: `txid:${row.transactionId}`,
+          props: { transactionId: row.transactionId },
+        })
       ),
       h.div
         .class(sx(pecuniaUiStyles.actionRow))
@@ -1722,7 +1734,7 @@ const renderPaymentRow = (
           h.span
             .class(sx(pecuniaUiStyles.rowMeta))
             .children(
-              `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)}`
+              `${formatDay(row.paidOn)} · ${formatMinor(row.amount.minor, row.amount.currency)} · #${shortTransactionId(row.transactionId)}`
             )
         ),
         h.div

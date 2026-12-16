@@ -104,6 +104,7 @@ const statementTextOf = (line: BankLine): string =>
   line.raw.merchant.trim() === "" ? line.raw.description : line.raw.merchant;
 
 export const searchableText = (line: BankLine): readonly string[] => [
+  line.id,
   line.raw.description,
   line.raw.merchant,
   line.raw.reference,
