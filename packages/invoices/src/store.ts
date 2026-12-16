@@ -5,13 +5,16 @@ import type { InvoiceStoreError } from "./invoice-store-error.js";
 import type {
   ArchivePlace,
   ArchivePlaceDraft,
+  DateOnly,
   DocumentId,
+  InvoiceCoverageMonth,
   InvoiceDocument,
   InvoiceException,
   InvoiceFile,
   InvoiceSource,
   InvoiceSourceDraft,
   InvoiceSourceId,
+  Month,
   Payment,
   ProfileId,
   TransactionId,
@@ -20,6 +23,10 @@ import type {
 export class InvoiceStore extends Context.Service<
   InvoiceStore,
   {
+    readonly coverage?: (
+      profileId: ProfileId,
+      fromDate?: DateOnly
+    ) => Effect.Effect<readonly InvoiceCoverageMonth[], InvoiceStoreError>;
     readonly createDocument: (
       profileId: ProfileId,
       file: InvoiceFile
@@ -42,6 +49,10 @@ export class InvoiceStore extends Context.Service<
     readonly exceptions: (
       profileId: ProfileId
     ) => Effect.Effect<readonly InvoiceException[], InvoiceStoreError>;
+    readonly outgoingPayments?: (
+      profileId: ProfileId,
+      month?: Month
+    ) => Effect.Effect<readonly Payment[], InvoiceStoreError>;
     readonly payment: (
       profileId: ProfileId,
       transactionId: TransactionId

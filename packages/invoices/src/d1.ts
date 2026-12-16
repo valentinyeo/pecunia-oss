@@ -1,7 +1,7 @@
 import { effectiveSpendingTypeSql } from "@pecunia/database/invoiceability";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
 import type { SqliteClientError } from "@pecunia/database/sqlite-client";
-import { Clock, Effect, Layer, Match, Option, Schema } from "effect";
+import { Clock, Effect, Layer, Match, Option, Result, Schema } from "effect";
 
 import { InvoiceStoreError } from "./invoice-store-error.js";
 import {
@@ -21,6 +21,7 @@ import {
   DocumentTypeSchema,
   ExceptionReasonSchema,
   FilenameSchema,
+  InvoiceCoverageMonthSchema,
   InvoiceSourceIdSchema,
   LoginHintSchema,
   MerchantSchema,
@@ -38,10 +39,12 @@ import {
   TransactionIdSchema,
 } from "./model.js";
 import type {
+  Amount,
   ArchivePlace,
   ArchivePlaceDraft,
   ArchivePlaceId,
   ArchiveState,
+  DateOnly,
   DocumentId,
   InvoiceDocument,
   InvoiceException,
@@ -49,6 +52,7 @@ import type {
   InvoiceSource,
   InvoiceSourceDraft,
   InvoiceSourceId,
+  Month,
   NeedsHuman,
   Payment,
   ProfileId,
@@ -172,10 +176,34 @@ const SourceIdRowSchema = Schema.Struct({
 
 const BlocklistJsonSchema = Schema.fromJsonString(BlocklistSchema);
 
+const decodeAmount = Schema.decodeUnknownResult(AmountSchema);
+
+const decodeMerchant = Schema.decodeUnknownResult(MerchantSchema);
+
+const decodeArchiveFileId = Schema.decodeUnknownResult(ArchiveFileIdSchema);
+
+const decodeArchiveReason = Schema.decodeUnknownResult(ArchiveReasonSchema);
+
+const decodeLoginHint = Schema.decodeUnknownResult(LoginHintSchema);
+
+const decodeSourceNotes = Schema.decodeUnknownResult(SourceNotesSchema);
+
+const decodePortalUrl = Schema.decodeUnknownResult(PortalUrlSchema);
+
 const SELECT_PAYMENT_COLUMNS = `t.id, t.profile_id, t.direction, t.value_date, t.source_minor, t.source_currency, t.raw_merchant, t.raw_description, t.raw_reference, t.payee_id, p.name AS payee_name, CASE WHEN ${effectiveSpendingTypeSql("t")} = 'personal' THEN 'personal' ELSE COALESCE(t.spending_override, c.spending_type) END AS category_spending_type, t.classification AS tx_classification, nh.blocker_kind AS needs_human_blocker_kind, nh.action_note AS needs_human_action_note, nh.portal_url AS needs_human_portal_url, nh.flagged_at AS needs_human_flagged_at`;
 
 const PAYMENT_JOINS =
   "LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id LEFT JOIN payees p ON p.id = t.payee_id AND p.profile_id = t.profile_id LEFT JOIN invoice_needs_human nh ON nh.transaction_id = t.id AND nh.profile_id = t.profile_id";
+
+const HAS_DOCUMENT_SQL =
+  "EXISTS (SELECT 1 FROM invoice_documents d WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id)";
+
+const HAS_EXCEPTION_SQL =
+  "EXISTS (SELECT 1 FROM invoice_exceptions e WHERE e.profile_id = t.profile_id AND e.transaction_id = t.id)";
+
+const SELECT_OUTGOING_PAYMENTS = `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t ${PAYMENT_JOINS} WHERE t.profile_id = ? AND t.status = 'posted' AND t.direction = 'out' AND (t.source_minor > 0 OR ${HAS_DOCUMENT_SQL})`;
+
+const SELECT_COVERAGE = `SELECT substr(t.value_date, 1, 7) AS month, COUNT(*) AS payments, SUM(CASE WHEN ${HAS_DOCUMENT_SQL} THEN 1 ELSE 0 END) AS invoiced, SUM(CASE WHEN NOT ${HAS_DOCUMENT_SQL} AND ${HAS_EXCEPTION_SQL} THEN 1 ELSE 0 END) AS excepted, SUM(CASE WHEN NOT ${HAS_DOCUMENT_SQL} AND NOT ${HAS_EXCEPTION_SQL} THEN 1 ELSE 0 END) AS missing FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.profile_id = t.profile_id WHERE t.profile_id = ? AND t.status = 'posted' AND t.direction = 'out' AND (${HAS_DOCUMENT_SQL} OR (t.source_minor > 0 AND t.classification = 'none' AND ${effectiveSpendingTypeSql("t")} <> 'personal' AND COALESCE(t.spending_override, c.spending_type, '') <> 'personal'))`;
 
 const CLEAR_NEEDS_HUMAN =
   "DELETE FROM invoice_needs_human WHERE profile_id = ? AND transaction_id = ?";
@@ -212,6 +240,28 @@ const decodeFailed =
       operation,
       `Stored ${context} failed validation: ${cause.message}`
     );
+
+type StoreResult<A> = Result.Result<A, InvoiceStoreError>;
+
+const decodeRows = <Row, A>(
+  rows: readonly Row[],
+  decode: (row: Row) => StoreResult<A>
+): Effect.Effect<readonly A[], InvoiceStoreError> =>
+  Effect.suspend(() => {
+    const decoded: A[] = [];
+
+    for (const row of rows) {
+      const result = decode(row);
+
+      if (Result.isFailure(result)) {
+        return Effect.fail(result.failure);
+      }
+
+      decoded.push(result.success);
+    }
+
+    return Effect.succeed(decoded);
+  });
 
 const nonBlankOrNull = (value: string | null): string | null => {
   if (value === null) {
@@ -252,179 +302,206 @@ const needsHumanOf = (row: TransactionRow): NeedsHuman | null =>
         portalUrl: row.needs_human_portal_url,
       };
 
-const toPayment = (
+const toPaymentResult = (
   operation: "payment" | "payments",
   row: TransactionRow
-): Effect.Effect<Payment, InvoiceStoreError> =>
-  Effect.gen(function* decodePaymentRow() {
-    const amount = yield* Schema.decodeEffect(AmountSchema)({
-      currency: row.source_currency,
-      minor: row.source_minor,
-    }).pipe(Effect.mapError(decodeFailed(operation, `payment ${row.id}`)));
+): StoreResult<Payment> => {
+  const amount = Result.mapError(
+    decodeAmount({ currency: row.source_currency, minor: row.source_minor }),
+    decodeFailed(operation, `payment ${row.id}`)
+  );
 
-    const merchant = yield* Schema.decodeEffect(MerchantSchema)(
-      merchantOf(row)
-    ).pipe(
-      Effect.mapError(decodeFailed(operation, `merchant for payment ${row.id}`))
-    );
+  if (Result.isFailure(amount)) {
+    return Result.fail(amount.failure);
+  }
 
-    const base: Payment = {
-      amount,
-      direction: row.direction,
-      id: row.id,
-      merchant,
-      paidOn: row.value_date,
-      payeeId: Option.fromNullishOr(row.payee_id),
-      profileId: row.profile_id,
-    };
+  const merchant = Result.mapError(
+    decodeMerchant(merchantOf(row)),
+    decodeFailed(operation, `merchant for payment ${row.id}`)
+  );
 
-    const payeeName = nonBlankOrNull(row.payee_name);
-    const rawDescription = nonBlankOrNull(row.raw_description);
-    const needsHuman = needsHumanOf(row);
+  if (Result.isFailure(merchant)) {
+    return Result.fail(merchant.failure);
+  }
 
-    const withNeedsHuman: Payment =
-      needsHuman === null ? base : { ...base, needsHuman };
+  const base: Payment = {
+    amount: amount.success,
+    direction: row.direction,
+    id: row.id,
+    merchant: merchant.success,
+    paidOn: row.value_date,
+    payeeId: Option.fromNullishOr(row.payee_id),
+    profileId: row.profile_id,
+  };
 
-    const withPayeeName: Payment =
-      payeeName === null ? withNeedsHuman : { ...withNeedsHuman, payeeName };
+  const payeeName = nonBlankOrNull(row.payee_name);
+  const rawDescription = nonBlankOrNull(row.raw_description);
+  const needsHuman = needsHumanOf(row);
 
-    const named: Payment =
-      rawDescription === null
-        ? withPayeeName
-        : { ...withPayeeName, rawDescription };
+  const withNeedsHuman: Payment =
+    needsHuman === null ? base : { ...base, needsHuman };
 
-    return spendingTypeOf(row).pipe(
-      Option.match({
-        onNone: () => named,
-        onSome: (spendingType) => ({ ...named, spendingType }),
-      })
-    );
-  });
+  const withPayeeName: Payment =
+    payeeName === null ? withNeedsHuman : { ...withNeedsHuman, payeeName };
+
+  const named: Payment =
+    rawDescription === null
+      ? withPayeeName
+      : { ...withPayeeName, rawDescription };
+
+  const typed: Payment = spendingTypeOf(row).pipe(
+    Option.match({
+      onNone: () => named,
+      onSome: (spendingType) => ({ ...named, spendingType }),
+    })
+  );
+
+  return Result.succeed(typed);
+};
 
 const decodeArchiveState = (
   operation: "document" | "documents",
   row: DocumentRow
-): Effect.Effect<ArchiveState, InvoiceStoreError> =>
+): StoreResult<ArchiveState> =>
   Match.value(row.archive_state).pipe(
-    Match.when("unarchived", () =>
-      Effect.succeed(ArchiveStateSchema.cases.Unarchived.make({}))
+    Match.when("unarchived", (): StoreResult<ArchiveState> =>
+      Result.succeed(ArchiveStateSchema.cases.Unarchived.make({}))
     ),
-    Match.when("reserved", () =>
-      Effect.gen(function* decodeReserved() {
-        if (row.archive_file_id === null || row.archive_target_id === null) {
-          return yield* storeError(
+    Match.when("reserved", (): StoreResult<ArchiveState> => {
+      if (row.archive_file_id === null || row.archive_target_id === null) {
+        return Result.fail(
+          storeError(
             operation,
             `Reserved document ${row.id} is missing archive file id or target id.`
-          );
-        }
-
-        const fileId = yield* Schema.decodeEffect(ArchiveFileIdSchema)(
-          row.archive_file_id
-        ).pipe(
-          Effect.mapError(
-            decodeFailed(operation, `archive file id on document ${row.id}`)
           )
         );
+      }
 
-        return ArchiveStateSchema.cases.Reserved.make({
-          fileId,
+      const fileId = Result.mapError(
+        decodeArchiveFileId(row.archive_file_id),
+        decodeFailed(operation, `archive file id on document ${row.id}`)
+      );
+
+      if (Result.isFailure(fileId)) {
+        return Result.fail(fileId.failure);
+      }
+
+      return Result.succeed(
+        ArchiveStateSchema.cases.Reserved.make({
+          fileId: fileId.success,
           placeId: row.archive_target_id,
-        });
-      })
-    ),
-    Match.when("archived", () =>
-      Effect.gen(function* decodeArchived() {
-        if (
-          row.archive_file_id === null ||
-          row.archive_target_id === null ||
-          row.archived_at === null
-        ) {
-          return yield* storeError(
+        })
+      );
+    }),
+    Match.when("archived", (): StoreResult<ArchiveState> => {
+      if (
+        row.archive_file_id === null ||
+        row.archive_target_id === null ||
+        row.archived_at === null
+      ) {
+        return Result.fail(
+          storeError(
             operation,
             `Archived document ${row.id} is missing archive metadata.`
-          );
-        }
-
-        const fileId = yield* Schema.decodeEffect(ArchiveFileIdSchema)(
-          row.archive_file_id
-        ).pipe(
-          Effect.mapError(
-            decodeFailed(operation, `archive file id on document ${row.id}`)
           )
         );
+      }
 
-        return ArchiveStateSchema.cases.Archived.make({
+      const fileId = Result.mapError(
+        decodeArchiveFileId(row.archive_file_id),
+        decodeFailed(operation, `archive file id on document ${row.id}`)
+      );
+
+      if (Result.isFailure(fileId)) {
+        return Result.fail(fileId.failure);
+      }
+
+      return Result.succeed(
+        ArchiveStateSchema.cases.Archived.make({
           archivedAt: row.archived_at,
-          fileId,
+          fileId: fileId.success,
           placeId: row.archive_target_id,
-        });
-      })
-    ),
-    Match.when("failed", () =>
-      Effect.gen(function* decodeFailedArchive() {
-        if (row.archive_failure_reason === null) {
-          return yield* storeError(
+        })
+      );
+    }),
+    Match.when("failed", (): StoreResult<ArchiveState> => {
+      if (row.archive_failure_reason === null) {
+        return Result.fail(
+          storeError(
             operation,
             `Failed archive document ${row.id} is missing its failure reason.`
-          );
-        }
-
-        const reason = yield* Schema.decodeEffect(ArchiveReasonSchema)(
-          row.archive_failure_reason
-        ).pipe(
-          Effect.mapError(
-            decodeFailed(
-              operation,
-              `archive failure reason on document ${row.id}`
-            )
           )
         );
+      }
 
-        return ArchiveStateSchema.cases.Failed.make({ reason });
-      })
-    ),
+      const reason = Result.mapError(
+        decodeArchiveReason(row.archive_failure_reason),
+        decodeFailed(operation, `archive failure reason on document ${row.id}`)
+      );
+
+      if (Result.isFailure(reason)) {
+        return Result.fail(reason.failure);
+      }
+
+      return Result.succeed(
+        ArchiveStateSchema.cases.Failed.make({ reason: reason.success })
+      );
+    }),
     Match.exhaustive
   );
 
-const toDocument = (
+const documentAmountOf = (
   operation: "document" | "documents",
   row: DocumentRow
-): Effect.Effect<InvoiceDocument, InvoiceStoreError> =>
-  Effect.gen(function* decodeDocumentRow() {
-    const amount =
-      row.amount_minor !== null && row.amount_currency !== null
-        ? Option.some(
-            yield* Schema.decodeEffect(AmountSchema)({
-              currency: row.amount_currency,
-              minor: row.amount_minor,
-            }).pipe(
-              Effect.mapError(
-                decodeFailed(operation, `amount on document ${row.id}`)
-              )
-            )
-          )
-        : Option.none();
+): StoreResult<Option.Option<Amount>> => {
+  if (row.amount_minor === null || row.amount_currency === null) {
+    return Result.succeed(Option.none());
+  }
 
-    const archive = yield* decodeArchiveState(operation, row);
+  const amount = Result.mapError(
+    decodeAmount({ currency: row.amount_currency, minor: row.amount_minor }),
+    decodeFailed(operation, `amount on document ${row.id}`)
+  );
 
-    return {
-      amount,
-      archive,
-      contentType: row.content_type,
-      documentDate: row.document_date,
-      documentType: row.document_type,
-      id: row.id,
-      originalFilename: row.original_filename,
-      profileId: row.profile_id,
-      r2Key: row.r2_key,
-      sha256: row.sha256,
-      sizeBytes: row.size_bytes,
-      source: row.source,
-      sourceRef: Option.fromNullishOr(nonBlankOrNull(row.source_ref)),
-      transactionId: Option.fromNullishOr(row.transaction_id),
-      vendorPayeeId: Option.fromNullishOr(row.vendor_payee_id),
-    };
+  return Result.isFailure(amount)
+    ? Result.fail(amount.failure)
+    : Result.succeed(Option.some(amount.success));
+};
+
+const toDocumentResult = (
+  operation: "document" | "documents",
+  row: DocumentRow
+): StoreResult<InvoiceDocument> => {
+  const amount = documentAmountOf(operation, row);
+
+  if (Result.isFailure(amount)) {
+    return Result.fail(amount.failure);
+  }
+
+  const archive = decodeArchiveState(operation, row);
+
+  if (Result.isFailure(archive)) {
+    return Result.fail(archive.failure);
+  }
+
+  return Result.succeed({
+    amount: amount.success,
+    archive: archive.success,
+    contentType: row.content_type,
+    documentDate: row.document_date,
+    documentType: row.document_type,
+    id: row.id,
+    originalFilename: row.original_filename,
+    profileId: row.profile_id,
+    r2Key: row.r2_key,
+    sha256: row.sha256,
+    sizeBytes: row.size_bytes,
+    source: row.source,
+    sourceRef: Option.fromNullishOr(nonBlankOrNull(row.source_ref)),
+    transactionId: Option.fromNullishOr(row.transaction_id),
+    vendorPayeeId: Option.fromNullishOr(row.vendor_payee_id),
   });
+};
 
 const toPlace = (
   row: ArchivePlaceRow
@@ -447,63 +524,71 @@ const toException = (row: ExceptionRow): InvoiceException => ({
   transactionId: row.transaction_id,
 });
 
-const toSource = (
-  row: SourceRow
-): Effect.Effect<InvoiceSource, InvoiceStoreError> =>
-  Effect.gen(function* decodeSourceRow() {
-    const rawLoginHint = nonBlankOrNull(row.login_hint);
-    const rawNotes = nonBlankOrNull(row.notes);
-    const rawPortalUrl = nonBlankOrNull(row.portal_url);
+const optionalDecoded = <A>(
+  raw: string | null,
+  decode: (input: unknown) => Result.Result<A, Schema.SchemaError>,
+  onFailure: (cause: Schema.SchemaError) => InvoiceStoreError
+): StoreResult<Option.Option<A>> => {
+  const trimmed = nonBlankOrNull(raw);
 
-    const loginHint =
-      rawLoginHint === null
-        ? Option.none()
-        : Option.some(
-            yield* Schema.decodeEffect(LoginHintSchema)(rawLoginHint).pipe(
-              Effect.mapError(
-                decodeFailed("sources", `login hint on source ${row.id}`)
-              )
-            )
-          );
+  if (trimmed === null) {
+    return Result.succeed(Option.none());
+  }
 
-    const notes =
-      rawNotes === null
-        ? Option.none()
-        : Option.some(
-            yield* Schema.decodeEffect(SourceNotesSchema)(rawNotes).pipe(
-              Effect.mapError(
-                decodeFailed("sources", `notes on source ${row.id}`)
-              )
-            )
-          );
+  const decoded = Result.mapError(decode(trimmed), onFailure);
 
-    const portalUrl =
-      rawPortalUrl === null
-        ? Option.none()
-        : Option.some(
-            yield* Schema.decodeEffect(PortalUrlSchema)(rawPortalUrl).pipe(
-              Effect.mapError(
-                decodeFailed("sources", `portal url on source ${row.id}`)
-              )
-            )
-          );
+  return Result.isFailure(decoded)
+    ? Result.fail(decoded.failure)
+    : Result.succeed(Option.some(decoded.success));
+};
 
-    return {
-      id: row.id,
-      loginHint,
-      notes,
-      pattern: row.pattern,
-      portalUrl,
-      profileId: row.profile_id,
-      retrieval: {
-        bookkeeper: row.retrieval_bookkeeper === 1,
-        email: row.retrieval_email === 1,
-        portal: row.retrieval_portal === 1,
-        twoFactor: row.retrieval_two_factor === 1,
-      },
-      vendorPayeeId: Option.fromNullishOr(row.vendor_payee_id),
-    };
+const toSourceResult = (row: SourceRow): StoreResult<InvoiceSource> => {
+  const loginHint = optionalDecoded(
+    row.login_hint,
+    decodeLoginHint,
+    decodeFailed("sources", `login hint on source ${row.id}`)
+  );
+
+  if (Result.isFailure(loginHint)) {
+    return Result.fail(loginHint.failure);
+  }
+
+  const notes = optionalDecoded(
+    row.notes,
+    decodeSourceNotes,
+    decodeFailed("sources", `notes on source ${row.id}`)
+  );
+
+  if (Result.isFailure(notes)) {
+    return Result.fail(notes.failure);
+  }
+
+  const portalUrl = optionalDecoded(
+    row.portal_url,
+    decodePortalUrl,
+    decodeFailed("sources", `portal url on source ${row.id}`)
+  );
+
+  if (Result.isFailure(portalUrl)) {
+    return Result.fail(portalUrl.failure);
+  }
+
+  return Result.succeed({
+    id: row.id,
+    loginHint: loginHint.success,
+    notes: notes.success,
+    pattern: row.pattern,
+    portalUrl: portalUrl.success,
+    profileId: row.profile_id,
+    retrieval: {
+      bookkeeper: row.retrieval_bookkeeper === 1,
+      email: row.retrieval_email === 1,
+      portal: row.retrieval_portal === 1,
+      twoFactor: row.retrieval_two_factor === 1,
+    },
+    vendorPayeeId: Option.fromNullishOr(row.vendor_payee_id),
   });
+};
 
 interface ArchiveColumns {
   readonly archivedAt: number | null;
@@ -606,13 +691,51 @@ export const d1InvoiceStoreLayer = Layer.effect(
         )
         .pipe(Effect.mapError(sqlFailed("payments", "read payments")));
 
-      const decoded: Payment[] = [];
+      return yield* decodeRows(rows, (row) => toPaymentResult("payments", row));
+    });
 
-      for (const row of rows) {
-        decoded.push(yield* toPayment("payments", row));
+    const outgoingPayments = Effect.fn("D1InvoiceStore.outgoingPayments")(
+      function* outgoingPayments(profileId: ProfileId, month?: Month) {
+        const filter =
+          month === undefined
+            ? { params: [profileId], sql: "" }
+            : {
+                params: [profileId, `${month}-01`, `${month}-31`],
+                sql: " AND t.value_date >= ? AND t.value_date <= ?",
+              };
+
+        const rows = yield* client
+          .query(
+            `${SELECT_OUTGOING_PAYMENTS}${filter.sql} ORDER BY t.value_date DESC, t.id ASC`,
+            filter.params,
+            TransactionRowSchema
+          )
+          .pipe(
+            Effect.mapError(sqlFailed("payments", "read outgoing payments"))
+          );
+
+        return yield* decodeRows(rows, (row) =>
+          toPaymentResult("payments", row)
+        );
       }
+    );
 
-      return decoded;
+    const coverage = Effect.fn("D1InvoiceStore.coverage")(function* coverage(
+      profileId: ProfileId,
+      fromDate?: DateOnly
+    ) {
+      const filter =
+        fromDate === undefined
+          ? { params: [profileId], sql: "" }
+          : { params: [profileId, fromDate], sql: " AND t.value_date >= ?" };
+
+      return yield* client
+        .query(
+          `${SELECT_COVERAGE}${filter.sql} GROUP BY substr(t.value_date, 1, 7) ORDER BY month DESC`,
+          filter.params,
+          InvoiceCoverageMonthSchema
+        )
+        .pipe(Effect.mapError(sqlFailed("payments", "count invoice coverage")));
     });
 
     const payment = Effect.fn("D1InvoiceStore.payment")(function* payment(
@@ -633,7 +756,9 @@ export const d1InvoiceStoreLayer = Layer.effect(
         return Option.none<Payment>();
       }
 
-      return Option.some(yield* toPayment("payment", first));
+      return Option.some(
+        yield* Effect.fromResult(toPaymentResult("payment", first))
+      );
     });
 
     const documents = Effect.fn("D1InvoiceStore.documents")(function* documents(
@@ -649,13 +774,9 @@ export const d1InvoiceStoreLayer = Layer.effect(
           Effect.mapError(sqlFailed("documents", "read invoice documents"))
         );
 
-      const decoded: InvoiceDocument[] = [];
-
-      for (const row of rows) {
-        decoded.push(yield* toDocument("documents", row));
-      }
-
-      return decoded;
+      return yield* decodeRows(rows, (row) =>
+        toDocumentResult("documents", row)
+      );
     });
 
     const document = Effect.fn("D1InvoiceStore.document")(function* document(
@@ -676,7 +797,9 @@ export const d1InvoiceStoreLayer = Layer.effect(
         return Option.none<InvoiceDocument>();
       }
 
-      return Option.some(yield* toDocument("document", first));
+      return Option.some(
+        yield* Effect.fromResult(toDocumentResult("document", first))
+      );
     });
 
     const createDocument = Effect.fn("D1InvoiceStore.createDocument")(
@@ -954,13 +1077,7 @@ export const d1InvoiceStoreLayer = Layer.effect(
         )
         .pipe(Effect.mapError(sqlFailed("sources", "read invoice sources")));
 
-      const decoded: InvoiceSource[] = [];
-
-      for (const row of rows) {
-        decoded.push(yield* toSource(row));
-      }
-
-      return decoded;
+      return yield* decodeRows(rows, toSourceResult);
     });
 
     const saveSource = Effect.fn("D1InvoiceStore.saveSource")(
@@ -1085,12 +1202,14 @@ export const d1InvoiceStoreLayer = Layer.effect(
     );
 
     return InvoiceStore.of({
+      coverage,
       createDocument,
       deleteDocument,
       deleteSource,
       document,
       documents,
       exceptions,
+      outgoingPayments,
       payment,
       payments,
       places,

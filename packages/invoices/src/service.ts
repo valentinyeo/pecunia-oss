@@ -401,8 +401,23 @@ export class InvoiceService extends Context.Service<
       month: Option.Option<Month>
     ) {
       const parsedMonth = month;
+      const { outgoingPayments } = store;
 
-      const book = yield* bookOf(scope.profileId);
+      const book: InvoiceBook =
+        outgoingPayments === undefined
+          ? yield* bookOf(scope.profileId)
+          : yield* Effect.all(
+              {
+                documents: store.documents(scope.profileId),
+                exceptions: store.exceptions(scope.profileId),
+                payments: outgoingPayments(
+                  scope.profileId,
+                  Option.getOrUndefined(parsedMonth)
+                ),
+                sources: store.sources(scope.profileId),
+              },
+              { concurrency: "unbounded" }
+            );
 
       const rows = statusRowsOf(book);
 
@@ -422,6 +437,12 @@ export class InvoiceService extends Context.Service<
       scope: ReadScope,
       fromDate?: DateOnly
     ) {
+      const { coverage: storeCoverage } = store;
+
+      if (storeCoverage !== undefined) {
+        return { months: yield* storeCoverage(scope.profileId, fromDate) };
+      }
+
       const book = yield* bookOf(scope.profileId);
 
       return {

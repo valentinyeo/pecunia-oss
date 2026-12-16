@@ -26,7 +26,7 @@ import {
 } from "../src/capabilities.js";
 import { d1InvoiceStoreLayer } from "../src/d1.js";
 import { demoPerson, demoProfileId } from "../src/demo.js";
-import type { InvoiceStatusRow } from "../src/model.js";
+import type { InvoiceStatusRow, ProfileId } from "../src/model.js";
 import {
   ArchiveOutcomeSchema,
   DateOnlySchema,
@@ -37,6 +37,7 @@ import {
 } from "../src/model.js";
 import { InvoiceService } from "../src/service.js";
 import { missingCountOf } from "../src/status.js";
+import { InvoiceStore } from "../src/store.js";
 
 const demoD1Layer = () =>
   Layer.mergeAll(
@@ -690,5 +691,264 @@ describe("d1InvoiceStoreLayer against migrated demo D1 schema", () => {
 
         expect(remaining).toEqual([]);
       }).pipe(Effect.provide(demoD1Layer()))
+  );
+});
+
+const parityD1Layer = () =>
+  Layer.mergeAll(
+    d1InvoiceStoreLayer,
+    Layer.succeed(CurrentPerson, demoPerson)
+  ).pipe(Layer.provideMerge(openDemoSqliteLayer()));
+
+describe("SQL fast paths match whole-book invoice computation", () => {
+  it.effect(
+    "counts coverage and lists monthly status in SQL with the same results as the whole-book path, without loading every payment",
+    () =>
+      Effect.gen(function* testSqlFastPathParity() {
+        const client = yield* SqliteClient;
+        const base = yield* InvoiceStore;
+        const personalCategoryId = "0192f0c1-00b0-7000-8000-000000000001";
+        const personalDocTxId = "0192f0c1-00b1-7000-8000-000000000001";
+        const personalOverrideTxId = "0192f0c1-00b1-7000-8000-000000000002";
+        const exceptedTxId = "0192f0c1-00b1-7000-8000-000000000003";
+        const docAndExceptionTxId = "0192f0c1-00b1-7000-8000-000000000004";
+        const transferDocTxId = "0192f0c1-00b1-7000-8000-000000000005";
+        const cloudTxId = "0192f0c1-0028-7018-8357-3578945c907b";
+
+        const insertPayment = (payment: {
+          readonly categoryId: string | null;
+          readonly classification: string;
+          readonly counterpartProfileId: string | null;
+          readonly id: string;
+          readonly minor: number;
+          readonly ruleId: string | null;
+          readonly spendingOverride: string | null;
+          readonly valueDate: string;
+        }) =>
+          client.execute(
+            "INSERT INTO transactions (id, profile_id, provider_account_id, external_id, status, direction, occurred_at, value_date, source_minor, source_currency, fee_minor, fee_currency, base_minor, base_currency, rate, rate_as_of, raw_merchant, raw_reference, raw_description, note, payee_id, category_id, categorization, suggestion_model, suggested_at, applied_rule_id, classification, classification_rule_id, client_payee_id, counterpart_profile_id, import_run_id, created_at, updated_at, spending_override) VALUES (?, ?, '0192f0c1-0006-7b7b-8ffd-ffde623dd8df', ?, 'posted', 'out', 1738368000000, ?, ?, 'EUR', NULL, NULL, ?, 'EUR', NULL, NULL, 'Demo Edge Vendor', '', 'Demo edge payment', '', NULL, ?, ?, NULL, NULL, NULL, ?, ?, NULL, ?, NULL, 1738368000000, 1738368000000, ?)",
+            [
+              payment.id,
+              demoProfileId,
+              `external-${payment.id}`,
+              payment.valueDate,
+              payment.minor,
+              payment.minor,
+              payment.categoryId,
+              payment.categoryId === null ? "none" : "confirmed",
+              payment.classification,
+              payment.ruleId,
+              payment.counterpartProfileId,
+              payment.spendingOverride,
+            ]
+          );
+
+        const attachDocument = (transactionId: string, sha: string) =>
+          client.execute(
+            "INSERT INTO invoice_documents (id, profile_id, transaction_id, vendor_payee_id, document_type, document_date, amount_minor, amount_currency, original_filename, content_type, size_bytes, sha256, r2_key, source, source_ref, archive_state, archive_target_id, archive_file_id, archived_at, archive_failure_reason, created_at) VALUES (?, ?, ?, NULL, 'invoice', '2025-02-01', 2500, 'EUR', ?, 'application/pdf', 1024, ?, ?, 'upload', NULL, 'unarchived', NULL, NULL, NULL, NULL, 1738368000000)",
+            [
+              `doc-${transactionId}`,
+              demoProfileId,
+              transactionId,
+              `edge-${sha}.pdf`,
+              sha.repeat(64),
+              `archive/edge-${sha}.pdf`,
+            ]
+          );
+
+        const recordException = (transactionId: string) =>
+          client.execute(
+            "INSERT INTO invoice_exceptions (transaction_id, profile_id, reason, recorded_at) VALUES (?, ?, 'Demo edge exception', 1738368000000)",
+            [transactionId, demoProfileId]
+          );
+
+        const businessPayment = {
+          categoryId: null,
+          classification: "none",
+          counterpartProfileId: null,
+          minor: 2500,
+          ruleId: null,
+          spendingOverride: null,
+        };
+
+        yield* client.execute(
+          "INSERT INTO categories (id, profile_id, name, parent_id, color, spending_type, created_at, archived_at) VALUES (?, ?, 'Personal Edge', NULL, 'ink', 'personal', 1735722000000, NULL)",
+          [personalCategoryId, demoProfileId]
+        );
+
+        yield* insertPayment({
+          ...businessPayment,
+          categoryId: personalCategoryId,
+          id: personalDocTxId,
+          valueDate: "2025-02-01",
+        });
+
+        yield* attachDocument(personalDocTxId, "d");
+
+        yield* insertPayment({
+          ...businessPayment,
+          id: personalOverrideTxId,
+          spendingOverride: "personal",
+          valueDate: "2025-02-28",
+        });
+
+        yield* insertPayment({
+          ...businessPayment,
+          id: exceptedTxId,
+          valueDate: "2025-01-31",
+        });
+
+        yield* recordException(exceptedTxId);
+
+        yield* insertPayment({
+          ...businessPayment,
+          id: docAndExceptionTxId,
+          valueDate: "2025-03-01",
+        });
+
+        yield* attachDocument(docAndExceptionTxId, "e");
+        yield* recordException(docAndExceptionTxId);
+
+        yield* insertPayment({
+          ...businessPayment,
+          classification: "self_transfer",
+          counterpartProfileId: "0192f0c1-0002-7f50-85ff-5ffb4c3ef459",
+          id: transferDocTxId,
+          minor: 0,
+          ruleId: "0192f0c1-0016-7311-8199-19910f9eacd3",
+          valueDate: "2025-02-15",
+        });
+
+        yield* attachDocument(transferDocTxId, "f");
+
+        const calls = { fast: 0, wholeBook: 0 };
+
+        const fastPayments = (profileId: ProfileId) =>
+          Effect.suspend(() => {
+            calls.fast += 1;
+
+            return base.payments(profileId);
+          });
+
+        const wholeBookPayments = (profileId: ProfileId) =>
+          Effect.suspend(() => {
+            calls.wholeBook += 1;
+
+            return base.payments(profileId);
+          });
+
+        const { coverage, outgoingPayments, ...wholeBookMethods } = base;
+
+        expect(coverage).toBeDefined();
+        expect(outgoingPayments).toBeDefined();
+
+        const serviceOn = (store: typeof base) =>
+          Layer.provide(
+            InvoiceService.layer,
+            Layer.succeed(InvoiceStore, store)
+          );
+
+        const fastStore = InvoiceStore.of({ ...base, payments: fastPayments });
+
+        const wholeBookStore = InvoiceStore.of({
+          ...wholeBookMethods,
+          payments: wholeBookPayments,
+        });
+
+        const fast = serviceOn(fastStore);
+        const wholeBook = serviceOn(wholeBookStore);
+
+        const fromDate =
+          yield* Schema.decodeEffect(DateOnlySchema)("2025-03-01");
+
+        const february = yield* Schema.decodeEffect(MonthSchema)("2025-02");
+        const allCoverage = { profileId: demoProfileId };
+        const coverageFromMarch = { fromDate, profileId: demoProfileId };
+        const allStatus = { month: Option.none(), profileId: demoProfileId };
+
+        const februaryStatus = {
+          month: Option.some(february),
+          profileId: demoProfileId,
+        };
+
+        const fastCoverage = yield* Effect.provide(
+          countInvoiceCoverage.handler(allCoverage),
+          fast
+        );
+
+        const fastFromMarch = yield* Effect.provide(
+          countInvoiceCoverage.handler(coverageFromMarch),
+          fast
+        );
+
+        const fastStatus = yield* Effect.provide(
+          listInvoiceStatus.handler(allStatus),
+          fast
+        );
+
+        const fastFebruary = yield* Effect.provide(
+          listInvoiceStatus.handler(februaryStatus),
+          fast
+        );
+
+        expect(calls.fast).toBe(0);
+
+        const wholeBookCoverage = yield* Effect.provide(
+          countInvoiceCoverage.handler(allCoverage),
+          wholeBook
+        );
+
+        const wholeBookFromMarch = yield* Effect.provide(
+          countInvoiceCoverage.handler(coverageFromMarch),
+          wholeBook
+        );
+
+        const wholeBookStatus = yield* Effect.provide(
+          listInvoiceStatus.handler(allStatus),
+          wholeBook
+        );
+
+        const wholeBookFebruary = yield* Effect.provide(
+          listInvoiceStatus.handler(februaryStatus),
+          wholeBook
+        );
+
+        expect(calls.wholeBook).toBe(4);
+        expect(fastCoverage).toEqual(wholeBookCoverage);
+        expect(fastFromMarch).toEqual(wholeBookFromMarch);
+        expect(fastStatus).toEqual(wholeBookStatus);
+        expect(fastFebruary).toEqual(wholeBookFebruary);
+
+        expect(fastCoverage.months.slice(-3)).toEqual([
+          {
+            excepted: 0,
+            invoiced: 1,
+            missing: 1,
+            month: "2025-03",
+            payments: 2,
+          },
+          {
+            excepted: 0,
+            invoiced: 3,
+            missing: 0,
+            month: "2025-02",
+            payments: 3,
+          },
+          {
+            excepted: 1,
+            invoiced: 0,
+            missing: 0,
+            month: "2025-01",
+            payments: 1,
+          },
+        ]);
+        expect(fastFromMarch.months).toEqual(fastCoverage.months.slice(0, -2));
+        expect(fastFebruary.rows.map((row) => row.transactionId)).toEqual([
+          personalOverrideTxId,
+          transferDocTxId,
+          cloudTxId,
+          personalDocTxId,
+        ]);
+      }).pipe(Effect.provide(parityD1Layer()))
   );
 });
