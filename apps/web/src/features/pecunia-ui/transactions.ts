@@ -7,9 +7,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
-import type {
-  SpendingOverrideChoice,
-} from "../../client/pecunia-ui/queries.js";
+import type { SpendingOverrideChoice } from "../../client/pecunia-ui/queries.js";
 import {
   DirectionFilterName,
   EditBankLineCategoryCommand,
@@ -207,11 +205,16 @@ const reviewOfParam = (raw: string | null) =>
 const hmrcOfParam = (raw: string | null): HmrcFilter =>
   hmrcFilters.find((choice) => choice.param === raw)?.id ?? "all";
 
+interface HmrcVerdictMeta {
+  readonly badgeLabel: string;
+  readonly bucket: HmrcBucket;
+}
+
 const verdictMetaOf = (
   allowability: HmrcAllowability,
   box: string,
   profileKind: HmrcProfileKind | null
-): { readonly badgeLabel: string; readonly bucket: HmrcBucket } => {
+): HmrcVerdictMeta => {
   if (allowability === "Personal / Drawings") {
     return { badgeLabel: "Private · Non-business", bucket: "non_business" };
   }
@@ -441,11 +444,8 @@ const renderNonBusinessBanner = ({
       ? "Limited company (CT600): personal spend paid by the company must be booked to the Director's Loan Account, not P&L."
       : "Sole trader (SA103): treat personal spend on the business account as owner drawings and exclude it from business expenses.";
 
-  const title = h.p
-    .class(sx(txHmrcStyles.alertTitle))
-    .children(
-      `${count} non-business ${noun} in this view (${totals}) should not be claimed as business expenses.`
-    );
+  const titleText = `${count} non-business ${noun} in this view (${totals}) should not be claimed as business expenses.`;
+  const title = h.p.class(sx(txHmrcStyles.alertTitle)).children(titleText);
 
   const note = h.p.class(sx(txHmrcStyles.alertNote)).children(guidance);
   const body = h.div.class(sx(txHmrcStyles.alertBody)).children(title, note);
@@ -607,12 +607,12 @@ const renderMerchantCell = ({
     .class(sx(pecuniaUiStyles.txDescHead))
     .children(merchant, processorPill);
 
+  const hmrcText = `HMRC: ${verdict.box}${verdict.overridden ? " (manual override)" : ""}`;
+
   const hmrcLine = h.span
     .attr("title", verdict.note)
     .class(sx(pecuniaUiStyles.rowMeta))
-    .children(
-      `HMRC: ${verdict.box}${verdict.overridden ? " (manual override)" : ""}`
-    );
+    .children(hmrcText);
 
   const rawDesc =
     line.raw.description.length > 0 && line.raw.description !== title
@@ -762,10 +762,10 @@ const renderTransactionRow = ({
     .class(sx(pecuniaUiStyles.invoiceRowBadges))
     .children(hmrcPill, reviewPill, renderInvoiceBadge(h, line, profileParam));
 
-  const amountText = `${line.direction === "out" ? "-" : ""}${formatMinor(
-    line.amount.minor,
-    line.amount.currency
-  )}`;
+  const formattedAmount = formatMinor(line.amount.minor, line.amount.currency);
+
+  const amountText =
+    line.direction === "out" ? `-${formattedAmount}` : formattedAmount;
 
   const clickEdit = TransactionsMessage.ClickedEdit({
     lineId: line.id,
@@ -778,14 +778,16 @@ const renderTransactionRow = ({
     .on("click", clickEdit)
     .children("Edit note");
 
+  const clickResearch = TransactionsMessage.ClickedResearch({
+    flag: !queued,
+    lineId: line.id,
+  });
+
   const researchBtn = h.button
     .attr("type", "button")
     .attr("aria-pressed", String(queued))
     .class(sx(pecuniaUiStyles.button))
-    .on(
-      "click",
-      TransactionsMessage.ClickedResearch({ flag: !queued, lineId: line.id })
-    )
+    .on("click", clickResearch)
     .children(queued ? "Queued" : "Research");
 
   const confirmBtn = reviewed
@@ -1084,6 +1086,7 @@ export const TransactionsPage = Html.component({
     const taxFilterButtons = hmrcFilters.map((choice) => {
       const active = model.tax === choice.id;
       const count = taxCounts[choice.id];
+
       const label =
         choice.id === "all" ? choice.label : `${choice.label} (${count})`;
 
