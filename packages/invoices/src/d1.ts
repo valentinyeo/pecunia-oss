@@ -526,7 +526,7 @@ const toException = (row: ExceptionRow): InvoiceException => ({
 
 const optionalDecoded = <A>(
   raw: string | null,
-  decode: (input: unknown) => Result.Result<A, Schema.SchemaError>,
+  decode: (input: string) => Result.Result<A, Schema.SchemaError>,
   onFailure: (cause: Schema.SchemaError) => InvoiceStoreError
 ): StoreResult<Option.Option<A>> => {
   const trimmed = nonBlankOrNull(raw);
