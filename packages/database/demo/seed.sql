@@ -100,6 +100,9 @@ INSERT INTO `tax_obligations` (`id`, `profile_id`, `tax_profile_id`, `kind`, `pe
   ('0192f0c1-003a-78a8-88e1-8e1f6757d342', '0192f0c1-0001-702d-8484-48490b729601', '0192f0c1-0039-797d-8f22-f226151d1f66', 'vat', '2025-09-30', '2025-11-07', 'Demo VAT quarter', 312500, 'EUR', 'estimated', NULL, 'demo-unfiled', 1759395600000, 1759395600000),
   ('0192f0c1-003b-7fc9-8357-357112be0517', '0192f0c1-0001-702d-8484-48490b729601', '0192f0c1-0039-797d-8f22-f226151d1f66', 'vat', '2025-06-30', '2025-09-02', 'Demo VAT quarter', 250000, 'EUR', 'paid', '0192f0c1-002f-7574-8f47-f477afee2375', 'demo-filed', 1751446800000, 1751446800000);
 
+INSERT INTO `tax_obligation_payments` (`id`, `profile_id`, `obligation_id`, `transaction_id`, `allocated_minor`, `allocated_currency`, `note`, `created_at`) VALUES
+  ('0192f0c1-003d-7a10-8100-000000000001', '0192f0c1-0001-702d-8484-48490b729601', '0192f0c1-003b-7fc9-8357-357112be0517', '0192f0c1-002f-7574-8f47-f477afee2375', 250000, 'EUR', 'Demo VAT payment', 1756803600000);
+
 INSERT INTO `reports` (`id`, `profile_id`, `slug`, `kind`, `title`, `html`, `created_at`, `updated_at`) VALUES
   ('0192f0c1-003c-7e94-86bc-6bcede42a8db', '0192f0c1-0001-702d-8484-48490b729601', 'demo-spend-2025', 'report', 'Demo 2025 spend', '<!doctype html><html><body><h1>Demo 2025 spend</h1></body></html>', 1767603600000, 1767603600000);
 

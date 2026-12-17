@@ -2,9 +2,9 @@
   "demoNumbers": {
     "featureMap": "unnamed=0 unexported=0 planned=0 status=0 problems=0 exit=0",
     "parity": "problems=0 exit=0",
-    "moneyIsInteger": "wrongDeclarations=0 wrongRows=0 columns=12",
-    "currencyIsIsoCode": "wrongCurrencies=0 columns=14",
-    "everyRowInProfile": "integrity=ok foreignKeyViolations=0 tablesWithOrphans=0 scopedTables=18",
+    "moneyIsInteger": "wrongDeclarations=0 wrongRows=0 columns=13",
+    "currencyIsIsoCode": "wrongCurrencies=0 columns=15",
+    "everyRowInProfile": "integrity=ok foreignKeyViolations=0 tablesWithOrphans=0 scopedTables=19",
     "madeUpIdentities": "nonPlaceholderEmails=0 profiles=Demo Person,Example Ltd",
     "demoAccounts": "Demo Bank (bank),Demo Broker (investment)",
     "demoSyncRuns": "2",
