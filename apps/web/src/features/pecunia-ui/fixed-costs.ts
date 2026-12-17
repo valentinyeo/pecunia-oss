@@ -65,8 +65,9 @@ import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecunia } from "../pecunia/tokens.stylex.js";
 import { categoryOverviewHref, externalHrefOf } from "./entity-links.js";
-import type { HmrcClassification } from "./hmrc.js";
+import type { HmrcClassification, HmrcProfileKind } from "./hmrc.js";
 import { hmrcClassificationOf } from "./hmrc.js";
+import { hmrcVerdictOf, renderHmrcBadge } from "./hmrc-badge.js";
 import {
   invoiceFileHref,
   invoiceHrefForLine,
@@ -1364,6 +1365,28 @@ const hmrcOfLine = (
     spendingType: effectiveSpendingTypeOf(line, context),
   });
 
+const profileKindOfContext = (raw: string | null): HmrcProfileKind | null =>
+  raw === "company" || raw === "personal" || raw === "sole_trader" ? raw : null;
+
+const hmrcBadgeOfLine = (
+  h: FixedCostsHtml,
+  line: BankLine,
+  context: DetailContext
+) => {
+  const category = categoryOfLine(line, context);
+
+  return renderHmrcBadge(
+    h,
+    hmrcVerdictOf({
+      categoryName: category?.name ?? null,
+      direction: line.direction,
+      overridden: line.spendingOverride !== undefined,
+      profileKind: profileKindOfContext(context.profileKind),
+      spendingType: line.spendingOverride ?? category?.spendingType ?? null,
+    })
+  );
+};
+
 const spendingChoices: readonly {
   readonly id: NonNullable<SpendingOverrideChoice>;
   readonly label: string;
@@ -1893,7 +1916,8 @@ const renderSparkline = (
 const renderLedger = (
   h: FixedCostsHtml,
   lines: readonly BankLine[],
-  selectedId: string | null
+  selectedId: string | null,
+  context: DetailContext
 ) => {
   const profileParam = readSearchParams().get("profile");
 
@@ -1946,6 +1970,7 @@ const renderLedger = (
                   Predicate.isTagged(line.review, "Reviewed")
                     ? "Reviewed"
                     : "Awaiting",
+                  hmrcBadgeOfLine(h, line, context),
                   renderInvoiceBadge(h, line, profileParam, {
                     newTab: true,
                   })
@@ -2087,7 +2112,7 @@ const renderHistory = (
               .children("No payment to this vendor in the chosen dates.")
           : h.div.children(
               lines.length < 2 ? null : renderSparkline(h, lines, selectedId),
-              renderLedger(h, lines.toReversed(), selectedId)
+              renderLedger(h, lines.toReversed(), selectedId, input.context)
             )
       )
   );

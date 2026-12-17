@@ -29,8 +29,14 @@ import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecunia } from "../pecunia/tokens.stylex.js";
 import { vendorHistoryHref, vendorNameOf } from "./entity-links.js";
-import type { HmrcAllowability, HmrcProfileKind } from "./hmrc.js";
-import { hmrcClassificationOf, hmrcProfileKindOf } from "./hmrc.js";
+import type { HmrcProfileKind } from "./hmrc.js";
+import { hmrcProfileKindOf } from "./hmrc.js";
+import type { HmrcBucket, HmrcVerdict } from "./hmrc-badge.js";
+import {
+  categoryOptionLabelOf,
+  hmrcVerdictOf,
+  renderHmrcBadge,
+} from "./hmrc-badge.js";
 import { renderInvoiceBadge } from "./invoice-badge.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
@@ -91,17 +97,6 @@ const HmrcFilterSchema = Schema.Literals([
 ]);
 
 type HmrcFilter = typeof HmrcFilterSchema.Type;
-
-type HmrcBucket = "business" | "excluded" | "income" | "mixed" | "non_business";
-
-interface LineHmrcVerdict {
-  readonly badgeLabel: string;
-  readonly box: string;
-  readonly bucket: HmrcBucket;
-  readonly effectiveSpending: "business" | "mixed" | "personal" | null;
-  readonly note: string;
-  readonly overridden: boolean;
-}
 
 const hmrcFilters: readonly {
   readonly id: HmrcFilter;
@@ -205,112 +200,24 @@ const reviewOfParam = (raw: string | null) =>
 const hmrcOfParam = (raw: string | null): HmrcFilter =>
   hmrcFilters.find((choice) => choice.param === raw)?.id ?? "all";
 
-interface HmrcVerdictMeta {
-  readonly badgeLabel: string;
-  readonly bucket: HmrcBucket;
-}
-
-const verdictMetaOf = (
-  allowability: HmrcAllowability,
-  box: string,
-  profileKind: HmrcProfileKind | null
-): HmrcVerdictMeta => {
-  if (allowability === "Personal / Drawings") {
-    return { badgeLabel: "Private · Non-business", bucket: "non_business" };
-  }
-
-  if (allowability === "Disallowable") {
-    return { badgeLabel: "Disallowable · HMRC", bucket: "non_business" };
-  }
-
-  if (allowability === "Capital / CGT") {
-    return { badgeLabel: "Private · Capital", bucket: "non_business" };
-  }
-
-  if (allowability === "Not an expense") {
-    return { badgeLabel: "Drawings · Non-business", bucket: "non_business" };
-  }
-
-  if (allowability === "Mixed") {
-    return { badgeLabel: "Mixed · HMRC", bucket: "mixed" };
-  }
-
-  if (allowability === "Capital allowance") {
-    return { badgeLabel: "Business · Capital", bucket: "business" };
-  }
-
-  if (allowability === "Allowable") {
-    return {
-      badgeLabel:
-        profileKind === "company" ? "Business · CT600" : "Business · SA103",
-      bucket: "business",
-    };
-  }
-
-  return {
-    badgeLabel:
-      box === "Uncategorised" ? "Uncategorised · HMRC" : "Excluded · HMRC",
-    bucket: "excluded",
-  };
-};
-
 const verdictOfLine = (
   line: BankLine,
   categoriesById: ReadonlyMap<string, CategoryItem>,
   profileKind: HmrcProfileKind | null
-): LineHmrcVerdict => {
+): HmrcVerdict => {
   const { category: categoryOption, direction, spendingOverride } = line;
 
   const category = Option.isSome(categoryOption)
     ? categoriesById.get(categoryOption.value)
     : undefined;
 
-  const effectiveSpending = spendingOverride ?? category?.spendingType ?? null;
-  const overridden = spendingOverride !== undefined;
-
-  if (direction === "in" && effectiveSpending !== "personal") {
-    return {
-      badgeLabel: "Income · Business",
-      box: profileKind === "company" ? "CT600 · Turnover" : "SA103 · Turnover",
-      bucket: "income",
-      effectiveSpending,
-      note: "Incoming business receipt or refund.",
-      overridden,
-    };
-  }
-
-  const { allowability, box, note } = hmrcClassificationOf({
+  return hmrcVerdictOf({
     categoryName: category?.name ?? null,
+    direction,
+    overridden: spendingOverride !== undefined,
     profileKind,
-    spendingType: effectiveSpending,
+    spendingType: spendingOverride ?? category?.spendingType ?? null,
   });
-
-  const { badgeLabel, bucket } = verdictMetaOf(allowability, box, profileKind);
-
-  return {
-    badgeLabel,
-    box,
-    bucket,
-    effectiveSpending,
-    note,
-    overridden,
-  };
-};
-
-const pillStyleOfBucket = (bucket: HmrcBucket) => {
-  if (bucket === "non_business") {
-    return pecuniaUiStyles.pillWarn;
-  }
-
-  if (bucket === "mixed") {
-    return pecuniaUiStyles.pillInfo;
-  }
-
-  if (bucket === "business") {
-    return pecuniaUiStyles.pillOk;
-  }
-
-  return pecuniaUiStyles.pillMuted;
 };
 
 const matchesTaxFilter = (bucket: HmrcBucket, tax: HmrcFilter): boolean => {
@@ -341,7 +248,7 @@ const formatCurrencyTotals = (lines: readonly BankLine[]): string => {
 
 const hmrcCountsOf = (
   lines: readonly BankLine[],
-  verdicts: ReadonlyMap<string, LineHmrcVerdict>
+  verdicts: ReadonlyMap<string, HmrcVerdict>
 ): Readonly<Record<HmrcFilter, number>> => {
   let business = 0;
   let mixed = 0;
@@ -483,7 +390,7 @@ interface UsageToggleInput {
   readonly h: TransactionsHtml;
   readonly line: BankLine;
   readonly title: string;
-  readonly verdict: LineHmrcVerdict;
+  readonly verdict: HmrcVerdict;
 }
 
 const renderUsageToggle = ({ h, line, title, verdict }: UsageToggleInput) => {
@@ -542,22 +449,30 @@ const emptyLinesMessageOf = (
 
 interface CategoryOption {
   readonly id: string;
-  readonly name: string;
+  readonly label: string;
 }
 
 const categoryOptionsOf = (
   studioCategories: readonly CategoryItem[],
-  fallbackRows: readonly { readonly category: CategoryReference }[]
+  fallbackRows: readonly { readonly category: CategoryReference }[],
+  profileKind: HmrcProfileKind | null
 ): readonly CategoryOption[] => {
   if (studioCategories.length > 0) {
     return studioCategories.flatMap((category) =>
-      category.archived ? [] : [{ id: category.id, name: category.name }]
+      category.archived
+        ? []
+        : [
+            {
+              id: category.id,
+              label: categoryOptionLabelOf(category, profileKind),
+            },
+          ]
     );
   }
 
   return fallbackRows.flatMap((row) =>
     Predicate.isTagged(row.category, "Categorised")
-      ? [{ id: row.category.categoryId, name: row.category.name }]
+      ? [{ id: row.category.categoryId, label: row.category.name }]
       : []
   );
 };
@@ -570,7 +485,7 @@ interface MerchantCellInput {
   readonly processorBadge: string | null;
   readonly statement: string;
   readonly title: string;
-  readonly verdict: LineHmrcVerdict;
+  readonly verdict: HmrcVerdict;
 }
 
 const renderMerchantCell = ({
@@ -698,7 +613,7 @@ const renderCategoryCell = ({
     : h.option.attr("value", currentCategoryId).children("Assigned category");
 
   const options = categoryOptions.map((option) =>
-    h.option.key(option.id).attr("value", option.id).children(option.name)
+    h.option.key(option.id).attr("value", option.id).children(option.label)
   );
 
   const select = h.select
@@ -728,7 +643,7 @@ interface TransactionRowInput {
   readonly line: BankLine;
   readonly noteDraft: string;
   readonly profileParam: string | null;
-  readonly verdict: LineHmrcVerdict;
+  readonly verdict: HmrcVerdict;
 }
 
 const renderTransactionRow = ({
@@ -755,10 +670,7 @@ const renderTransactionRow = ({
 
   const title = display.name;
 
-  const hmrcPill = h.span
-    .attr("title", `${verdict.box}: ${verdict.note}`)
-    .class(sx(pillStyleOfBucket(verdict.bucket)))
-    .children(verdict.badgeLabel);
+  const hmrcPill = renderHmrcBadge(h, verdict);
 
   const reviewPill = h.span
     .class(sx(pecuniaUiStyles.badge))
@@ -1049,11 +961,6 @@ export const TransactionsPage = Html.component({
       ? h.queries.categories.value.categories
       : [];
 
-    const categoryOptions = categoryOptionsOf(
-      studioCategories,
-      fallbackCategories
-    );
-
     const setup = AsyncResult.isSuccess(h.queries.setup)
       ? h.queries.setup.value
       : null;
@@ -1063,6 +970,12 @@ export const TransactionsPage = Html.component({
     );
 
     const isBusinessProfile = profileKind !== "personal";
+
+    const categoryOptions = categoryOptionsOf(
+      studioCategories,
+      fallbackCategories,
+      profileKind
+    );
     const profileParam = readSearchParams().get("profile");
 
     const pageLines = AsyncResult.isSuccess(h.queries.page)

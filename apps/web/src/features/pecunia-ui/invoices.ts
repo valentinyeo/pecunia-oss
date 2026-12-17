@@ -23,6 +23,7 @@ import {
   ListInvoiceStatusQuery,
   MatchInvoicesQuery,
   ReadArchivePlacesQuery,
+  ReadSetupQuery,
   ReadTodayQuery,
   RecordInvoiceExceptionCommand,
   RemoveInvoiceDocumentCommand,
@@ -38,6 +39,10 @@ import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecunia } from "../pecunia/tokens.stylex.js";
 import { vendorHistoryHref, vendorNameOf } from "./entity-links.js";
+import type { HmrcProfileKind } from "./hmrc.js";
+import { hmrcProfileKindOf } from "./hmrc.js";
+import type { HmrcVerdict } from "./hmrc-badge.js";
+import { hmrcVerdictOf, renderHmrcBadge } from "./hmrc-badge.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
 import type { DateBounds, Timeframe } from "./timeframe.js";
@@ -1488,10 +1493,30 @@ interface MissingPaneInput {
   readonly exceptionDraft: string;
   readonly expanded: boolean;
   readonly h: InvoicesHtml;
+  readonly profileKind: HmrcProfileKind | null;
   readonly proposals: readonly MatchProposal[];
   readonly row: InvoiceStatusRow;
   readonly unlinkedDocs: readonly InvoiceDocument[];
 }
+
+const hmrcVerdictOfRow = (
+  row: InvoiceStatusRow,
+  profileKind: HmrcProfileKind | null
+): HmrcVerdict => {
+  if (row.spendingType === "transfer") {
+    return hmrcVerdictOf({
+      categoryName: "Transfer",
+      profileKind,
+      spendingType: null,
+    });
+  }
+
+  return hmrcVerdictOf({
+    categoryName: row.spendingType === "business" ? "Business expense" : null,
+    profileKind,
+    spendingType: row.spendingType ?? null,
+  });
+};
 
 const renderNeedsHumanCallout = (h: InvoicesHtml, needsHuman: NeedsHuman) => {
   const portalHref = portalHrefOf(needsHuman.portalUrl);
@@ -1521,6 +1546,7 @@ const renderMissingOrExceptedPane = ({
   exceptionDraft,
   expanded,
   h,
+  profileKind,
   proposals,
   row,
   unlinkedDocs,
@@ -1586,6 +1612,7 @@ const renderMissingOrExceptedPane = ({
           h.span
             .class(sx(statusPillStyleOf(row.status)))
             .children(statusLabelOf(row.status)),
+          renderHmrcBadge(h, hmrcVerdictOfRow(row, profileKind)),
           viewerToggle(h, expanded)
         )
     ),
@@ -2063,6 +2090,7 @@ interface RightPaneInput {
   readonly filter: InvoiceFilter;
   readonly h: InvoicesHtml;
   readonly missingRows: readonly InvoiceStatusRow[];
+  readonly profileKind: HmrcProfileKind | null;
   readonly proposals: readonly MatchProposal[];
   readonly unlinkedDocs: readonly InvoiceDocument[];
 }
@@ -2146,6 +2174,7 @@ const renderRightPane = (input: RightPaneInput) => {
     exceptionDraft: input.exceptionDraft,
     expanded,
     h,
+    profileKind: input.profileKind,
     proposals: input.proposals,
     row: activeRow,
     unlinkedDocs: input.unlinkedDocs,
@@ -2757,6 +2786,10 @@ export const InvoicesPage = Html.component({
           : { profileId: props.profileId },
       query: ReadArchivePlacesQuery,
     },
+    setup: {
+      args: () => ({}),
+      query: ReadSetupQuery,
+    },
     status: {
       args: ({ model, props, queries }) =>
         props.profileId.length === 0 || !AsyncResult.isSuccess(queries.today)
@@ -3122,6 +3155,14 @@ export const InvoicesPage = Html.component({
   view: (h, model) => {
     const statusLoaded = AsyncResult.isSuccess(h.queries.status);
 
+    const profileKind = hmrcProfileKindOf(
+      AsyncResult.isSuccess(h.queries.setup)
+        ? h.queries.setup.value.profiles.find(
+            (profile) => profile.id === h.props.profileId
+          )
+        : undefined
+    );
+
     const today = AsyncResult.isSuccess(h.queries.today)
       ? h.queries.today.value
       : null;
@@ -3298,6 +3339,7 @@ export const InvoicesPage = Html.component({
               filter: model.filter,
               h,
               missingRows,
+              profileKind,
               proposals,
               unlinkedDocs,
             })

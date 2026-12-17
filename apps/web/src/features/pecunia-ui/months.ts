@@ -6,6 +6,8 @@ import { AsyncResult } from "effect/reactivity";
 import {
   ListMonthsQuery,
   ReadMonthQuery,
+  ReadSetupQuery,
+  ReadStudioQuery,
 } from "../../client/pecunia-ui/queries.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
@@ -16,6 +18,7 @@ import {
   vendorHistoryHref,
   vendorNameOf,
 } from "./entity-links.js";
+import { hmrcVerdictOfQueries, renderHmrcBadge } from "./hmrc-badge.js";
 import { categoryLabelOf, sharePercentOf } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { TxIdBadge } from "./tx-id-badge.js";
@@ -58,6 +61,17 @@ export const MonthsPage = Html.component({
               profileId: props.profileId,
             },
       query: ReadMonthQuery,
+    },
+    setup: {
+      args: () => ({}),
+      query: ReadSetupQuery,
+    },
+    studio: {
+      args: ({ props }) =>
+        props.profileId.length === 0
+          ? undefined
+          : { profileId: props.profileId },
+      query: ReadStudioQuery,
     },
   },
 }).make({
@@ -358,7 +372,17 @@ export const MonthsPage = Html.component({
                                   TxIdBadge(h, {
                                     key: `txid:${payment.id}`,
                                     props: { transactionId: payment.id },
-                                  })
+                                  }),
+                                  renderHmrcBadge(
+                                    h,
+                                    hmrcVerdictOfQueries({
+                                      category: payment.category,
+                                      direction: payment.direction,
+                                      profileId: h.props.profileId,
+                                      setup: h.queries.setup,
+                                      studio: h.queries.studio,
+                                    })
+                                  )
                                 ),
                                 h.span
                                   .class(sx(styles.accountValue))

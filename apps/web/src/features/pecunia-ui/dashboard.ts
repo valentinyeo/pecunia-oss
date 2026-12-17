@@ -1,6 +1,7 @@
 import { Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import type { Forecast } from "@pecunia/reporting";
+import type { CategoryItem } from "@pecunia/bank-lines/model";
+import type { Forecast, SpendingReport } from "@pecunia/reporting";
 import { Match, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
@@ -9,9 +10,14 @@ import {
   ReadControlRoomQuery,
   ReadDashboardQuery,
   ReadSetupQuery,
+  ReadSpendingQuery,
+  ReadStudioQuery,
 } from "../../client/pecunia-ui/queries.js";
 import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
-import { replaceUrlParams } from "../../client/pecunia-ui/url-state.js";
+import {
+  readSearchParams,
+  replaceUrlParams,
+} from "../../client/pecunia-ui/url-state.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { dailyBarChart, horizontalShareBar, paletteColor } from "./charts.js";
@@ -24,6 +30,9 @@ import {
   weeklyPulse,
 } from "./control-room.js";
 import { categoryReferenceHref, paymentHref } from "./entity-links.js";
+import type { HmrcProfileKind } from "./hmrc.js";
+import { hmrcProfileKindOf } from "./hmrc.js";
+import { hmrcVerdictOfReference, renderHmrcBadge } from "./hmrc-badge.js";
 import {
   allPeriodPresets,
   categoryLabelOf,
@@ -34,6 +43,7 @@ import {
   sharePercentOf,
 } from "./period.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
+import { TxIdBadge } from "./tx-id-badge.js";
 
 const formatForecast = (forecast: Forecast, currency: string): string =>
   Match.value(forecast).pipe(
@@ -70,6 +80,74 @@ const heroMetric = <Msg>(
     );
 
 const transactionsHref = PecuniaRoute.print(PecuniaRoute.Transactions());
+
+type SpendBucketName = SpendingReport["split"][number]["bucket"];
+
+const splitMinorOf = (
+  report: SpendingReport,
+  bucket: SpendBucketName
+): number =>
+  report.split.reduce(
+    (total, entry) =>
+      entry.bucket === bucket ? total + entry.spendMinor : total,
+    0
+  );
+
+const nonBusinessHrefOf = (profileParam: string | null): string => {
+  const params = new URLSearchParams();
+
+  if (profileParam !== null) {
+    params.set("profile", profileParam);
+  }
+
+  params.set("tax", "non-business");
+
+  return `${transactionsHref}?${params.toString()}`;
+};
+
+interface HmrcSplitInput {
+  readonly profileKind: HmrcProfileKind | null;
+  readonly report: SpendingReport;
+}
+
+const hmrcSplitStrip = <Msg>(
+  h: Html.H<Msg>,
+  { profileKind, report }: HmrcSplitInput
+) => {
+  const { currency } = report.totals;
+  const businessMinor = splitMinorOf(report, "business");
+  const mixedMinor = splitMinorOf(report, "mixed");
+  const personalMinor = splitMinorOf(report, "personal");
+
+  const chip = (label: string, minor: number) =>
+    h.li
+      .key(label)
+      .class(sx(pecuniaUiStyles.chip))
+      .children(
+        h.span.class(sx(pecuniaUiStyles.chipLabel)).children(label),
+        h.span
+          .class(sx(styles.accountValue))
+          .children(formatMinor(minor, currency))
+      );
+
+  const chips = [
+    chip("HMRC Allowable (Business)", businessMinor),
+    chip("Not HMRC (Private / Drawings)", personalMinor),
+    mixedMinor > 0 ? chip("HMRC Partial (Mixed)", mixedMinor) : null,
+  ];
+
+  return h.div
+    .attr("aria-label", "HMRC relevance split")
+    .class(sx(pecuniaUiStyles.subsection))
+    .children(
+      h.h3.class(sx(styles.sectionTitle)).children("HMRC relevance split"),
+      h.ul.class(sx(pecuniaUiStyles.chipStrip)).children(chips),
+      h.a
+        .attr("href", nonBusinessHrefOf(readSearchParams().get("profile")))
+        .class(sx(pecuniaUiStyles.headLink, styles.focus))
+        .children("Review non-business →")
+    );
+};
 
 export const DashboardMessage = UiSchema.TaggedEnum({
   ClickedAllScope: {},
@@ -172,6 +250,23 @@ export const DashboardPage = Html.component({
       args: () => ({}),
       query: ReadSetupQuery,
     },
+    spending: {
+      args: ({ model, props }) =>
+        props.profileId.length === 0
+          ? undefined
+          : {
+              period: periodChoiceOf(model.preset),
+              profileId: model.scope ?? props.profileId,
+            },
+      query: ReadSpendingQuery,
+    },
+    studio: {
+      args: ({ model, props }) =>
+        props.profileId.length === 0
+          ? undefined
+          : { profileId: model.scope ?? props.profileId },
+      query: ReadStudioQuery,
+    },
   },
 }).make({
   head: () => [Head.title("Dashboard")],
@@ -251,6 +346,36 @@ export const DashboardPage = Html.component({
               .class(sx(pecuniaUiStyles.muted))
               .children("Loading dashboard sums from /app/rpc…"),
           onSuccess: ({ value: data }) => {
+            const activeProfileId = model.scope ?? h.props.profileId;
+
+            const profileKind = hmrcProfileKindOf(
+              AsyncResult.isSuccess(h.queries.setup)
+                ? h.queries.setup.value.profiles.find(
+                    (profile) => profile.id === activeProfileId
+                  )
+                : undefined
+            );
+
+            const studioCategories: readonly CategoryItem[] =
+              AsyncResult.isSuccess(h.queries.studio)
+                ? h.queries.studio.value.categories
+                : [];
+
+            const categoriesById = new Map(
+              studioCategories.map(
+                (category) => [category.id, category] as const
+              )
+            );
+
+            const splitStrip =
+              profileKind !== "personal" &&
+              AsyncResult.isSuccess(h.queries.spending)
+                ? hmrcSplitStrip(h, {
+                    profileKind,
+                    report: h.queries.spending.value,
+                  })
+                : null;
+
             const balanceTone = signTone(data.balance.totalMinor);
 
             const taxDue = data.taxOwed.minor > 0;
@@ -313,6 +438,7 @@ export const DashboardPage = Html.component({
                   .class(sx(pecuniaUiStyles.panelBody))
                   .children(
                     heroMetrics,
+                    splitStrip,
                     dailyBarChart(
                       h,
                       data.dailySpend,
@@ -428,7 +554,20 @@ export const DashboardPage = Html.component({
                         .class(sx(pecuniaUiStyles.rowMeta))
                         .children(
                           `${formatDay(payment.occurredAt.slice(0, 10))} · ${categoryLabelOf(payment.category)}`
-                        )
+                        ),
+                      renderHmrcBadge(
+                        h,
+                        hmrcVerdictOfReference({
+                          categoriesById,
+                          category: payment.category,
+                          direction: payment.direction,
+                          profileKind,
+                        })
+                      ),
+                      TxIdBadge(h, {
+                        key: `txid:dash:${payment.id}`,
+                        props: { transactionId: payment.id },
+                      })
                     ),
                   h.span
                     .class(sx(styles.accountValue))
@@ -510,7 +649,15 @@ export const DashboardPage = Html.component({
                                                 styles.focus
                                               )
                                             )
-                                            .children(label)
+                                            .children(label),
+                                      renderHmrcBadge(
+                                        h,
+                                        hmrcVerdictOfReference({
+                                          categoriesById,
+                                          category: row.category,
+                                          profileKind,
+                                        })
+                                      )
                                     ),
                                   horizontalShareBar(
                                     h,

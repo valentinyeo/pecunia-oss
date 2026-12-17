@@ -5,7 +5,9 @@ import { AsyncResult } from "effect/reactivity";
 
 import {
   ReadCategoryPaymentsQuery,
+  ReadSetupQuery,
   ReadSpendingQuery,
+  ReadStudioQuery,
   ReviewBankLineCommand,
 } from "../../client/pecunia-ui/queries.js";
 import {
@@ -23,6 +25,7 @@ import {
   stackedMonthlyChart,
 } from "./charts.js";
 import { paymentHref } from "./entity-links.js";
+import { hmrcVerdictOfQueries, renderHmrcBadge } from "./hmrc-badge.js";
 import type { PeriodPreset } from "./period.js";
 import {
   categoryLabelOf,
@@ -118,6 +121,10 @@ export const SpendingPage = Html.component({
             },
       query: ReadCategoryPaymentsQuery,
     },
+    setup: {
+      args: () => ({}),
+      query: ReadSetupQuery,
+    },
     spending: {
       args: ({ model, props }) =>
         props.profileId.length === 0
@@ -127,6 +134,13 @@ export const SpendingPage = Html.component({
               profileId: props.profileId,
             },
       query: ReadSpendingQuery,
+    },
+    studio: {
+      args: ({ props }) =>
+        props.profileId.length === 0
+          ? undefined
+          : { profileId: props.profileId },
+      query: ReadStudioQuery,
     },
   },
 }).make({
@@ -313,25 +327,38 @@ export const SpendingPage = Html.component({
                           ? row.category.categoryId
                           : null;
 
+                        const labelNode =
+                          categoryId === null
+                            ? h.span.class(sx(styles.barLabel)).children(label)
+                            : h.button
+                                .attr("type", "button")
+                                .class(sx(pecuniaUiStyles.linkButton))
+                                .on(
+                                  "click",
+                                  SpendingMessage.ClickedCategory({
+                                    categoryId,
+                                    name: label,
+                                  })
+                                )
+                                .children(label);
+
+                        const hmrcBadge = renderHmrcBadge(
+                          h,
+                          hmrcVerdictOfQueries({
+                            category: row.category,
+                            profileId: h.props.profileId,
+                            setup: h.queries.setup,
+                            studio: h.queries.studio,
+                          })
+                        );
+
                         return h.li
                           .key(label)
                           .class(sx(styles.barRow))
                           .children(
-                            categoryId === null
-                              ? h.span
-                                  .class(sx(styles.barLabel))
-                                  .children(label)
-                              : h.button
-                                  .attr("type", "button")
-                                  .class(sx(pecuniaUiStyles.linkButton))
-                                  .on(
-                                    "click",
-                                    SpendingMessage.ClickedCategory({
-                                      categoryId,
-                                      name: label,
-                                    })
-                                  )
-                                  .children(label),
+                            h.span
+                              .class(sx(pecuniaUiStyles.actionRow))
+                              .children(labelNode, hmrcBadge),
                             horizontalShareBar(
                               h,
                               row.shareBasisPoints,
@@ -436,7 +463,17 @@ export const SpendingPage = Html.component({
                                         TxIdBadge(h, {
                                           key: `txid:${payment.id}`,
                                           props: { transactionId: payment.id },
-                                        })
+                                        }),
+                                        renderHmrcBadge(
+                                          h,
+                                          hmrcVerdictOfQueries({
+                                            category: payment.category,
+                                            direction: payment.direction,
+                                            profileId: h.props.profileId,
+                                            setup: h.queries.setup,
+                                            studio: h.queries.studio,
+                                          })
+                                        )
                                       ),
                                     h.td
                                       .class(
