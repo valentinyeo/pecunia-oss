@@ -1,13 +1,10 @@
 import type { Html } from "@effect/ui/html";
 import type { CategoryItem } from "@pecunia/bank-lines/model";
 import type { CategoryReference } from "@pecunia/reporting";
+import { Predicate } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
-import type {
-  HmrcAllowability,
-  HmrcProfile,
-  HmrcProfileKind,
-} from "./hmrc.js";
+import type { HmrcAllowability, HmrcProfile, HmrcProfileKind } from "./hmrc.js";
 import { hmrcClassificationOf, hmrcProfileKindOf } from "./hmrc.js";
 import { pecuniaUiStyles, sx } from "./styles.js";
 
@@ -141,6 +138,7 @@ export const pillStyleOfHmrcBucket = (bucket: HmrcBucket) => {
 
 export const renderHmrcBadge = <Msg>(h: Html.H<Msg>, verdict: HmrcVerdict) =>
   h.span
+    .attr("data-hmrc-badge", "true")
     .attr("title", `${verdict.box}: ${verdict.note}`)
     .class(sx(pillStyleOfHmrcBucket(verdict.bucket)))
     .children(verdict.badgeLabel);
@@ -177,7 +175,7 @@ export const hmrcVerdictOfReference = ({
   direction,
   profileKind,
 }: HmrcReferenceInput): HmrcVerdict => {
-  if (category._tag === "Uncategorised") {
+  if (Predicate.isTagged(category, "Uncategorised")) {
     return hmrcVerdictOf({
       categoryName: null,
       direction,
@@ -218,6 +216,7 @@ export const hmrcVerdictOfQueries = <SetupError, StudioError>({
   studio,
 }: HmrcQueryInput<SetupError, StudioError>): HmrcVerdict => {
   const profiles = AsyncResult.isSuccess(setup) ? setup.value.profiles : [];
+
   const categories = AsyncResult.isSuccess(studio)
     ? studio.value.categories
     : [];

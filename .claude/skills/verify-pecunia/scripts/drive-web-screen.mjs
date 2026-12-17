@@ -192,7 +192,17 @@ const dashboardFigures = (page) =>
       accountsTotal:
         accounts?.querySelector("h2 + span")?.textContent.trim() ?? "",
       categories: [...(spend?.querySelector("ul")?.children ?? [])].map(
-        (row) => row.firstElementChild?.textContent.trim() ?? ""
+        (row) => {
+          const clone = row.firstElementChild?.cloneNode(true);
+
+          if (clone instanceof Element) {
+            for (const badge of clone.querySelectorAll("[data-hmrc-badge]")) {
+              badge.remove();
+            }
+          }
+
+          return clone?.textContent?.trim() ?? "";
+        }
       ),
       netWorth: figures[0] ?? "",
       worthNote: figures[1] ?? "",
@@ -384,18 +394,28 @@ const screens = {
 
       const first = await page.evaluate(() => {
         const select = document.querySelector("main table tbody select");
+        const cell = document.querySelector(
+          "main table tbody tr td:nth-child(4)"
+        );
+        const clone = cell?.cloneNode(true);
+
+        if (clone instanceof Element) {
+          for (const badge of clone.querySelectorAll("[data-hmrc-badge]")) {
+            badge.remove();
+          }
+        }
+
+        const rawChosen = select?.selectedOptions[0]?.textContent.trim() ?? "";
 
         return {
-          chosen: select?.selectedOptions[0]?.textContent.trim() ?? "",
+          chosen: rawChosen.replace(/\s+\((?:HMRC|Not HMRC)[^)]*\)$/u, ""),
+          suggested: clone?.textContent?.trim() ?? "",
           title: (select?.getAttribute("aria-label") ?? "").replace(
             /^Category for /u,
             ""
           ),
         };
       });
-
-      const tables = await tableRows(page);
-      const suggested = tables[0]?.[1]?.[3] ?? "";
 
       return [
         observe({ id: "web-review-lists-inbox-lines", value: `${rows}` }),
@@ -405,7 +425,7 @@ const screens = {
         }),
         observe({
           id: "web-review-suggests-categories",
-          value: [first.title, suggested, first.chosen].join("; "),
+          value: [first.title, first.suggested, first.chosen].join("; "),
         }),
       ];
     },

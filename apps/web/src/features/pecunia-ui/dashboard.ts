@@ -30,9 +30,8 @@ import {
   weeklyPulse,
 } from "./control-room.js";
 import { categoryReferenceHref, paymentHref } from "./entity-links.js";
-import type { HmrcProfileKind } from "./hmrc.js";
-import { hmrcProfileKindOf } from "./hmrc.js";
 import { hmrcVerdictOfReference, renderHmrcBadge } from "./hmrc-badge.js";
+import { hmrcProfileKindOf } from "./hmrc.js";
 import {
   allPeriodPresets,
   categoryLabelOf,
@@ -86,12 +85,17 @@ type SpendBucketName = SpendingReport["split"][number]["bucket"];
 const splitMinorOf = (
   report: SpendingReport,
   bucket: SpendBucketName
-): number =>
-  report.split.reduce(
-    (total, entry) =>
-      entry.bucket === bucket ? total + entry.spendMinor : total,
-    0
-  );
+): number => {
+  let total = 0;
+
+  for (const entry of report.split) {
+    if (entry.bucket === bucket) {
+      total += entry.spendMinor;
+    }
+  }
+
+  return total;
+};
 
 const nonBusinessHrefOf = (profileParam: string | null): string => {
   const params = new URLSearchParams();
@@ -106,14 +110,10 @@ const nonBusinessHrefOf = (profileParam: string | null): string => {
 };
 
 interface HmrcSplitInput {
-  readonly profileKind: HmrcProfileKind | null;
   readonly report: SpendingReport;
 }
 
-const hmrcSplitStrip = <Msg>(
-  h: Html.H<Msg>,
-  { profileKind, report }: HmrcSplitInput
-) => {
+const hmrcSplitStrip = <Msg>(h: Html.H<Msg>, { report }: HmrcSplitInput) => {
   const { currency } = report.totals;
   const businessMinor = splitMinorOf(report, "business");
   const mixedMinor = splitMinorOf(report, "mixed");
@@ -370,10 +370,7 @@ export const DashboardPage = Html.component({
             const splitStrip =
               profileKind !== "personal" &&
               AsyncResult.isSuccess(h.queries.spending)
-                ? hmrcSplitStrip(h, {
-                    profileKind,
-                    report: h.queries.spending.value,
-                  })
+                ? hmrcSplitStrip(h, { report: h.queries.spending.value })
                 : null;
 
             const balanceTone = signTone(data.balance.totalMinor);

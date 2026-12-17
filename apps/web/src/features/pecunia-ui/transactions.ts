@@ -29,14 +29,14 @@ import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecunia } from "../pecunia/tokens.stylex.js";
 import { vendorHistoryHref, vendorNameOf } from "./entity-links.js";
-import type { HmrcProfileKind } from "./hmrc.js";
-import { hmrcProfileKindOf } from "./hmrc.js";
 import type { HmrcBucket, HmrcVerdict } from "./hmrc-badge.js";
 import {
   categoryOptionLabelOf,
   hmrcVerdictOf,
   renderHmrcBadge,
 } from "./hmrc-badge.js";
+import type { HmrcProfileKind } from "./hmrc.js";
+import { hmrcProfileKindOf } from "./hmrc.js";
 import { renderInvoiceBadge } from "./invoice-badge.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { timeframeControl } from "./timeframe-control.js";
@@ -976,6 +976,7 @@ export const TransactionsPage = Html.component({
       fallbackCategories,
       profileKind
     );
+
     const profileParam = readSearchParams().get("profile");
 
     const pageLines = AsyncResult.isSuccess(h.queries.page)

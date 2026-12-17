@@ -65,9 +65,9 @@ import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { pecunia } from "../pecunia/tokens.stylex.js";
 import { categoryOverviewHref, externalHrefOf } from "./entity-links.js";
+import { hmrcVerdictOf, renderHmrcBadge } from "./hmrc-badge.js";
 import type { HmrcClassification, HmrcProfileKind } from "./hmrc.js";
 import { hmrcClassificationOf } from "./hmrc.js";
-import { hmrcVerdictOf, renderHmrcBadge } from "./hmrc-badge.js";
 import {
   invoiceFileHref,
   invoiceHrefForLine,
