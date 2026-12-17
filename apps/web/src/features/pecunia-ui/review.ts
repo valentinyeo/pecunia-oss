@@ -14,13 +14,13 @@ import {
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { vendorHistoryHref, vendorNameOf } from "./entity-links.js";
-import type { HmrcProfileKind } from "./hmrc.js";
-import { hmrcProfileKindOf } from "./hmrc.js";
 import {
   categoryOptionLabelOf,
   hmrcVerdictOf,
   renderHmrcBadge,
 } from "./hmrc-badge.js";
+import type { HmrcProfileKind } from "./hmrc.js";
+import { hmrcProfileKindOf } from "./hmrc.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { TxIdBadge } from "./tx-id-badge.js";
 

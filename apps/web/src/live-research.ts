@@ -66,16 +66,13 @@ export const BulkHmrcClassifyRequestSchema = Schema.Struct({
   items: Schema.NonEmptyArray(
     Schema.Struct({
       categoryId: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
-      spendingOverride: Schema.NullOr(
-        Schema.Literals(["business", "personal"])
-      ),
+      spendingOverride: Schema.NullOr(Schema.Literals(["business", "personal"])),
       transactionId: Schema.NonEmptyString,
     })
   ).check(Schema.isMaxLength(MAX_BULK_HMRC_ITEMS)),
 });
 
-export type BulkHmrcClassifyRequest =
-  typeof BulkHmrcClassifyRequestSchema.Type;
+export type BulkHmrcClassifyRequest = typeof BulkHmrcClassifyRequestSchema.Type;
 
 export const ResolveResearchRequestSchema = Schema.Struct({
   merchantUrl: Schema.optional(HttpUrlSchema),
@@ -519,7 +516,7 @@ const requireBulkCategoriesInProfile = (
     );
 
     if (foreign) {
-      return yield* missing("CategoryNotFound");
+      yield* missing("CategoryNotFound");
     }
   });
 
@@ -558,7 +555,13 @@ const clearNonInvoiceable = (
       )
       .pipe(Effect.mapError(storeUnavailable));
 
-    return results.reduce((total, result) => total + result.changes, 0);
+    let cleared = 0;
+
+    for (const result of results) {
+      cleared += result.changes;
+    }
+
+    return cleared;
   });
 
 export const bulkHmrcClassify = (

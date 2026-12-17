@@ -928,7 +928,10 @@ describe("bulk HMRC classification", () => {
           expect(
             yield* bulkHmrcClassify({
               items: [
-                { spendingOverride: "personal", transactionId: counterPaymentId },
+                {
+                  spendingOverride: "personal",
+                  transactionId: counterPaymentId,
+                },
               ],
             })
           ).toEqual({ clearedNeedsHuman: 1, ok: true, updated: 1 });
@@ -994,7 +997,10 @@ describe("bulk HMRC classification", () => {
           const unknown = yield* Effect.flip(
             bulkHmrcClassify({
               items: [
-                { spendingOverride: "personal", transactionId: counterPaymentId },
+                {
+                  spendingOverride: "personal",
+                  transactionId: counterPaymentId,
+                },
                 { spendingOverride: "personal", transactionId: "no-such-row" },
               ],
             })
@@ -1021,15 +1027,16 @@ describe("bulk HMRC classification", () => {
             error: "CategoryNotFound",
             status: 404,
           });
-          expect(
-            yield* sql.query(
-              "SELECT spending_override, updated_at FROM transactions WHERE id = ?",
-              [counterPaymentId],
-              SpendingOverrideRowSchema
-            )
-          ).toEqual([
-            { spending_override: null, updated_at: expect.any(Number) },
-          ]);
+
+          const rows = yield* sql.query(
+            "SELECT spending_override, updated_at FROM transactions WHERE id = ?",
+            [counterPaymentId],
+            SpendingOverrideRowSchema
+          );
+
+          expect(rows).toHaveLength(1);
+          expect(rows[0]?.spending_override).toBeNull();
+          expect(typeof rows[0]?.updated_at).toBe("number");
         })
       )
   );
@@ -1040,9 +1047,9 @@ describe("bulk HMRC classification", () => {
 
       const item = { spendingOverride: "personal", transactionId: "txn" };
 
-      expect(Result.isFailure(yield* Effect.result(decode({ items: [] })))).toBe(
-        true
-      );
+      expect(
+        Result.isFailure(yield* Effect.result(decode({ items: [] })))
+      ).toBe(true);
       expect(
         Result.isFailure(
           yield* Effect.result(

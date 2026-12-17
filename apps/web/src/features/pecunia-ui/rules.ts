@@ -21,14 +21,14 @@ import {
   ReapplyRulesCommand,
   SaveRuleCommand,
 } from "../../client/pecunia-ui/queries.js";
-import type { HmrcProfileKind } from "./hmrc.js";
-import { hmrcProfileKindOf } from "./hmrc.js";
 import type { HmrcBucket, HmrcVerdict } from "./hmrc-badge.js";
 import {
   categoryOptionLabelOf,
   hmrcVerdictOf,
   renderHmrcBadge,
 } from "./hmrc-badge.js";
+import type { HmrcProfileKind } from "./hmrc.js";
+import { hmrcProfileKindOf } from "./hmrc.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 
 const HmrcFilterSchema = Schema.Literals([
