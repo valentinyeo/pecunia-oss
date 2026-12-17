@@ -589,8 +589,11 @@ describe("listBankLines pages straight from D1 SQL", () => {
 
         expect(Option.isSome(outgoing.next)).toBe(true);
 
+        const incomingDirection =
+          yield* Schema.decodeEffect(DirectionSchema)("in");
+
         const incoming = requestOf({
-          direction: Option.some(decode(DirectionSchema)("in")),
+          direction: Option.some(incomingDirection),
         });
 
         const moved = { ...incoming, cursor: outgoing.next };
