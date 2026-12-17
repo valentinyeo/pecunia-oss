@@ -8,6 +8,8 @@ import { AsyncResult } from "effect/reactivity";
 import {
   CountInvoiceCoverageQuery,
   CountTaxYearInvoiceCoverageQuery,
+  decodeSnapshotQueryName,
+  invalidateSnapshotQuery,
   ListBankLinesQuery,
   ListInvoiceDocumentsQuery,
   ListInvoiceStatusQuery,
@@ -29,6 +31,8 @@ import {
   readStoredProfileId,
   SaveActiveProfileCommand,
   SaveSidebarCollapsedCommand,
+  SNAPSHOT_REFRESH_EVENT,
+  SnapshotQueryNameSchema,
 } from "../../client/pecunia-ui/queries.js";
 import type {
   DirectionFilterNameType,
@@ -346,6 +350,7 @@ export const PecuniaAppMessage = UiSchema.TaggedEnum({
   IgnoredSavedProfile: {},
   IgnoredSavedSidebar: {},
   ReadBrowserProfile: { browserProfile: BrowserProfileSchema },
+  RefreshedSnapshot: { queryName: SnapshotQueryNameSchema },
   SelectedProfile: { profileId: Schema.String },
   ToggledSidebar: {},
 });
@@ -494,11 +499,43 @@ const ANY_REVIEW: ReviewFilterNameType = "Any";
 
 const ALL_SUBSCRIPTIONS: SubscriptionFilterNameType = "All";
 
+const CORE_WARM_ROUTES: readonly PecuniaRouteValue[] = [
+  PecuniaRoute.Dashboard(),
+  PecuniaRoute.FixedCosts(),
+  PecuniaRoute.Transactions(),
+  PecuniaRoute.Invoices(),
+];
+
+const IDLE_WARM_INITIAL_DELAY_MS = 1500;
+
+const IDLE_WARM_STEP_DELAY_MS = 800;
+
 const SidebarNavMessage = UiSchema.TaggedEnum({
   ClickedCloseMobileMenu: {},
   ClickedToggleMobileMenu: {},
   HoveredRoute: { route: PecuniaRoute },
+  IdleWarmedRoute: { route: PecuniaRoute },
 });
+
+const idleWarmStream = (activePath: string) => {
+  const routes = CORE_WARM_ROUTES.flatMap((route) =>
+    PecuniaRoute.print(route) === activePath ? [] : [route]
+  );
+
+  return Stream.fromIterable(
+    routes.map((route, index) => ({
+      delayMs:
+        index === 0 ? IDLE_WARM_INITIAL_DELAY_MS : IDLE_WARM_STEP_DELAY_MS,
+      route,
+    }))
+  ).pipe(
+    Stream.mapEffect(({ delayMs, route }) =>
+      Effect.sleep(delayMs).pipe(
+        Effect.as(SidebarNavMessage.IdleWarmedRoute({ route }))
+      )
+    )
+  );
+};
 
 type SidebarNavRouteTag = PecuniaRouteValue["_tag"];
 
@@ -778,6 +815,7 @@ const renderDesktopNavSection = (
 const SidebarNav = Html.component({
   message: SidebarNavMessage,
   model: Schema.Struct({
+    idleWarmStopped: Schema.Boolean,
     mobileMenuOpen: Schema.Boolean,
     prefetchRoute: Schema.NullOr(PecuniaRoute),
   }),
@@ -965,11 +1003,22 @@ const SidebarNav = Html.component({
     },
   },
 }).make({
-  init: () => ({ mobileMenuOpen: false, prefetchRoute: null }),
-  subscriptions: () => [
+  init: () => ({
+    idleWarmStopped: false,
+    mobileMenuOpen: false,
+    prefetchRoute: null,
+  }),
+  subscriptions: ({ model, props }) => [
     HtmlSubscription.shortcuts([
       { key: "Escape", message: SidebarNavMessage.ClickedCloseMobileMenu() },
     ]),
+    !model.idleWarmStopped &&
+    props.activeProfileId.length > 0 &&
+    globalThis.window !== undefined
+      ? Subscription.make("idleWarm", props.activeProfileId, () =>
+          idleWarmStream(props.activePath)
+        )
+      : null,
   ],
   update: ($, message) =>
     SidebarNavMessage.match(message, {
@@ -977,6 +1026,11 @@ const SidebarNav = Html.component({
       ClickedToggleMobileMenu: () =>
         $.evolve({ mobileMenuOpen: !$.model.mobileMenuOpen }),
       HoveredRoute: ({ route }) =>
+        PecuniaRoute.print(route) === $.props.activePath
+          ? $.evolve({ idleWarmStopped: true })
+          : $.evolve({ idleWarmStopped: true, prefetchRoute: route }),
+      IdleWarmedRoute: ({ route }) =>
+        $.model.idleWarmStopped ||
         PecuniaRoute.print(route) === $.props.activePath
           ? $.model
           : $.evolve({ prefetchRoute: route }),
@@ -1228,6 +1282,13 @@ export const PecuniaApp = Html.component({
           )
         )
       ),
+      HtmlSubscription.onCustomEvent(SNAPSHOT_REFRESH_EVENT, ({ detail }) =>
+        Option.getOrUndefined(
+          Option.map(decodeSnapshotQueryName(detail), (queryName) =>
+            PecuniaAppMessage.RefreshedSnapshot({ queryName })
+          )
+        )
+      ),
       HtmlSubscription.onMediaQuery(SYSTEM_DARK_QUERY, (dark) =>
         PecuniaAppMessage.ChangedSystemDark({ dark })
       ),
@@ -1255,6 +1316,8 @@ export const PecuniaApp = Html.component({
       IgnoredSavedProfile: () => $.model,
       IgnoredSavedSidebar: () => $.model,
       ReadBrowserProfile: ({ browserProfile }) => $.evolve({ browserProfile }),
+      RefreshedSnapshot: ({ queryName }) =>
+        $.run(invalidateSnapshotQuery(queryName)),
       SelectedProfile: ({ profileId }) =>
         $.evolve({ selectedProfileId: profileId }).run(
           SaveActiveProfileCommand.make({ profileId }).pipe(

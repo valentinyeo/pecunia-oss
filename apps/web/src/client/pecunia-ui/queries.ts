@@ -114,8 +114,15 @@ import { DateTime, Effect, Layer, Option, Predicate, Schema } from "effect";
 import { Base64 } from "effect/encoding";
 
 import { PecuniaApi } from "./api.js";
-import { cachedRead, invalidateSnapshotTags } from "./snapshot-cache.js";
+import {
+  announceSnapshotRefresh,
+  cachedRead,
+  invalidateSnapshotTags,
+} from "./snapshot-cache.js";
+import type { SnapshotSchema } from "./snapshot-cache.js";
 import { ukTaxYearStartOf } from "./tax-year.js";
+
+export { SNAPSHOT_REFRESH_EVENT } from "./snapshot-cache.js";
 
 export const SetupTag = Query.Tag("pecunia/Setup");
 
@@ -162,6 +169,52 @@ type QueryTagName = keyof typeof queryTags;
 
 const tagsOf = (names: readonly QueryTagName[]) =>
   names.map((name) => queryTags[name]);
+
+export const SnapshotQueryNameSchema = Schema.Literals([
+  "ReadSetup",
+  "ReadDashboard",
+  "ReadControlRoom",
+  "ReadCategories",
+  "ReadSpending",
+  "ReadFixedCosts",
+  "ReadCategoryPayments",
+  "ReadIncome",
+  "ListMonths",
+  "ReadMonth",
+  "ReadPortfolio",
+  "ListImportTargets",
+  "ListBankLines",
+  "ListVendorHistory",
+  "ListSubscriptions",
+  "ReadStudio",
+  "ListInvoiceStatus",
+  "CountInvoiceCoverage",
+  "CountTaxYearInvoiceCoverage",
+  "ListInvoiceDocuments",
+  "MatchInvoices",
+  "ReadArchivePlaces",
+]);
+
+export type SnapshotQueryName = typeof SnapshotQueryNameSchema.Type;
+
+export const decodeSnapshotQueryName = Schema.decodeUnknownOption(
+  SnapshotQueryNameSchema
+);
+
+const cachedQueryRead = <S extends SnapshotSchema, E>(options: {
+  readonly key: string;
+  readonly load: () => Effect.Effect<S["Type"], E>;
+  readonly queryName: SnapshotQueryName;
+  readonly schema: S;
+  readonly tags: readonly QueryTagName[];
+}): Effect.Effect<S["Type"], E> =>
+  cachedRead({
+    key: options.key,
+    load: options.load,
+    onFresh: () => announceSnapshotRefresh(options.queryName),
+    schema: options.schema,
+    tags: options.tags,
+  });
 
 const afterWrite =
   (names: readonly QueryTagName[]) =>
@@ -282,9 +335,10 @@ export class ReadSetupQuery extends Query.Service<ReadSetupQuery>()(
       const api = yield* PecuniaApi;
 
       return () =>
-        cachedRead({
+        cachedQueryRead({
           key: "ReadSetup",
           load: () => api.readSetup({}).pipe(Effect.mapError(toUiError)),
+          queryName: "ReadSetup",
           schema: SetupSchema,
           tags: setupReads,
         });
@@ -310,7 +364,7 @@ export class ReadDashboardQuery extends Query.Service<ReadDashboardQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ period, profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ReadDashboard:${profileId}:${JSON.stringify(period)}`,
           load: () =>
             Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
@@ -319,6 +373,7 @@ export class ReadDashboardQuery extends Query.Service<ReadDashboardQuery>()(
               ),
               Effect.mapError(toUiError)
             ),
+          queryName: "ReadDashboard",
           schema: DashboardSchema,
           tags: dashboardReads,
         });
@@ -348,7 +403,7 @@ export class ReadControlRoomQuery extends Query.Service<ReadControlRoomQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ period, profileIds }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ReadControlRoom:${profileIds}:${JSON.stringify(period)}`,
           load: () =>
             decodeProfileIds(profileIds.split(",")).pipe(
@@ -357,6 +412,7 @@ export class ReadControlRoomQuery extends Query.Service<ReadControlRoomQuery>()(
               ),
               Effect.mapError(toUiError)
             ),
+          queryName: "ReadControlRoom",
           schema: ControlRoomSchema,
           tags: controlRoomReads,
         });
@@ -382,7 +438,7 @@ export class ReadCategoriesQuery extends Query.Service<ReadCategoriesQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ period, profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ReadCategories:${profileId}:${JSON.stringify(period)}`,
           load: () =>
             Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
@@ -391,6 +447,7 @@ export class ReadCategoriesQuery extends Query.Service<ReadCategoriesQuery>()(
               ),
               Effect.mapError(toUiError)
             ),
+          queryName: "ReadCategories",
           schema: CategoryReportSchema,
           tags: categoryReads,
         });
@@ -416,7 +473,7 @@ export class ReadSpendingQuery extends Query.Service<ReadSpendingQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ period, profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ReadSpending:${profileId}:${JSON.stringify(period)}`,
           load: () =>
             Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
@@ -425,6 +482,7 @@ export class ReadSpendingQuery extends Query.Service<ReadSpendingQuery>()(
               ),
               Effect.mapError(toUiError)
             ),
+          queryName: "ReadSpending",
           schema: SpendingReportSchema,
           tags: categoryReads,
         });
@@ -450,7 +508,7 @@ export class ReadFixedCostsQuery extends Query.Service<ReadFixedCostsQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ profileId, window }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ReadFixedCosts:${profileId}:${JSON.stringify(window)}`,
           load: () =>
             Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
@@ -459,6 +517,7 @@ export class ReadFixedCostsQuery extends Query.Service<ReadFixedCostsQuery>()(
               ),
               Effect.mapError(toUiError)
             ),
+          queryName: "ReadFixedCosts",
           schema: FixedCostsReportSchema,
           tags: categoryLineReads,
         });
@@ -485,7 +544,7 @@ export class ReadCategoryPaymentsQuery extends Query.Service<ReadCategoryPayment
       const api = yield* PecuniaApi;
 
       return ({ categoryId, period, profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ReadCategoryPayments:${profileId}:${categoryId}:${JSON.stringify(period)}`,
           load: () =>
             Effect.gen(function* runReadCategoryPayments() {
@@ -503,6 +562,7 @@ export class ReadCategoryPaymentsQuery extends Query.Service<ReadCategoryPayment
                 profileId: decodedProfile,
               });
             }).pipe(Effect.mapError(toUiError)),
+          queryName: "ReadCategoryPayments",
           schema: CategoryPaymentsSchema,
           tags: categoryLineReads,
         });
@@ -529,7 +589,7 @@ export class ReadIncomeQuery extends Query.Service<ReadIncomeQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ clientId, period, profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ReadIncome:${profileId}:${clientId}:${JSON.stringify(period)}`,
           load: () =>
             Effect.gen(function* runReadIncome() {
@@ -550,6 +610,7 @@ export class ReadIncomeQuery extends Query.Service<ReadIncomeQuery>()(
                 profileId: decodedProfile,
               });
             }).pipe(Effect.mapError(toUiError)),
+          queryName: "ReadIncome",
           schema: IncomeReportSchema,
           tags: incomeReads,
         });
@@ -574,13 +635,14 @@ export class ListMonthsQuery extends Query.Service<ListMonthsQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ListMonths:${profileId}`,
           load: () =>
             Schema.decodeEffect(ReportProfileIdSchema)(profileId).pipe(
               Effect.flatMap((id) => api.listMonths({ profileId: id })),
               Effect.mapError(toUiError)
             ),
+          queryName: "ListMonths",
           schema: MonthListSchema,
           tags: monthReads,
         });
@@ -606,7 +668,7 @@ export class ReadMonthQuery extends Query.Service<ReadMonthQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ month, profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ReadMonth:${profileId}:${month}`,
           load: () =>
             Effect.gen(function* runReadMonth() {
@@ -622,6 +684,7 @@ export class ReadMonthQuery extends Query.Service<ReadMonthQuery>()(
                 profileId: decodedProfile,
               });
             }).pipe(Effect.mapError(toUiError)),
+          queryName: "ReadMonth",
           schema: MonthStatementSchema,
           tags: monthReads,
         });
@@ -646,7 +709,7 @@ export class ReadPortfolioQuery extends Query.Service<ReadPortfolioQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ReadPortfolio:${profileId}`,
           load: () =>
             Schema.decodeEffect(InvestmentProfileIdSchema)(profileId).pipe(
@@ -655,6 +718,7 @@ export class ReadPortfolioQuery extends Query.Service<ReadPortfolioQuery>()(
               ),
               Effect.mapError(toUiError)
             ),
+          queryName: "ReadPortfolio",
           schema: PortfolioSchema,
           tags: investmentReads,
         });
@@ -681,13 +745,14 @@ export class ListImportTargetsQuery extends Query.Service<ListImportTargetsQuery
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ListImportTargets:${profileId}`,
           load: () =>
             Schema.decodeEffect(SettingsProfileIdSchema)(profileId).pipe(
               Effect.flatMap((id) => api.listImportTargets({ profileId: id })),
               Effect.mapError(toUiError)
             ),
+          queryName: "ListImportTargets",
           schema: ImportTargetsSchema,
           tags: importTargetReads,
         });
@@ -781,7 +846,7 @@ export class ListBankLinesQuery extends Query.Service<ListBankLinesQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ direction, profileId, review, search, window }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ListBankLines:${profileId}:${JSON.stringify([direction, review, search, window])}`,
           load: () =>
             Effect.gen(function* runListBankLines() {
@@ -812,6 +877,7 @@ export class ListBankLinesQuery extends Query.Service<ListBankLinesQuery>()(
                 search: decodedSearch,
               });
             }).pipe(Effect.mapError(toUiError)),
+          queryName: "ListBankLines",
           schema: BankLinePageSchema,
           tags: bankLineReads,
         });
@@ -837,7 +903,7 @@ export class ListVendorHistoryQuery extends Query.Service<ListVendorHistoryQuery
       const api = yield* PecuniaApi;
 
       return ({ profileId, search }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ListVendorHistory:${profileId}:${JSON.stringify(search)}`,
           load: () =>
             Effect.gen(function* runListVendorHistory() {
@@ -881,6 +947,7 @@ export class ListVendorHistoryQuery extends Query.Service<ListVendorHistoryQuery
 
               return { lines: allLines, next, total };
             }).pipe(Effect.mapError(toUiError)),
+          queryName: "ListVendorHistory",
           schema: BankLinePageSchema,
           tags: bankLineReads,
         });
@@ -910,7 +977,7 @@ export class ListSubscriptionsQuery extends Query.Service<ListSubscriptionsQuery
       const api = yield* PecuniaApi;
 
       return ({ filter, profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ListSubscriptions:${profileId}:${filter}`,
           load: () =>
             Schema.decodeEffect(SubProfileIdSchema)(profileId).pipe(
@@ -925,6 +992,7 @@ export class ListSubscriptionsQuery extends Query.Service<ListSubscriptionsQuery
               ),
               Effect.mapError(toUiError)
             ),
+          queryName: "ListSubscriptions",
           schema: SubscriptionPageSchema,
           tags: subscriptionReads,
         });
@@ -949,7 +1017,7 @@ export class ReadStudioQuery extends Query.Service<ReadStudioQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ReadStudio:${profileId}`,
           load: () =>
             Schema.decodeEffect(BankLineProfileIdSchema)(profileId).pipe(
@@ -958,6 +1026,7 @@ export class ReadStudioQuery extends Query.Service<ReadStudioQuery>()(
               ),
               Effect.mapError(toUiError)
             ),
+          queryName: "ReadStudio",
           schema: CategorizationStudioSchema,
           tags: studioReads,
         });
@@ -1963,7 +2032,7 @@ export class ListInvoiceStatusQuery extends Query.Service<ListInvoiceStatusQuery
       const api = yield* PecuniaApi;
 
       return ({ month, profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ListInvoiceStatus:${profileId}:${month ?? ""}`,
           load: () =>
             Effect.gen(function* runListInvoiceStatus() {
@@ -1983,6 +2052,7 @@ export class ListInvoiceStatusQuery extends Query.Service<ListInvoiceStatusQuery
                 profileId: decodedProfile,
               });
             }).pipe(Effect.mapError(toUiError)),
+          queryName: "ListInvoiceStatus",
           schema: InvoiceStatusSchema,
           tags: invoiceReads,
         });
@@ -2007,7 +2077,7 @@ export class CountInvoiceCoverageQuery extends Query.Service<CountInvoiceCoverag
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `CountInvoiceCoverage:${profileId}`,
           load: () =>
             Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
@@ -2016,6 +2086,7 @@ export class CountInvoiceCoverageQuery extends Query.Service<CountInvoiceCoverag
               ),
               Effect.mapError(toUiError)
             ),
+          queryName: "CountInvoiceCoverage",
           schema: InvoiceCoverageSchema,
           tags: invoiceReads,
         });
@@ -2044,7 +2115,7 @@ export class CountTaxYearInvoiceCoverageQuery extends Query.Service<CountTaxYear
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `CountTaxYearInvoiceCoverage:${profileId}`,
           load: () =>
             Effect.gen(function* runCountTaxYearInvoiceCoverage() {
@@ -2061,6 +2132,7 @@ export class CountTaxYearInvoiceCoverageQuery extends Query.Service<CountTaxYear
                 profileId: decodedProfile,
               });
             }).pipe(Effect.mapError(toUiError)),
+          queryName: "CountTaxYearInvoiceCoverage",
           schema: InvoiceCoverageSchema,
           tags: invoiceReads,
         });
@@ -2085,7 +2157,7 @@ export class ListInvoiceDocumentsQuery extends Query.Service<ListInvoiceDocument
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ListInvoiceDocuments:${profileId}`,
           load: () =>
             Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
@@ -2094,6 +2166,7 @@ export class ListInvoiceDocumentsQuery extends Query.Service<ListInvoiceDocument
               ),
               Effect.mapError(toUiError)
             ),
+          queryName: "ListInvoiceDocuments",
           schema: InvoiceDocumentsSchema,
           tags: invoiceReads,
         });
@@ -2118,13 +2191,14 @@ export class MatchInvoicesQuery extends Query.Service<MatchInvoicesQuery>()(
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `MatchInvoices:${profileId}`,
           load: () =>
             Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
               Effect.flatMap((id) => api.matchInvoices({ profileId: id })),
               Effect.mapError(toUiError)
             ),
+          queryName: "MatchInvoices",
           schema: MatchProposalsSchema,
           tags: invoiceReads,
         });
@@ -2149,13 +2223,14 @@ export class ReadArchivePlacesQuery extends Query.Service<ReadArchivePlacesQuery
       const api = yield* PecuniaApi;
 
       return ({ profileId }) =>
-        cachedRead({
+        cachedQueryRead({
           key: `ReadArchivePlaces:${profileId}`,
           load: () =>
             Schema.decodeEffect(InvoiceProfileIdSchema)(profileId).pipe(
               Effect.flatMap((id) => api.readArchivePlaces({ profileId: id })),
               Effect.mapError(toUiError)
             ),
+          queryName: "ReadArchivePlaces",
           schema: ArchivePlacesSchema,
           tags: invoiceReads,
         });
@@ -2743,6 +2818,47 @@ export class UpsertSubscriptionCommand extends Command.Service<UpsertSubscriptio
     }).pipe(afterWrite(subscriptionUpsertWrites))
   );
 }
+
+const snapshotQueryInvalidators: Readonly<
+  Record<SnapshotQueryName, () => Effect.Effect<void, never, Query.Cache>>
+> = {
+  CountInvoiceCoverage: () => CountInvoiceCoverageQuery.invalidate(),
+  CountTaxYearInvoiceCoverage: () =>
+    CountTaxYearInvoiceCoverageQuery.invalidate(),
+  ListBankLines: () => ListBankLinesQuery.invalidate(),
+  ListImportTargets: () => ListImportTargetsQuery.invalidate(),
+  ListInvoiceDocuments: () => ListInvoiceDocumentsQuery.invalidate(),
+  ListInvoiceStatus: () => ListInvoiceStatusQuery.invalidate(),
+  ListMonths: () => ListMonthsQuery.invalidate(),
+  ListSubscriptions: () => ListSubscriptionsQuery.invalidate(),
+  ListVendorHistory: () => ListVendorHistoryQuery.invalidate(),
+  MatchInvoices: () => MatchInvoicesQuery.invalidate(),
+  ReadArchivePlaces: () => ReadArchivePlacesQuery.invalidate(),
+  ReadCategories: () => ReadCategoriesQuery.invalidate(),
+  ReadCategoryPayments: () => ReadCategoryPaymentsQuery.invalidate(),
+  ReadControlRoom: () => ReadControlRoomQuery.invalidate(),
+  ReadDashboard: () => ReadDashboardQuery.invalidate(),
+  ReadFixedCosts: () => ReadFixedCostsQuery.invalidate(),
+  ReadIncome: () => ReadIncomeQuery.invalidate(),
+  ReadMonth: () => ReadMonthQuery.invalidate(),
+  ReadPortfolio: () => ReadPortfolioQuery.invalidate(),
+  ReadSetup: () => ReadSetupQuery.invalidate(),
+  ReadSpending: () => ReadSpendingQuery.invalidate(),
+  ReadStudio: () => ReadStudioQuery.invalidate(),
+};
+
+const InvalidateSnapshotQuery = Command.make(
+  "InvalidateSnapshotQuery",
+  {
+    args: {
+      queryName: SnapshotQueryNameSchema,
+    },
+  },
+  ({ queryName }) => snapshotQueryInvalidators[queryName]()
+);
+
+export const invalidateSnapshotQuery = (queryName: SnapshotQueryName) =>
+  InvalidateSnapshotQuery.make({ queryName }).pipe(Command.asNoop);
 
 export const pecuniaQueryLayer = Layer.mergeAll(
   ReadSetupQuery.layer,

@@ -22,10 +22,31 @@ const decodeStoredSnapshot = Schema.decodeOption(
 
 const invalidatedAtByTag = new Map<string, number>();
 
-type SnapshotSchema = Schema.Top & {
+export type SnapshotSchema = Schema.Top & {
   readonly DecodingServices: never;
   readonly EncodingServices: never;
 };
+
+export const SNAPSHOT_REFRESH_EVENT = "pecunia:snapshot-refresh";
+
+const announceSnapshotRefreshNow = (queryName: string): boolean => {
+  try {
+    if (globalThis.document === undefined) {
+      return false;
+    }
+
+    return globalThis.document.dispatchEvent(
+      new CustomEvent(SNAPSHOT_REFRESH_EVENT, { detail: queryName })
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const announceSnapshotRefresh = (
+  queryName: string
+): Effect.Effect<void> =>
+  Effect.sync(() => announceSnapshotRefreshNow(queryName)).pipe(Effect.asVoid);
 
 const storageOf = (): Option.Option<Storage> => {
   try {
@@ -191,6 +212,7 @@ export const invalidateSnapshotTags = (
 export const cachedRead = <S extends SnapshotSchema, E>(options: {
   readonly key: string;
   readonly load: () => Effect.Effect<S["Type"], E>;
+  readonly onFresh?: () => Effect.Effect<void>;
   readonly schema: S;
   readonly tags: readonly string[];
 }): Effect.Effect<S["Type"], E> => {
@@ -204,27 +226,43 @@ export const cachedRead = <S extends SnapshotSchema, E>(options: {
 
   const encodeValue = Schema.encodeOption(jsonSchema);
 
-  const loadAndStore = Effect.gen(function* loadSnapshot() {
-    const startedAt = yield* Clock.currentTimeMillis;
+  const loadAndStore = (previousPayload: Option.Option<string>) =>
+    Effect.gen(function* loadSnapshot() {
+      const startedAt = yield* Clock.currentTimeMillis;
 
-    const fresh = yield* options.load();
+      const fresh = yield* options.load();
 
-    yield* Effect.sync(() =>
-      invalidatedSince(options.tags, startedAt)
-        ? false
-        : Option.match(encodeValue(fresh), {
-            onNone: () => false,
-            onSome: (payload) =>
-              persistSnapshot(options.key, {
-                payload,
-                savedAt: startedAt,
-                tags: options.tags,
-              }),
-          })
-    );
+      const completedAt = yield* Clock.currentTimeMillis;
 
-    return fresh;
-  });
+      const changed = yield* Effect.sync(() => {
+        if (invalidatedSince(options.tags, startedAt)) {
+          return false;
+        }
+
+        return Option.match(encodeValue(fresh), {
+          onNone: () => false,
+          onSome: (payload) => {
+            const persisted = persistSnapshot(options.key, {
+              payload,
+              savedAt: Math.max(startedAt, completedAt),
+              tags: options.tags,
+            });
+
+            return (
+              persisted &&
+              Option.isSome(previousPayload) &&
+              payload !== previousPayload.value
+            );
+          },
+        });
+      });
+
+      if (changed && options.onFresh !== undefined) {
+        yield* options.onFresh();
+      }
+
+      return fresh;
+    });
 
   return Effect.gen(function* readCachedSnapshot() {
     const now = yield* Clock.currentTimeMillis;
@@ -237,18 +275,21 @@ export const cachedRead = <S extends SnapshotSchema, E>(options: {
 
         return age >= 0 && age < STALE_FOR_MS
           ? decodeValue(entry.payload).pipe(
-              Option.map((value) => ({ age, value }))
+              Option.map((value) => ({ age, payload: entry.payload, value }))
             )
           : Option.none();
       })
     );
 
     if (Option.isNone(cached)) {
-      return yield* loadAndStore;
+      return yield* loadAndStore(Option.none());
     }
 
     if (cached.value.age >= REFRESH_AFTER_MS) {
-      yield* loadAndStore.pipe(Effect.ignore, Effect.forkDetach);
+      yield* loadAndStore(Option.some(cached.value.payload)).pipe(
+        Effect.ignore,
+        Effect.forkDetach
+      );
     }
 
     return cached.value.value;
