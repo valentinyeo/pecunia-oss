@@ -93,6 +93,7 @@ import {
   workstationDark,
 } from "./styles.js";
 import { SubscriptionsPage } from "./subscriptions.js";
+import { TaxPage } from "./tax.js";
 import {
   DEFAULT_TIMEFRAME,
   statusMonthOf,
@@ -1473,6 +1474,11 @@ export const PecuniaApp = Html.component({
       Subscriptions: () =>
         SubscriptionsPage(h, {
           key: `subscriptions:${activeProfileId}`,
+          props: { profileId: activeProfileId },
+        }),
+      Tax: () =>
+        TaxPage(h, {
+          key: `tax:${activeProfileId}`,
           props: { profileId: activeProfileId },
         }),
       Transactions: () =>

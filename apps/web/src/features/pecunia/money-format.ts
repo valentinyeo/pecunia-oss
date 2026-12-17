@@ -13,7 +13,7 @@ export interface ShownMoney {
 
 const DIGITS_FOR_UNLISTED_CURRENCIES = 2;
 
-const minorDigitsOf = (currency: string): number =>
+export const minorDigitsOf = (currency: string): number =>
   Option.match(Schema.decodeOption(CurrencyCodeSchema)(currency), {
     onNone: () => DIGITS_FOR_UNLISTED_CURRENCIES,
     onSome: minorUnitExponent,

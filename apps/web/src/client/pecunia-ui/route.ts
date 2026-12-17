@@ -18,6 +18,7 @@ export const PecuniaRoute = Route.union({
   Settings: Route.make("/app/settings"),
   Spending: Route.make("/app/spending"),
   Subscriptions: Route.make("/app/subscriptions"),
+  Tax: Route.make("/app/tax"),
   Transactions: Route.make("/app/transactions"),
   Vendors: Route.make("/app/vendors"),
 });
@@ -42,6 +43,7 @@ export const navItems: readonly NavItem[] = [
     route: PecuniaRoute.Invoices(),
     section: "Money",
   },
+  { label: "Tax", route: PecuniaRoute.Tax(), section: "Money" },
   {
     label: "Subscriptions",
     route: PecuniaRoute.Subscriptions(),
@@ -94,6 +96,7 @@ export const routeTitle = (route: PecuniaRouteValue): string =>
     Settings: () => "Settings",
     Spending: () => "Spending",
     Subscriptions: () => "Subscriptions",
+    Tax: () => "Tax",
     Transactions: () => "Transactions",
     Vendors: () => "Vendors",
   });

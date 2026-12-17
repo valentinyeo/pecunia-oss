@@ -148,6 +148,8 @@ export const ImportTargetsTag = Query.Tag("pecunia/ImportTargets");
 
 export const StudioTag = Query.Tag("pecunia/Studio");
 
+export const TaxTag = Query.Tag("pecunia/Tax");
+
 export const TodayTag = Query.Tag("pecunia/Today");
 
 const queryTags = {
@@ -163,6 +165,7 @@ const queryTags = {
   Setup: SetupTag,
   Studio: StudioTag,
   Subscriptions: SubscriptionsTag,
+  Tax: TaxTag,
 };
 
 type QueryTagName = keyof typeof queryTags;
@@ -193,6 +196,7 @@ export const SnapshotQueryNameSchema = Schema.Literals([
   "ListInvoiceDocuments",
   "MatchInvoices",
   "ReadArchivePlaces",
+  "ReadTaxOverview",
 ]);
 
 export type SnapshotQueryName = typeof SnapshotQueryNameSchema.Type;
@@ -247,6 +251,8 @@ const studioReads: readonly QueryTagName[] = ["Studio"];
 
 const invoiceReads: readonly QueryTagName[] = ["Invoices"];
 
+const taxReads: readonly QueryTagName[] = ["Tax"];
+
 const lineWrites: readonly QueryTagName[] = [
   "BankLines",
   "Dashboard",
@@ -295,6 +301,12 @@ const settingsWrites: readonly QueryTagName[] = ["Setup", "Dashboard"];
 const profileWrites: readonly QueryTagName[] = ["Setup"];
 
 const invoiceWrites: readonly QueryTagName[] = ["Invoices", "BankLines"];
+
+const taxWrites: readonly QueryTagName[] = [
+  "Tax",
+  "Dashboard",
+  "ControlRoom",
+];
 
 const spendingOverrideWrites: readonly QueryTagName[] = [
   "BankLines",
@@ -2819,6 +2831,327 @@ export class UpsertSubscriptionCommand extends Command.Service<UpsertSubscriptio
   );
 }
 
+export const TaxObligationKindSchema = Schema.Literals([
+  "SelfAssessment",
+  "CorporationTax",
+  "VAT",
+  "PAYE",
+  "Other",
+]);
+
+export type TaxObligationKind = typeof TaxObligationKindSchema.Type;
+
+export const TaxObligationAllocationSchema = Schema.Struct({
+  allocatedCurrency: Schema.String,
+  allocatedMinor: Schema.Int,
+  id: Schema.String,
+  merchant: Schema.String,
+  note: Schema.String,
+  transactionId: Schema.String,
+  valueDate: Schema.String,
+});
+
+export const TaxObligationViewSchema = Schema.Struct({
+  allocations: Schema.Array(TaxObligationAllocationSchema),
+  amountCurrency: Schema.String,
+  booksStatus: Schema.String,
+  dueOn: Schema.String,
+  effectiveStatus: Schema.Literals([
+    "estimated",
+    "paid",
+    "partial",
+    "written_off",
+  ]),
+  grossMinor: Schema.Int,
+  id: Schema.String,
+  kind: Schema.String,
+  label: Schema.String,
+  paidMinor: Schema.Int,
+  periodEndsOn: Schema.String,
+  remainingMinor: Schema.Int,
+  status: Schema.String,
+});
+
+export type TaxObligationViewType = typeof TaxObligationViewSchema.Type;
+
+export const HmrcPaymentAllocationSchema = Schema.Struct({
+  allocatedCurrency: Schema.String,
+  allocatedMinor: Schema.Int,
+  id: Schema.String,
+  obligationId: Schema.String,
+  obligationLabel: Schema.String,
+});
+
+export const HmrcPaymentViewSchema = Schema.Struct({
+  allocatedMinor: Schema.Int,
+  allocations: Schema.Array(HmrcPaymentAllocationSchema),
+  id: Schema.String,
+  merchant: Schema.String,
+  sourceCurrency: Schema.String,
+  sourceMinor: Schema.Int,
+  unallocatedMinor: Schema.Int,
+  valueDate: Schema.String,
+});
+
+export type HmrcPaymentViewType = typeof HmrcPaymentViewSchema.Type;
+
+export const TaxOverviewSchema = Schema.Struct({
+  hmrcPayments: Schema.Array(HmrcPaymentViewSchema),
+  obligations: Schema.Array(TaxObligationViewSchema),
+  profileId: Schema.String,
+  summary: Schema.Struct({
+    currency: Schema.String,
+    grossDueMinor: Schema.Int,
+    nextDueAmountMinor: Schema.Int,
+    nextDueOn: Schema.NullOr(Schema.String),
+    paidTowardObligationsMinor: Schema.Int,
+    remainingDueMinor: Schema.Int,
+    totalHmrcPaidThisTaxYearMinor: Schema.Int,
+    unallocatedHmrcMinor: Schema.Int,
+  }),
+  taxProfiles: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      jurisdiction: Schema.String,
+      primary: Schema.Boolean,
+      yearStartDay: Schema.Int,
+      yearStartMonth: Schema.Int,
+    })
+  ),
+});
+
+export const TaxObligationCreatedSchema = Schema.Struct({
+  id: Schema.String,
+  ok: Schema.Boolean,
+});
+
+export const TaxObligationDeletedSchema = Schema.Struct({
+  ok: Schema.Boolean,
+});
+
+export const TaxPaymentAllocatedSchema = Schema.Struct({
+  allocatedMinor: Schema.Int,
+  id: Schema.String,
+  obligationId: Schema.String,
+  ok: Schema.Boolean,
+  transactionId: Schema.String,
+});
+
+export const TaxAllocationDeletedSchema = Schema.Struct({
+  ok: Schema.Boolean,
+});
+
+export const FreeAgentSyncResultSchema = Schema.Struct({
+  inserted: Schema.Int,
+  profileKind: Schema.String,
+  removed: Schema.Int,
+  returnsCount: Schema.Int,
+  totalObligations: Schema.Int,
+  unchanged: Schema.Int,
+  updated: Schema.Int,
+});
+
+const taxRequest = <S extends SnapshotSchema>(options: {
+  readonly body: string | undefined;
+  readonly label: string;
+  readonly method: "DELETE" | "GET" | "POST";
+  readonly path: string;
+  readonly schema: S;
+}): Effect.Effect<S["Type"], PecuniaUiErrorType> =>
+  Effect.gen(function* runTaxRequest() {
+    const response = yield* Effect.tryPromise({
+      catch: () => ({
+        message: `Could not reach ${options.path}. Reload and try again.`,
+      }),
+      try: () =>
+        // @effect-diagnostics-next-line globalFetchInEffect:off -- browser tax requests go directly to the same-origin Worker endpoint.
+        globalThis.fetch(
+          options.path,
+          options.body === undefined
+            ? { method: options.method }
+            : {
+                body: options.body,
+                headers: { "Content-Type": "application/json" },
+                method: options.method,
+              }
+        ),
+    });
+
+    const text = yield* Effect.tryPromise({
+      catch: () => ({
+        message: `Could not read the ${options.label} response.`,
+      }),
+      try: () => response.text(),
+    });
+
+    if (!response.ok) {
+      return yield* Effect.fail({
+        message:
+          text.length > 0
+            ? `${options.label} failed (${response.status}): ${text}`
+            : `${options.label} failed with HTTP ${response.status}.`,
+      });
+    }
+
+    return yield* Schema.decodeEffect(Schema.fromJsonString(options.schema))(
+      text
+    ).pipe(Effect.mapError(toUiError));
+  });
+
+export class ReadTaxOverviewQuery extends Query.Service<ReadTaxOverviewQuery>()(
+  "pecunia/ReadTaxOverview",
+  {
+    args: {
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    staleTime: "1 minute",
+    success: TaxOverviewSchema,
+    tags: tagsOf(taxReads),
+  }
+) {
+  static readonly layer = this.toLayer(({ profileId }) =>
+    cachedQueryRead({
+      key: `ReadTaxOverview:${profileId}`,
+      load: () =>
+        taxRequest({
+          body: undefined,
+          label: "Tax overview",
+          method: "GET",
+          path: `/app/tax/overview?profileId=${encodeURIComponent(profileId)}`,
+          schema: TaxOverviewSchema,
+        }),
+      queryName: "ReadTaxOverview",
+      schema: TaxOverviewSchema,
+      tags: taxReads,
+    })
+  );
+}
+
+export class CreateManualTaxObligationCommand extends Command.Service<CreateManualTaxObligationCommand>()(
+  "pecunia/CreateManualTaxObligation",
+  {
+    args: {
+      amountCurrency: Schema.String,
+      amountMinor: Schema.Int,
+      dueOn: Schema.String,
+      kind: TaxObligationKindSchema,
+      label: Schema.String,
+      periodEndsOn: Schema.String,
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: () => tagsOf(taxWrites),
+    mode: "queue",
+    success: TaxObligationCreatedSchema,
+  }
+) {
+  static readonly layer = this.toLayer((args) =>
+    taxRequest({
+      body: JSON.stringify(args),
+      label: "Add obligation",
+      method: "POST",
+      path: "/app/tax/obligations",
+      schema: TaxObligationCreatedSchema,
+    }).pipe(afterWrite(taxWrites))
+  );
+}
+
+export class DeleteManualTaxObligationCommand extends Command.Service<DeleteManualTaxObligationCommand>()(
+  "pecunia/DeleteManualTaxObligation",
+  {
+    args: {
+      obligationId: Schema.String,
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: () => tagsOf(taxWrites),
+    mode: "queue",
+    success: TaxObligationDeletedSchema,
+  }
+) {
+  static readonly layer = this.toLayer(({ obligationId, profileId }) =>
+    taxRequest({
+      body: undefined,
+      label: "Delete obligation",
+      method: "DELETE",
+      path: `/app/tax/obligations/${encodeURIComponent(obligationId)}?profileId=${encodeURIComponent(profileId)}`,
+      schema: TaxObligationDeletedSchema,
+    }).pipe(afterWrite(taxWrites))
+  );
+}
+
+export class AllocateTaxPaymentCommand extends Command.Service<AllocateTaxPaymentCommand>()(
+  "pecunia/AllocateTaxPayment",
+  {
+    args: {
+      allocatedMinor: Schema.Int,
+      obligationId: Schema.String,
+      profileId: Schema.String,
+      transactionId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: () => tagsOf(taxWrites),
+    mode: "queue",
+    success: TaxPaymentAllocatedSchema,
+  }
+) {
+  static readonly layer = this.toLayer((args) =>
+    taxRequest({
+      body: JSON.stringify(args),
+      label: "Allocate payment",
+      method: "POST",
+      path: "/app/tax/allocations",
+      schema: TaxPaymentAllocatedSchema,
+    }).pipe(afterWrite(taxWrites))
+  );
+}
+
+export class DeleteTaxAllocationCommand extends Command.Service<DeleteTaxAllocationCommand>()(
+  "pecunia/DeleteTaxAllocation",
+  {
+    args: {
+      allocationId: Schema.String,
+      profileId: Schema.String,
+    },
+    error: PecuniaUiError,
+    invalidates: () => tagsOf(taxWrites),
+    mode: "queue",
+    success: TaxAllocationDeletedSchema,
+  }
+) {
+  static readonly layer = this.toLayer(({ allocationId, profileId }) =>
+    taxRequest({
+      body: undefined,
+      label: "Remove allocation",
+      method: "DELETE",
+      path: `/app/tax/allocations/${encodeURIComponent(allocationId)}?profileId=${encodeURIComponent(profileId)}`,
+      schema: TaxAllocationDeletedSchema,
+    }).pipe(afterWrite(taxWrites))
+  );
+}
+
+export class SyncFreeAgentTaxCommand extends Command.Service<SyncFreeAgentTaxCommand>()(
+  "pecunia/SyncFreeAgentTax",
+  {
+    args: {},
+    error: PecuniaUiError,
+    invalidates: () => tagsOf(taxWrites),
+    mode: "queue",
+    success: FreeAgentSyncResultSchema,
+  }
+) {
+  static readonly layer = this.toLayer(() =>
+    taxRequest({
+      body: "{}",
+      label: "FreeAgent sync",
+      method: "POST",
+      path: "/app/sync/freeagent",
+      schema: FreeAgentSyncResultSchema,
+    }).pipe(afterWrite(taxWrites))
+  );
+}
+
 const snapshotQueryInvalidators: Readonly<
   Record<SnapshotQueryName, () => Effect.Effect<void, never, Query.Cache>>
 > = {
@@ -2845,6 +3178,7 @@ const snapshotQueryInvalidators: Readonly<
   ReadSetup: () => ReadSetupQuery.invalidate(),
   ReadSpending: () => ReadSpendingQuery.invalidate(),
   ReadStudio: () => ReadStudioQuery.invalidate(),
+  ReadTaxOverview: () => ReadTaxOverviewQuery.invalidate(),
 };
 
 const InvalidateSnapshotQuery = Command.make(
@@ -2886,6 +3220,7 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   ListInvoiceDocumentsQuery.layer,
   MatchInvoicesQuery.layer,
   ReadArchivePlacesQuery.layer,
+  ReadTaxOverviewQuery.layer,
   ReviewBankLineCommand.layer,
   EditBankLineNoteCommand.layer,
   EditBankLineCategoryCommand.layer,
@@ -2916,7 +3251,12 @@ export const pecuniaQueryLayer = Layer.mergeAll(
   FlagResearchCommand.layer,
   SetSpendingOverrideCommand.layer,
   UpsertSubscriptionCommand.layer,
-  UploadInvoiceFileCommand.layer
+  UploadInvoiceFileCommand.layer,
+  CreateManualTaxObligationCommand.layer,
+  DeleteManualTaxObligationCommand.layer,
+  AllocateTaxPaymentCommand.layer,
+  DeleteTaxAllocationCommand.layer,
+  SyncFreeAgentTaxCommand.layer
 );
 
 export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
@@ -2945,6 +3285,7 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   ListInvoiceDocumentsQuery.toLayer(() => Effect.never),
   MatchInvoicesQuery.toLayer(() => Effect.never),
   ReadArchivePlacesQuery.toLayer(() => Effect.never),
+  ReadTaxOverviewQuery.toLayer(() => Effect.never),
   ReviewBankLineCommand.toLayer(() => Effect.never),
   EditBankLineNoteCommand.toLayer(() => Effect.never),
   EditBankLineCategoryCommand.toLayer(() => Effect.never),
@@ -2975,5 +3316,10 @@ export const pecuniaDeferredPrerenderLayer = Layer.mergeAll(
   FlagResearchCommand.toLayer(() => Effect.never),
   SetSpendingOverrideCommand.toLayer(() => Effect.never),
   UpsertSubscriptionCommand.toLayer(() => Effect.never),
-  UploadInvoiceFileCommand.toLayer(() => Effect.never)
+  UploadInvoiceFileCommand.toLayer(() => Effect.never),
+  CreateManualTaxObligationCommand.toLayer(() => Effect.never),
+  DeleteManualTaxObligationCommand.toLayer(() => Effect.never),
+  AllocateTaxPaymentCommand.toLayer(() => Effect.never),
+  DeleteTaxAllocationCommand.toLayer(() => Effect.never),
+  SyncFreeAgentTaxCommand.toLayer(() => Effect.never)
 );

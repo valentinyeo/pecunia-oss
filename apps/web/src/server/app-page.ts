@@ -20,6 +20,7 @@ export const appPrerenderPaths = [
   "/app/settings",
   "/app/spending",
   "/app/subscriptions",
+  "/app/tax",
   "/app/transactions",
   "/app/vendors",
 ] as const;

@@ -15,6 +15,7 @@ import {
 } from "../../client/pecunia-ui/queries.js";
 import { PecuniaRoute } from "../../client/pecunia-ui/route.js";
 import {
+  hrefWithProfile,
   readSearchParams,
   replaceUrlParams,
 } from "../../client/pecunia-ui/url-state.js";
@@ -511,6 +512,16 @@ export const DashboardPage = Html.component({
                 )
               );
 
+            const taxHref = hrefWithProfile(
+              PecuniaRoute.print(PecuniaRoute.Tax()),
+              readSearchParams().get("profile")
+            );
+
+            const taxLink = h.a
+              .attr("href", taxHref)
+              .class(sx(pecuniaUiStyles.headLink, styles.focus))
+              .children("Tax obligations →");
+
             const taxPanel = h.div
               .class(sx(pecuniaUiStyles.panel))
               .children(
@@ -520,7 +531,8 @@ export const DashboardPage = Html.component({
                     h.h2
                       .class(sx(pecuniaUiStyles.panelTitle))
                       .children("Tax owed"),
-                    taxPill
+                    taxPill,
+                    taxLink
                   ),
                 h.div
                   .class(sx(pecuniaUiStyles.panelBody))
