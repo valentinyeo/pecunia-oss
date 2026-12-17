@@ -357,7 +357,7 @@ export class ReportService extends Context.Service<
 
     const entityBookOf = Effect.fn("ReportService.entityBook")(
       function* entityBookOf(scope: ReadScope, choice: PeriodChoice) {
-        const { controlRoomSummary, mixesBaseCurrency } = source;
+        const { controlRoomSummary } = source;
 
         const entityTables = Effect.gen(function* readEntityTables() {
           const tables = yield* Effect.all(
@@ -380,10 +380,7 @@ export class ReportService extends Context.Service<
           };
         });
 
-        if (
-          controlRoomSummary === undefined ||
-          mixesBaseCurrency === undefined
-        ) {
+        if (controlRoomSummary === undefined) {
           const read = yield* Effect.all(
             {
               book: categorisedOf(scope, wholeBook),
@@ -409,13 +406,12 @@ export class ReportService extends Context.Service<
           {
             book: Effect.result(categorisedOf(scope, paceBoundOf(today))),
             entity: entityTables,
-            mixed: mixesBaseCurrency(scope.profileId),
             summary: controlRoomSummary(scope.profileId, today, bound),
           },
           { concurrency: "unbounded" }
         );
 
-        if (!tables.mixed && Option.isSome(tables.summary)) {
+        if (Option.isSome(tables.summary)) {
           const book = yield* Effect.fromResult(tables.book);
 
           return {

@@ -747,6 +747,10 @@ export const Transactions = sqliteTable(
       table.profileId,
       table.rawMerchant
     ),
+    index("transactions_profile_value_date_idx").on(
+      table.profileId,
+      sql`${table.valueDate} DESC`
+    ),
     foreignKey({
       columns: [table.profileId, table.categoryId],
       foreignColumns: [Categories.profileId, Categories.id],
@@ -1168,6 +1172,10 @@ export const InvoiceDocuments = sqliteTable(
       sql`${table.documentDate} DESC`
     ),
     index("invoice_documents_transaction_idx").on(table.transactionId),
+    index("invoice_documents_profile_tx_idx").on(
+      table.profileId,
+      table.transactionId
+    ),
     foreignKey({
       columns: [table.profileId, table.archiveTargetId],
       foreignColumns: [ArchiveTargets.profileId, ArchiveTargets.id],
@@ -1240,6 +1248,10 @@ export const InvoiceExceptions = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.transactionId] }),
     index("invoice_exceptions_profile_idx").on(table.profileId),
+    index("invoice_exceptions_profile_tx_idx").on(
+      table.profileId,
+      table.transactionId
+    ),
     foreignKey({
       columns: [table.profileId, table.transactionId],
       foreignColumns: [Transactions.profileId, Transactions.id],

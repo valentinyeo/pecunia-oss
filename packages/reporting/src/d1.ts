@@ -7,7 +7,7 @@ import type {
   Transaction,
 } from "@pecunia/core/model";
 import { codecs } from "@pecunia/core/model";
-import { invoiceRequiredSql } from "@pecunia/database/invoiceability";
+import { NO_INVOICE_CLASSIFICATIONS_SQL } from "@pecunia/database/invoiceability";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
 import type { SqliteClientError } from "@pecunia/database/sqlite-client";
 import {
@@ -159,6 +159,7 @@ const SpendVendorMonthRowSchema = Schema.Struct({
 });
 
 const ControlRoomSummaryRowSchema = Schema.Struct({
+  mixed: Schema.Int,
   period_income_minor: Schema.Finite,
   period_spend_minor: Schema.Finite,
   rolling_income_minor: Schema.Finite,
@@ -340,7 +341,7 @@ const controlRoomSummaryOf = (
     row.rolling_income_minor,
   ];
 
-  if (!sums.every((sum) => Number.isSafeInteger(sum))) {
+  if (row.mixed !== 0 || !sums.every((sum) => Number.isSafeInteger(sum))) {
     return Option.none();
   }
 
@@ -514,7 +515,22 @@ export const d1ReportSourceLayer = (
 
       const refreshRates = sqlite
         .query(
-          "SELECT base_currency, quote_currency, rate FROM exchange_rates ORDER BY as_of DESC, fetched_at DESC",
+          `SELECT base_currency, quote_currency, rate
+           FROM (
+             SELECT
+               base_currency,
+               quote_currency,
+               rate,
+               as_of,
+               fetched_at,
+               ROW_NUMBER() OVER (
+                 PARTITION BY base_currency, quote_currency
+                 ORDER BY as_of DESC, fetched_at DESC
+               ) AS rn
+             FROM exchange_rates
+           )
+           WHERE rn = 1
+           ORDER BY as_of DESC, fetched_at DESC`,
           [],
           ExchangeRateRowSchema
         )
@@ -603,22 +619,23 @@ export const d1ReportSourceLayer = (
                    WHEN pa.balance_minor IS NOT NULL AND pa.balance_currency IS NOT NULL
                    THEN pa.balance_minor
                    ELSE COALESCE(
-                     SUM(
-                       CASE
-                         WHEN t.status = 'posted' AND t.direction = 'in' THEN t.base_minor
-                         WHEN t.status = 'posted' AND t.direction = 'out' THEN -t.base_minor
-                         ELSE 0
-                       END
+                     (
+                       SELECT SUM(
+                         CASE
+                           WHEN t.status = 'posted' AND t.direction = 'in' THEN t.base_minor
+                           WHEN t.status = 'posted' AND t.direction = 'out' THEN -t.base_minor
+                           ELSE 0
+                         END
+                       )
+                       FROM transactions t
+                       WHERE t.provider_account_id = pa.id AND t.profile_id = pa.profile_id
                      ),
                      0
                    )
                  END AS balance_minor
                FROM provider_accounts pa
                INNER JOIN profiles p ON p.id = pa.profile_id
-               LEFT JOIN transactions t
-                 ON t.provider_account_id = pa.id AND t.profile_id = pa.profile_id
                WHERE pa.profile_id = ? AND pa.archived_at IS NULL
-               GROUP BY pa.id, pa.label, pa.kind, pa.balance_currency, pa.balance_minor, p.base_currency
                ORDER BY pa.label ASC, pa.id ASC`,
               [profileId],
               AccountBalanceRowSchema
@@ -926,7 +943,8 @@ export const d1ReportSourceLayer = (
                COALESCE(SUM(
                  CASE WHEN f.kind = 'income' AND f.in_rolling = 1
                  THEN f.amount_minor END
-               ), 0) AS rolling_income_minor
+               ), 0) AS rolling_income_minor,
+               COALESCE(MAX(f.foreign_base), 0) AS mixed
              FROM (
                SELECT
                  CASE
@@ -938,8 +956,11 @@ export const d1ReportSourceLayer = (
                  ${BASE_AMOUNT_SQL} AS amount_minor,
                  CASE WHEN 1 = 1${period.sql} THEN 1 ELSE 0 END AS in_period,
                  CASE WHEN t.value_date >= ? AND t.value_date <= ?
-                   THEN 1 ELSE 0 END AS in_rolling
+                   THEN 1 ELSE 0 END AS in_rolling,
+                 CASE WHEN t.base_currency <> p.base_currency
+                   THEN 1 ELSE 0 END AS foreign_base
                FROM transactions t
+               INNER JOIN profiles p ON p.id = t.profile_id
                WHERE t.profile_id = ?
              ) f`,
             [...period.params, rollingFrom, today, profileId],
@@ -1117,9 +1138,20 @@ export const d1ReportSourceLayer = (
                  COALESCE(SUM(CASE WHEN t.value_date >= ? THEN 1 ELSE 0 END), 0) AS month_count,
                  COUNT(*) AS ninety_day_count
                FROM transactions t
+               INNER JOIN profiles p ON p.id = t.profile_id
+               LEFT JOIN categories c
+                 ON c.id = t.category_id AND c.profile_id = t.profile_id
                WHERE t.profile_id = ?
                  AND t.value_date >= ?
-                 AND ${invoiceRequiredSql("t")}
+                 AND t.direction = 'out'
+                 AND t.status = 'posted'
+                 AND t.source_minor > 0
+                 AND t.classification NOT IN ${NO_INVOICE_CLASSIFICATIONS_SQL}
+                 AND COALESCE(
+                   t.spending_override,
+                   c.spending_type,
+                   CASE WHEN p.kind = 'personal' THEN 'personal' ELSE 'business' END
+                 ) <> 'personal'
                  AND NOT EXISTS (
                    SELECT 1 FROM invoice_documents d
                    WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id
