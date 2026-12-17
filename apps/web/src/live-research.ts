@@ -66,7 +66,9 @@ export const BulkHmrcClassifyRequestSchema = Schema.Struct({
   items: Schema.NonEmptyArray(
     Schema.Struct({
       categoryId: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
-      spendingOverride: Schema.NullOr(Schema.Literals(["business", "personal"])),
+      spendingOverride: Schema.NullOr(
+        Schema.Literals(["business", "personal"])
+      ),
       transactionId: Schema.NonEmptyString,
     })
   ).check(Schema.isMaxLength(MAX_BULK_HMRC_ITEMS)),

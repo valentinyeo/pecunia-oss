@@ -175,22 +175,22 @@ export const hmrcVerdictOfReference = ({
   direction,
   profileKind,
 }: HmrcReferenceInput): HmrcVerdict => {
-  if (Predicate.isTagged(category, "Uncategorised")) {
+  if (Predicate.isTagged(category, "Categorised")) {
+    const item = categoriesById.get(category.categoryId);
+
     return hmrcVerdictOf({
-      categoryName: null,
+      categoryName: item?.name ?? category.name,
       direction,
       profileKind,
-      spendingType: null,
+      spendingType: item?.spendingType ?? null,
     });
   }
 
-  const item = categoriesById.get(category.categoryId);
-
   return hmrcVerdictOf({
-    categoryName: item?.name ?? category.name,
+    categoryName: null,
     direction,
     profileKind,
-    spendingType: item?.spendingType ?? null,
+    spendingType: null,
   });
 };
 

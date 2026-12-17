@@ -394,9 +394,11 @@ const screens = {
 
       const first = await page.evaluate(() => {
         const select = document.querySelector("main table tbody select");
+
         const cell = document.querySelector(
           "main table tbody tr td:nth-child(4)"
         );
+
         const clone = cell?.cloneNode(true);
 
         if (clone instanceof Element) {

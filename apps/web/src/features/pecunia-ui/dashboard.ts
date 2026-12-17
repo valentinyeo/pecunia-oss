@@ -120,15 +120,12 @@ const hmrcSplitStrip = <Msg>(h: Html.H<Msg>, { report }: HmrcSplitInput) => {
   const personalMinor = splitMinorOf(report, "personal");
 
   const chip = (label: string, minor: number) =>
-    h.li
-      .key(label)
-      .class(sx(pecuniaUiStyles.chip))
-      .children(
-        h.span.class(sx(pecuniaUiStyles.chipLabel)).children(label),
-        h.span
-          .class(sx(styles.accountValue))
-          .children(formatMinor(minor, currency))
-      );
+    h.li.key(label).class(sx(pecuniaUiStyles.chip)).children(
+      h.span.class(sx(pecuniaUiStyles.chipLabel)).children(label),
+      h.span
+        .class(sx(styles.accountValue))
+        .children(formatMinor(minor, currency))
+    );
 
   const chips = [
     chip("HMRC Allowable (Business)", businessMinor),

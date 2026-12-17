@@ -138,11 +138,21 @@ const hmrcFilters: readonly Choice<HmrcFilter>[] = [
 const hmrcFilterCountOf = (
   rows: readonly RuleRowData[],
   filter: HmrcFilter
-): number =>
-  filter === "all"
-    ? rows.length
-    : rows.filter((row) => hmrcFilterOfBucket(row.verdict.bucket) === filter)
-        .length;
+): number => {
+  if (filter === "all") {
+    return rows.length;
+  }
+
+  let count = 0;
+
+  for (const row of rows) {
+    if (hmrcFilterOfBucket(row.verdict.bucket) === filter) {
+      count += 1;
+    }
+  }
+
+  return count;
+};
 
 const hmrcVerdictOfRule = (
   rule: RuleItem,
@@ -261,6 +271,31 @@ const ruleRow = (
         .children("Delete")
     )
   );
+
+const renderHmrcFilterBar = (
+  h: RulesHtml,
+  rows: readonly RuleRowData[],
+  activeFilter: HmrcFilter
+) => {
+  const buttons = hmrcFilters.map((option) => {
+    const active = activeFilter === option.id;
+    const count = hmrcFilterCountOf(rows, option.id);
+
+    return h.button
+      .key(option.id)
+      .attr("type", "button")
+      .attr("aria-pressed", String(active))
+      .class(sx(pecuniaUiStyles.segment, active && pecuniaUiStyles.segmentOn))
+      .on("click", RulesMessage.ClickedHmrcFilter({ filter: option.id }))
+      .children(`${option.label} (${count})`);
+  });
+
+  return h.div
+    .attr("aria-label", "Filter rules by HMRC")
+    .attr("role", "group")
+    .class(sx(pecuniaUiStyles.segmented))
+    .children(buttons);
+};
 
 export const RulesPage = Html.component({
   message: RulesMessage,
@@ -609,37 +644,7 @@ export const RulesPage = Html.component({
                   .children("Save")
               )
           : null,
-        studio === null
-          ? null
-          : h.div
-              .attr("aria-label", "Filter rules by HMRC")
-              .attr("role", "group")
-              .class(sx(pecuniaUiStyles.segmented))
-              .children(
-                hmrcFilters.map((option) =>
-                  h.button
-                    .key(option.id)
-                    .attr("type", "button")
-                    .attr(
-                      "aria-pressed",
-                      String(model.hmrcFilter === option.id)
-                    )
-                    .class(
-                      sx(
-                        pecuniaUiStyles.segment,
-                        model.hmrcFilter === option.id &&
-                          pecuniaUiStyles.segmentOn
-                      )
-                    )
-                    .on(
-                      "click",
-                      RulesMessage.ClickedHmrcFilter({ filter: option.id })
-                    )
-                    .children(
-                      `${option.label} (${hmrcFilterCountOf(rows, option.id)})`
-                    )
-                )
-              ),
+        studio === null ? null : renderHmrcFilterBar(h, rows, model.hmrcFilter),
         AsyncResult.match(h.queries.studio, {
           onFailure: ({ cause }) =>
             h.p

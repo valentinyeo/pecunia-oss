@@ -1036,7 +1036,7 @@ describe("bulk HMRC classification", () => {
 
           expect(rows).toHaveLength(1);
           expect(rows[0]?.spending_override).toBeNull();
-          expect(typeof rows[0]?.updated_at).toBe("number");
+          expect(rows[0]?.updated_at).toBeGreaterThan(0);
         })
       )
   );
