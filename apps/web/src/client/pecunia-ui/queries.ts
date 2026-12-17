@@ -2989,9 +2989,9 @@ const taxRequest = <S extends SnapshotSchema>(options: {
       });
     }
 
-    return yield* Schema.decodeEffect(
-      Schema.fromJsonString(options.schema)
-    )(text).pipe(Effect.mapError(toUiError));
+    const decode = Schema.decodeEffect(Schema.fromJsonString(options.schema));
+
+    return yield* decode(text).pipe(Effect.mapError(toUiError));
   });
 
 export class ReadTaxOverviewQuery extends Query.Service<ReadTaxOverviewQuery>()(
