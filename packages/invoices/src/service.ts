@@ -14,11 +14,12 @@ import { archivePathOf } from "./archive-path.js";
 import type { ArchivePlaceUnavailable } from "./archive-place-unavailable.js";
 import type { ArchiveStateRefused } from "./archive-state-refused.js";
 import { recordArchive, reserveArchive } from "./archive.js";
+import { spanAround } from "./dates.js";
 import { InvoiceAlreadyAttached } from "./invoice-already-attached.js";
 import { InvoiceAlreadyInvoiced } from "./invoice-already-invoiced.js";
 import { InvoiceNotPayable } from "./invoice-not-payable.js";
 import type { InvoiceStoreError } from "./invoice-store-error.js";
-import { proposeMatches } from "./matching.js";
+import { MATCH_WINDOW_DAYS, proposeMatches } from "./matching.js";
 import { LegacyOutcomeSchema, TimestampMillisSchema } from "./model.js";
 import type {
   ArchivePlace,
@@ -330,7 +331,28 @@ export class InvoiceService extends Context.Service<
       scope: ReadScope
     ) {
       const documents = yield* store.documents(scope.profileId);
-      const payments = yield* store.payments(scope.profileId);
+
+      const [first, ...rest] = documents.flatMap((document) =>
+        Option.isNone(document.transactionId) &&
+        Option.isSome(document.vendorPayeeId)
+          ? [document.documentDate]
+          : []
+      );
+
+      if (first === undefined) {
+        return [];
+      }
+
+      const { paymentsInRange } = store;
+
+      if (paymentsInRange === undefined) {
+        const payments = yield* store.payments(scope.profileId);
+
+        return proposeMatches(documents, payments);
+      }
+
+      const { from, to } = spanAround([first, ...rest], MATCH_WINDOW_DAYS);
+      const payments = yield* paymentsInRange(scope.profileId, from, to);
 
       return proposeMatches(documents, payments);
     });

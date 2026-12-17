@@ -26,7 +26,11 @@ import {
 } from "../src/capabilities.js";
 import { d1InvoiceStoreLayer } from "../src/d1.js";
 import { demoPerson, demoProfileId } from "../src/demo.js";
-import type { InvoiceStatusRow, ProfileId } from "../src/model.js";
+import type {
+  DateOnly,
+  InvoiceStatusRow,
+  ProfileId,
+} from "../src/model.js";
 import {
   ArchiveOutcomeSchema,
   DateOnlySchema,
@@ -949,6 +953,104 @@ describe("SQL fast paths match whole-book invoice computation", () => {
           cloudTxId,
           personalDocTxId,
         ]);
+      }).pipe(Effect.provide(parityD1Layer()))
+  );
+
+  it.effect(
+    "proposes the same invoice matches from payments near open documents as from the whole book, and reads no payments once every document is attached",
+    () =>
+      Effect.gen(function* testMatchFastPathParity() {
+        const base = yield* InvoiceStore;
+        const calls = { inRange: 0, payments: 0, wholeBook: 0 };
+        const { paymentsInRange, ...wholeBookMethods } = base;
+
+        const rangeRead = Option.getOrThrow(
+          Option.fromUndefinedOr(paymentsInRange)
+        );
+
+        const countedPayments = (profileId: ProfileId) =>
+          Effect.suspend(() => {
+            calls.payments += 1;
+
+            return base.payments(profileId);
+          });
+
+        const countedInRange = (
+          profileId: ProfileId,
+          fromDate: DateOnly,
+          toDate: DateOnly
+        ) =>
+          Effect.suspend(() => {
+            calls.inRange += 1;
+
+            return rangeRead(profileId, fromDate, toDate);
+          });
+
+        const wholeBookPayments = (profileId: ProfileId) =>
+          Effect.suspend(() => {
+            calls.wholeBook += 1;
+
+            return base.payments(profileId);
+          });
+
+        const serviceOn = (store: typeof base) =>
+          Layer.provide(
+            InvoiceService.layer,
+            Layer.succeed(InvoiceStore, store)
+          );
+
+        const fast = serviceOn(
+          InvoiceStore.of({
+            ...base,
+            payments: countedPayments,
+            paymentsInRange: countedInRange,
+          })
+        );
+
+        const wholeBook = serviceOn(
+          InvoiceStore.of({ ...wholeBookMethods, payments: wholeBookPayments })
+        );
+
+        const request = { profileId: demoProfileId };
+
+        const fastProposals = yield* Effect.provide(
+          matchInvoices.handler(request),
+          fast
+        );
+
+        const wholeBookProposals = yield* Effect.provide(
+          matchInvoices.handler(request),
+          wholeBook
+        );
+
+        expect(fastProposals.proposals).toHaveLength(1);
+        expect(fastProposals).toEqual(wholeBookProposals);
+        expect(calls).toEqual({ inRange: 1, payments: 0, wholeBook: 1 });
+
+        for (const proposal of fastProposals.proposals) {
+          yield* Effect.provide(
+            attachInvoice.handler({
+              documentId: proposal.documentId,
+              profileId: demoProfileId,
+              transactionId: proposal.transactionId,
+            }),
+            fast
+          );
+        }
+
+        const attachedFast = yield* Effect.provide(
+          matchInvoices.handler(request),
+          fast
+        );
+
+        const attachedWholeBook = yield* Effect.provide(
+          matchInvoices.handler(request),
+          wholeBook
+        );
+
+        expect(attachedFast.proposals).toEqual([]);
+        expect(attachedWholeBook.proposals).toEqual([]);
+        expect(calls).toEqual({ inRange: 1, payments: 0, wholeBook: 1 });
       }).pipe(Effect.provide(parityD1Layer()))
   );
 });

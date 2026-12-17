@@ -6,6 +6,7 @@ import type { DateBounds } from "../src/features/pecunia-ui/timeframe.js";
 import {
   dateBoundsOf,
   isWithinBounds,
+  statusMonthOf,
   timeframeOfParam,
   timeframeParamOf,
   timeframes,
@@ -102,5 +103,25 @@ describe("time frame in the URL", () => {
     expect(timeframeOfParam(" UK-Tax-Year ")).toBe("UkTaxYear");
     expect(timeframeOfParam("fortnight")).toBeNull();
     expect(timeframeOfParam(null)).toBeNull();
+  });
+});
+
+describe("invoice status month", () => {
+  it("scopes the status download to one month only when the time frame is one calendar month, so the default view stays small", () => {
+    const months = timeframes.map((option) => [
+      option.id,
+      statusMonthOf(option.id, today),
+    ]);
+
+    expect(months).toEqual([
+      ["ThisMonth", "2026-12"],
+      ["LastMonth", "2026-11"],
+      ["Months3", null],
+      ["Months6", null],
+      ["UkTaxYear", null],
+      ["Months12", null],
+      ["All", null],
+    ]);
+    expect(statusMonthOf("LastMonth", date("2026-01-15"))).toBe("2025-12");
   });
 });

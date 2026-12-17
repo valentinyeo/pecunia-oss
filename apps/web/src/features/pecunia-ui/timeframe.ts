@@ -74,6 +74,21 @@ export const dateBoundsOf = (
     : null;
 };
 
+export const statusMonthOf = (
+  timeframe: Timeframe,
+  today: DateOnly
+): string | null => {
+  const bounds = dateBoundsOf(timeframe, today);
+
+  if (bounds === null) {
+    return null;
+  }
+
+  const fromMonth = bounds.from.slice(0, 7);
+
+  return fromMonth === bounds.to.slice(0, 7) ? fromMonth : null;
+};
+
 export const isWithinBounds = (
   bounds: DateBounds | null,
   date: string

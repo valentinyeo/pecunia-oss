@@ -46,6 +46,7 @@ import {
   TimeframeSchema,
   dateBoundsOf,
   isWithinBounds,
+  statusMonthOf,
   timeframeOfParam,
   timeframeParamOf,
 } from "./timeframe.js";
@@ -2757,10 +2758,13 @@ export const InvoicesPage = Html.component({
       query: ReadArchivePlacesQuery,
     },
     status: {
-      args: ({ props }) =>
-        props.profileId.length === 0
+      args: ({ model, props, queries }) =>
+        props.profileId.length === 0 || !AsyncResult.isSuccess(queries.today)
           ? undefined
-          : { month: null, profileId: props.profileId },
+          : {
+              month: statusMonthOf(model.timeframe, queries.today.value),
+              profileId: props.profileId,
+            },
       query: ListInvoiceStatusQuery,
     },
     today: {

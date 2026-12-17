@@ -60,6 +60,11 @@ export class InvoiceStore extends Context.Service<
     readonly payments: (
       profileId: ProfileId
     ) => Effect.Effect<readonly Payment[], InvoiceStoreError>;
+    readonly paymentsInRange?: (
+      profileId: ProfileId,
+      fromDate: DateOnly,
+      toDate: DateOnly
+    ) => Effect.Effect<readonly Payment[], InvoiceStoreError>;
     readonly places: (
       profileId: ProfileId
     ) => Effect.Effect<readonly ArchivePlace[], InvoiceStoreError>;

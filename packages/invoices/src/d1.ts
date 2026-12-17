@@ -694,6 +694,28 @@ export const d1InvoiceStoreLayer = Layer.effect(
       return yield* decodeRows(rows, (row) => toPaymentResult("payments", row));
     });
 
+    const paymentsInRange = Effect.fn("D1InvoiceStore.paymentsInRange")(
+      function* paymentsInRange(
+        profileId: ProfileId,
+        fromDate: DateOnly,
+        toDate: DateOnly
+      ) {
+        const rows = yield* client
+          .query(
+            `SELECT ${SELECT_PAYMENT_COLUMNS} FROM transactions t ${PAYMENT_JOINS} WHERE t.profile_id = ? AND t.status = 'posted' AND (t.direction != 'out' OR t.source_minor > 0 OR EXISTS (SELECT 1 FROM invoice_documents d WHERE d.profile_id = t.profile_id AND d.transaction_id = t.id)) AND t.value_date >= ? AND t.value_date <= ? ORDER BY t.value_date DESC, t.id ASC`,
+            [profileId, fromDate, toDate],
+            TransactionRowSchema
+          )
+          .pipe(
+            Effect.mapError(sqlFailed("payments", "read payments in range"))
+          );
+
+        return yield* decodeRows(rows, (row) =>
+          toPaymentResult("payments", row)
+        );
+      }
+    );
+
     const outgoingPayments = Effect.fn("D1InvoiceStore.outgoingPayments")(
       function* outgoingPayments(profileId: ProfileId, month?: Month) {
         const filter =
@@ -1212,6 +1234,7 @@ export const d1InvoiceStoreLayer = Layer.effect(
       outgoingPayments,
       payment,
       payments,
+      paymentsInRange,
       places,
       saveDocument,
       saveException,

@@ -10,6 +10,7 @@ import {
   CountTaxYearInvoiceCoverageQuery,
   ListBankLinesQuery,
   ListInvoiceDocumentsQuery,
+  ListInvoiceStatusQuery,
   ListMonthsQuery,
   ListSubscriptionsQuery,
   MatchInvoicesQuery,
@@ -24,6 +25,7 @@ import {
   ReadSidebarCollapsedQuery,
   ReadSpendingQuery,
   ReadStudioQuery,
+  ReadTodayQuery,
   readStoredProfileId,
   SaveActiveProfileCommand,
   SaveSidebarCollapsedCommand,
@@ -87,7 +89,11 @@ import {
   workstationDark,
 } from "./styles.js";
 import { SubscriptionsPage } from "./subscriptions.js";
-import { DEFAULT_TIMEFRAME, windowOfTimeframe } from "./timeframe.js";
+import {
+  DEFAULT_TIMEFRAME,
+  statusMonthOf,
+  windowOfTimeframe,
+} from "./timeframe.js";
 import { TransactionsPage } from "./transactions.js";
 import { VendorsPage } from "./vendors.js";
 import { workstation } from "./workstation.stylex.js";
@@ -896,6 +902,17 @@ const SidebarNav = Html.component({
           : undefined,
       query: MatchInvoicesQuery,
     },
+    prefetchInvoiceStatus: {
+      args: ({ model, props, queries }) =>
+        AsyncResult.isSuccess(queries.today) &&
+        prefetchMatch(model.prefetchRoute, props.activeProfileId, ["Invoices"])
+          ? {
+              month: statusMonthOf(DEFAULT_TIMEFRAME, queries.today.value),
+              profileId: props.activeProfileId,
+            }
+          : undefined,
+      query: ListInvoiceStatusQuery,
+    },
     prefetchMonths: {
       args: ({ model, props }) =>
         prefetchMatch(model.prefetchRoute, props.activeProfileId, ["Months"])
@@ -941,6 +958,10 @@ const SidebarNav = Html.component({
           ? undefined
           : { profileId: props.activeProfileId },
       query: ReadStudioQuery,
+    },
+    today: {
+      args: () => ({}),
+      query: ReadTodayQuery,
     },
   },
 }).make({
