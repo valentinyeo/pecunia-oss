@@ -165,9 +165,7 @@ const kpiCard = (h: TaxHtml, label: string, value: string, note: string) =>
     .class(sx(pecuniaUiStyles.kpi))
     .children(
       h.span.class(sx(styles.cardLabel)).children(label),
-      h.p
-        .class(sx(styles.cardValue, pecuniaUiStyles.kpiValue))
-        .children(value),
+      h.p.class(sx(styles.cardValue, pecuniaUiStyles.kpiValue)).children(value),
       h.p.class(sx(pecuniaUiStyles.figureNote)).children(note)
     );
 
@@ -624,8 +622,7 @@ export const TaxPage = Html.component({
             })
           )
         ),
-      Failed: ({ message: text }) =>
-        $.evolve({ failed: true, feedback: text }),
+      Failed: ({ message: text }) => $.evolve({ failed: true, feedback: text }),
       SubmittedObligation: () => {
         const label = $.model.label.trim();
         const minor = parseMajorToMinor($.model.amount, $.model.currency);

@@ -434,11 +434,7 @@ const summaryOf = (
 
 const requireProfile = (
   profileId: string
-): Effect.Effect<
-  typeof ProfileRowSchema.Type,
-  ResearchFailure,
-  SqliteClient
-> =>
+): Effect.Effect<typeof ProfileRowSchema.Type, ResearchFailure, SqliteClient> =>
   Effect.gen(function* findProfile() {
     const rows = yield* queryRows(
       "SELECT id, base_currency FROM profiles WHERE id = ?",
@@ -587,10 +583,7 @@ export const createManualTaxObligation = (
 
     const now = yield* Clock.currentTimeMillis;
 
-    const taxProfileId = yield* ensurePrimaryTaxProfile(
-      request.profileId,
-      now
-    );
+    const taxProfileId = yield* ensurePrimaryTaxProfile(request.profileId, now);
 
     const random = yield* SecureRandom.SecureRandom;
     const id = yield* random.uuidV7();

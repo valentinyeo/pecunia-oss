@@ -263,45 +263,43 @@ describe("@pecunia/tax/d1", () => {
       )
   );
 
-  it.effect(
-    "never overwrites or deletes a manually created obligation",
-    () =>
-      withD1(
-        Effect.gen(function* keepManualObligation() {
-          yield* seedProfiles;
+  it.effect("never overwrites or deletes a manually created obligation", () =>
+    withD1(
+      Effect.gen(function* keepManualObligation() {
+        yield* seedProfiles;
 
-          yield* syncWith({ returns: standardReturns });
+        yield* syncWith({ returns: standardReturns });
 
-          const client = yield* SqliteClient;
+        const client = yield* SqliteClient;
 
-          yield* client.execute(
-            "UPDATE tax_obligations SET books_status = 'manual', amount_minor = 777 WHERE due_on = '2027-01-31' AND amount_minor = 123456",
-            []
-          );
+        yield* client.execute(
+          "UPDATE tax_obligations SET books_status = 'manual', amount_minor = 777 WHERE due_on = '2027-01-31' AND amount_minor = 123456",
+          []
+        );
 
-          yield* client.execute(
-            "INSERT INTO tax_obligations (id, profile_id, tax_profile_id, kind, period_ends_on, due_on, label, amount_minor, amount_currency, status, settled_transaction_id, books_status, write_off_reason, synced_at, created_at) SELECT 'manual-only', profile_id, tax_profile_id, 'SelfAssessment', '2026-04-05', '2026-12-31', 'Manual only', 5000, 'GBP', 'estimated', NULL, 'manual', NULL, 1, 1 FROM tax_obligations LIMIT 1",
-            []
-          );
+        yield* client.execute(
+          "INSERT INTO tax_obligations (id, profile_id, tax_profile_id, kind, period_ends_on, due_on, label, amount_minor, amount_currency, status, settled_transaction_id, books_status, write_off_reason, synced_at, created_at) SELECT 'manual-only', profile_id, tax_profile_id, 'SelfAssessment', '2026-04-05', '2026-12-31', 'Manual only', 5000, 'GBP', 'estimated', NULL, 'manual', NULL, 1, 1 FROM tax_obligations LIMIT 1",
+          []
+        );
 
-          const summary = yield* syncWith({ returns: standardReturns });
+        const summary = yield* syncWith({ returns: standardReturns });
 
-          expect(summary.removed).toBe(0);
-          expect(summary.updated).toBe(0);
+        expect(summary.removed).toBe(0);
+        expect(summary.updated).toBe(0);
 
-          const obligations = yield* obligationsOf;
+        const obligations = yield* obligationsOf;
 
-          expect(
-            obligations.filter((row) => row.books_status === "manual")
-          ).toHaveLength(2);
-          expect(
-            obligations.find((row) => row.id === "manual-only")
-          ).toMatchObject({ amount_minor: 5000 });
-          const amounts = obligations.map((row) => row.amount_minor);
+        expect(
+          obligations.filter((row) => row.books_status === "manual")
+        ).toHaveLength(2);
+        expect(
+          obligations.find((row) => row.id === "manual-only")
+        ).toMatchObject({ amount_minor: 5000 });
+        const amounts = obligations.map((row) => row.amount_minor);
 
-          expect(amounts).toContain(777);
-        })
-      )
+        expect(amounts).toContain(777);
+      })
+    )
   );
 
   it.effect("writes nothing to D1 when FreeAgent refuses the sync", () =>

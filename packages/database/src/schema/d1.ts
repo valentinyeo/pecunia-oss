@@ -1415,9 +1415,7 @@ export const TaxObligationPayments = sqliteTable(
       foreignColumns: [Transactions.profileId, Transactions.id],
       name: "fk_tax_obligation_payments_transaction_fk",
     }).onDelete("cascade"),
-    ...currencyCodeChecks("tax_obligation_payments", [
-      table.allocatedCurrency,
-    ]),
+    ...currencyCodeChecks("tax_obligation_payments", [table.allocatedCurrency]),
     ...integerChecks("tax_obligation_payments", [table.createdAt]),
     check(
       "tax_obligation_payments_minor_check",

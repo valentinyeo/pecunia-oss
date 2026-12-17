@@ -302,11 +302,7 @@ const profileWrites: readonly QueryTagName[] = ["Setup"];
 
 const invoiceWrites: readonly QueryTagName[] = ["Invoices", "BankLines"];
 
-const taxWrites: readonly QueryTagName[] = [
-  "Tax",
-  "Dashboard",
-  "ControlRoom",
-];
+const taxWrites: readonly QueryTagName[] = ["Tax", "Dashboard", "ControlRoom"];
 
 const spendingOverrideWrites: readonly QueryTagName[] = [
   "BankLines",
@@ -2993,9 +2989,9 @@ const taxRequest = <S extends SnapshotSchema>(options: {
       });
     }
 
-    return yield* Schema.decodeEffect(Schema.fromJsonString(options.schema))(
-      text
-    ).pipe(Effect.mapError(toUiError));
+    return yield* Schema.decodeEffect(
+      Schema.fromJsonString(options.schema)
+    )(text).pipe(Effect.mapError(toUiError));
   });
 
 export class ReadTaxOverviewQuery extends Query.Service<ReadTaxOverviewQuery>()(

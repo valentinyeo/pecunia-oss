@@ -2298,7 +2298,7 @@ const taxProfileScopedResponse = <Body extends LiveJsonBody>(
   });
 
 const taxDeletePathPattern =
-  /^\/app\/tax\/(obligations|allocations)\/([^/]+)$/u;
+  /^\/app\/tax\/(?<target>obligations|allocations)\/(?<id>[^/]+)$/u;
 
 const routeTaxDelete = (
   url: URL,
@@ -2306,8 +2306,8 @@ const routeTaxDelete = (
   bindings: LiveBindings
 ): Effect.Effect<Response> | null => {
   const match = taxDeletePathPattern.exec(url.pathname);
-  const target = match?.[1];
-  const id = match?.[2];
+  const target = match?.groups?.target;
+  const id = match?.groups?.id;
 
   if (target === undefined || id === undefined) {
     return null;
@@ -2324,6 +2324,30 @@ const routeTaxDelete = (
       ? deleteManualTaxObligation(profileId, id)
       : deleteTaxAllocation(profileId, id)
   ).pipe(Effect.ensuring(clearReadRpcCache));
+};
+
+const routeTaxRequest = (
+  url: URL,
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> | null => {
+  if (url.pathname === "/app/tax/overview" && request.method === "GET") {
+    const profileId = url.searchParams.get("profileId") ?? "";
+
+    return taxProfileScopedResponse(
+      request,
+      bindings,
+      profileId,
+      "read",
+      readTaxOverview(profileId)
+    );
+  }
+
+  if (request.method === "DELETE") {
+    return routeTaxDelete(url, request, bindings);
+  }
+
+  return null;
 };
 
 const scheduledFreeAgentSync = (
@@ -2647,26 +2671,10 @@ export default {
       );
     }
 
-    if (url.pathname === "/app/tax/overview" && request.method === "GET") {
-      const profileId = url.searchParams.get("profileId") ?? "";
+    const taxEffect = routeTaxRequest(url, request, bindings);
 
-      return await Effect.runPromise(
-        taxProfileScopedResponse(
-          request,
-          bindings,
-          profileId,
-          "read",
-          readTaxOverview(profileId)
-        )
-      );
-    }
-
-    if (request.method === "DELETE") {
-      const deleteEffect = routeTaxDelete(url, request, bindings);
-
-      if (deleteEffect !== null) {
-        return await Effect.runPromise(deleteEffect);
-      }
+    if (taxEffect !== null) {
+      return await Effect.runPromise(taxEffect);
     }
 
     const invoiceFileId = invoiceFileIdFrom(url.pathname);
