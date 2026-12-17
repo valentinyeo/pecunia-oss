@@ -26,12 +26,16 @@ import {
 } from "./model.js";
 import type {
   BankLine,
+  BankLineFilter,
   BankLineId,
+  BankLinePage,
   LinePatch,
+  ListBankLinesRequest,
   ProfileId,
   TimestampMillis,
 } from "./model.js";
 import { applyLinePatch } from "./patch.js";
+import { filterFingerprint, selectBankLines, validateCursor } from "./query.js";
 import { BankLineStore } from "./store.js";
 import {
   AliasRowSchema,
@@ -193,6 +197,95 @@ const toBankLine = (
       ? withInvoice
       : { ...withInvoice, invoiceDocumentId: row.invoice_document_id };
   });
+
+const decodeLines = (
+  rows: readonly TransactionRow[]
+): Effect.Effect<readonly BankLine[], BankLineStoreError> =>
+  Effect.gen(function* decodeRows() {
+    const decoded: BankLine[] = [];
+
+    for (const row of rows) {
+      decoded.push(yield* toBankLine(row));
+    }
+
+    return decoded;
+  });
+
+const CountRowSchema = Schema.Struct({
+  total: Schema.Int,
+});
+
+interface WhereClause {
+  readonly params: readonly (number | string)[];
+  readonly sql: string;
+}
+
+const NO_CLAUSE: WhereClause = { params: [], sql: "" };
+
+const optionalClause = <Value>(
+  value: Option.Option<Value>,
+  toClause: (present: Value) => WhereClause
+): WhereClause =>
+  Option.match(value, { onNone: () => NO_CLAUSE, onSome: toClause });
+
+const categoryClause = (category: BankLineFilter["category"]): WhereClause =>
+  Match.value(category).pipe(
+    Match.tag("Any", () => NO_CLAUSE),
+    Match.tag("Uncategorised", () => ({
+      params: [],
+      sql: " AND transactions.category_id IS NULL",
+    })),
+    Match.tag("Of", ({ categoryId }) => ({
+      params: [categoryId],
+      sql: " AND transactions.category_id = ?",
+    })),
+    Match.exhaustive
+  );
+
+const reviewClause = (review: BankLineFilter["review"]): WhereClause =>
+  Match.value(review).pipe(
+    Match.tag("Any", () => NO_CLAUSE),
+    Match.tag("Awaiting", () => ({
+      params: [],
+      sql: " AND transactions.categorization <> 'confirmed'",
+    })),
+    Match.tag("Reviewed", () => ({
+      params: [],
+      sql: " AND transactions.categorization = 'confirmed'",
+    })),
+    Match.exhaustive
+  );
+
+const whereOf = (request: ListBankLinesRequest): WhereClause => {
+  const { filter } = request;
+
+  const clauses: readonly WhereClause[] = [
+    { params: [request.profileId], sql: "transactions.profile_id = ?" },
+    optionalClause(filter.account, (accountId) => ({
+      params: [accountId],
+      sql: " AND transactions.provider_account_id = ?",
+    })),
+    optionalClause(filter.amount, (range) => ({
+      params: [range.currency, range.min, range.max],
+      sql: " AND transactions.source_currency = ? AND transactions.source_minor >= ? AND transactions.source_minor <= ?",
+    })),
+    categoryClause(filter.category),
+    optionalClause(filter.direction, (direction) => ({
+      params: [direction],
+      sql: " AND transactions.direction = ?",
+    })),
+    optionalClause(filter.occurred, (range) => ({
+      params: [range.from, range.to],
+      sql: " AND transactions.occurred_at >= ? AND transactions.occurred_at <= ?",
+    })),
+    reviewClause(filter.review),
+  ];
+
+  return {
+    params: clauses.flatMap((clause) => clause.params),
+    sql: clauses.map((clause) => clause.sql).join(""),
+  };
+};
 
 const StoredCategorySchema = Schema.Struct({
   archived_at: Schema.NullOr(Schema.Finite),
@@ -418,13 +511,77 @@ export const d1BankLineStoreLayer = Layer.effect(
         )
         .pipe(Effect.mapError(storeFailed("read bank lines")));
 
-      const decoded: BankLine[] = [];
+      return yield* decodeLines(rows);
+    });
 
-      for (const row of rows) {
-        decoded.push(yield* toBankLine(row));
+    const page = Effect.fn("D1BankLineStore.page")(function* page(
+      request: ListBankLinesRequest
+    ) {
+      const fingerprint = filterFingerprint(
+        request.profileId,
+        request.filter,
+        request.search
+      );
+
+      const { cursor } = request;
+
+      yield* validateCursor(cursor, fingerprint);
+
+      const where = whereOf(request);
+
+      if (request.search.trim() !== "") {
+        const filteredRows = yield* client
+          .query(
+            `SELECT ${SELECT_LINE_COLUMNS} FROM transactions WHERE ${where.sql} ORDER BY transactions.occurred_at DESC, transactions.id ASC`,
+            where.params,
+            TransactionRowSchema
+          )
+          .pipe(Effect.mapError(storeFailed("read filtered bank lines")));
+
+        const filtered = yield* decodeLines(filteredRows);
+
+        return yield* selectBankLines(filtered, request);
       }
 
-      return decoded;
+      const after = optionalClause(cursor, (position) => ({
+        params: [position.occurredAt, position.occurredAt, position.id],
+        sql: " AND transactions.occurred_at <= ? AND (transactions.occurred_at < ? OR transactions.id > ?)",
+      }));
+
+      const { counted, rows } = yield* Effect.all(
+        {
+          counted: client.query(
+            `SELECT COUNT(*) AS total FROM transactions WHERE ${where.sql}`,
+            where.params,
+            CountRowSchema
+          ),
+          rows: client.query(
+            `SELECT ${SELECT_LINE_COLUMNS} FROM transactions WHERE ${where.sql}${after.sql} ORDER BY transactions.occurred_at DESC, transactions.id ASC LIMIT ?`,
+            [...where.params, ...after.params, request.limit + 1],
+            TransactionRowSchema
+          ),
+        },
+        { concurrency: "unbounded" }
+      ).pipe(Effect.mapError(storeFailed("read a page of bank lines")));
+
+      const decoded = yield* decodeLines(rows);
+      const pageLines = decoded.slice(0, request.limit);
+      const last = pageLines.at(-1);
+      const hasMore = last !== undefined && decoded.length > request.limit;
+
+      const result: BankLinePage = {
+        lines: pageLines,
+        next: hasMore
+          ? Option.some({
+              fingerprint,
+              id: last.id,
+              occurredAt: last.occurredAt,
+            })
+          : Option.none(),
+        total: counted.at(0)?.total ?? 0,
+      };
+
+      return result;
     });
 
     const patch = Effect.fn("D1BankLineStore.patch")(function* patch(
@@ -656,6 +813,6 @@ export const d1BankLineStoreLayer = Layer.effect(
         .pipe(Effect.mapError(storeFailed("write the categorization studio")));
     });
 
-    return BankLineStore.of({ categories, commit, lines, patch, studio });
+    return BankLineStore.of({ categories, commit, lines, page, patch, studio });
   })
 );

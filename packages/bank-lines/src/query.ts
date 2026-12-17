@@ -204,6 +204,23 @@ export const filterFingerprint = (
 ): CursorFingerprint =>
   foldText(filterText(profileId, filter, search)).toString(36);
 
+export const validateCursor = (
+  cursor: Option.Option<BankLineCursor>,
+  fingerprint: CursorFingerprint
+): Effect.Effect<void, CursorFilterMismatch> =>
+  Option.isSome(cursor) && cursor.value.fingerprint !== fingerprint
+    ? Effect.fail(
+        new CursorFilterMismatch({
+          cursorFingerprint: cursor.value.fingerprint,
+          filterFingerprint: fingerprint,
+          message:
+            "This cursor was made under a different profile, filter or search, so it does not name a position in this list.",
+          repair:
+            "Drop the cursor when you change the profile, the filter or the search, and start the new list from its first page.",
+        })
+      )
+    : Effect.void;
+
 export const selectBankLines = (
   lines: readonly BankLine[],
   request: ListBankLinesRequest
@@ -217,16 +234,7 @@ export const selectBankLines = (
 
     const { cursor } = request;
 
-    if (Option.isSome(cursor) && cursor.value.fingerprint !== fingerprint) {
-      return yield* new CursorFilterMismatch({
-        cursorFingerprint: cursor.value.fingerprint,
-        filterFingerprint: fingerprint,
-        message:
-          "This cursor was made under a different profile, filter or search, so it does not name a position in this list.",
-        repair:
-          "Drop the cursor when you change the profile, the filter or the search, and start the new list from its first page.",
-      });
-    }
+    yield* validateCursor(cursor, fingerprint);
 
     const ordered = orderBankLines(
       lines.filter(

@@ -21,6 +21,7 @@ import type {
   LineEdit,
   LinePatch,
   LineReview,
+  ListBankLinesRequest,
   TimestampMillis,
 } from "./model.js";
 import { selectBankLines } from "./query.js";
@@ -463,12 +464,20 @@ export class BankLineService extends Context.Service<
       scope: ReadScope,
       query: BankLineQuery
     ) {
-      const lines = yield* store.lines(scope.profileId);
+      const { page } = store;
 
-      return yield* selectBankLines(lines, {
+      const request: ListBankLinesRequest = {
         ...query,
         profileId: scope.profileId,
-      });
+      };
+
+      if (page !== undefined) {
+        return yield* page(request);
+      }
+
+      const lines = yield* store.lines(scope.profileId);
+
+      return yield* selectBankLines(lines, request);
     });
 
     const edit = Effect.fn("BankLineService.edit")(function* edit(
