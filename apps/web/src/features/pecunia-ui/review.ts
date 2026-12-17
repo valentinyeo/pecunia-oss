@@ -7,12 +7,20 @@ import { AsyncResult } from "effect/reactivity";
 import {
   AcceptAllSuggestionsCommand,
   CategorizeAndRememberCommand,
+  ReadSetupQuery,
   ReadStudioQuery,
   ReapplyRulesCommand,
 } from "../../client/pecunia-ui/queries.js";
 import { formatDay } from "../pecunia/day-format.js";
 import { formatMinor } from "../pecunia/money-format.js";
 import { vendorHistoryHref, vendorNameOf } from "./entity-links.js";
+import type { HmrcProfileKind } from "./hmrc.js";
+import { hmrcProfileKindOf } from "./hmrc.js";
+import {
+  categoryOptionLabelOf,
+  hmrcVerdictOf,
+  renderHmrcBadge,
+} from "./hmrc-badge.js";
 import { pecuniaUiStyles, styles, sx } from "./styles.js";
 import { TxIdBadge } from "./tx-id-badge.js";
 
@@ -51,10 +59,20 @@ const inboxRow = (
   h: ReviewHtml,
   item: InboxItem,
   categories: readonly CategoryItem[],
-  model: typeof ReviewModel.Type
+  model: typeof ReviewModel.Type,
+  profileKind: HmrcProfileKind | null
 ) => {
   const title = item.merchant.length > 0 ? item.merchant : item.description;
   const chosen = model.choices[item.id] ?? item.suggestedCategoryId ?? "";
+  const chosenCategory = categories.find((category) => category.id === chosen);
+
+  const verdict = hmrcVerdictOf({
+    categoryName: chosenCategory?.name ?? null,
+    direction: "out",
+    profileKind,
+    spendingType: chosenCategory?.spendingType ?? null,
+  });
+
   const remember = !model.forgotten.includes(item.id);
   const vendor = vendorNameOf(title);
   const titleSpan = h.span.class(sx(styles.accountName)).children(title);
@@ -85,6 +103,7 @@ const inboxRow = (
       .class(sx(pecuniaUiStyles.tableCell))
       .children(
         item.suggestedCategoryName ?? "None",
+        renderHmrcBadge(h, verdict),
         item.similarUncategorizedCount > 0
           ? h.span
               .class(sx(pecuniaUiStyles.badge))
@@ -108,7 +127,7 @@ const inboxRow = (
             h.option
               .key(category.id)
               .attr("value", category.id)
-              .children(category.name)
+              .children(categoryOptionLabelOf(category, profileKind))
           )
         )
     ),
@@ -124,7 +143,7 @@ const inboxRow = (
                 remember: checked,
               })
             ),
-          "Always remember (create rule)"
+          "Save rule"
         ),
         h.button
           .attr("type", "button")
@@ -149,6 +168,10 @@ export const ReviewPage = Html.component({
   name: "ReviewPage",
   props: Schema.Struct({ profileId: Schema.String }),
   queries: {
+    setup: {
+      args: () => ({}),
+      query: ReadSetupQuery,
+    },
     studio: {
       args: ({ props }) =>
         props.profileId.length === 0
@@ -246,6 +269,14 @@ export const ReviewPage = Html.component({
       (category) => !category.archived
     );
 
+    const profileKind = hmrcProfileKindOf(
+      AsyncResult.isSuccess(h.queries.setup)
+        ? h.queries.setup.value.profiles.find(
+            (profile) => profile.id === h.props.profileId
+          )
+        : undefined
+    );
+
     return h.section
       .attr("aria-label", "Inbox")
       .class(sx(styles.section, pecuniaUiStyles.stack))
@@ -333,7 +364,13 @@ export const ReviewPage = Html.component({
                             ),
                             h.tbody.children(
                               value.inbox.map((item) =>
-                                inboxRow(h, item, categories, model)
+                                inboxRow(
+                                  h,
+                                  item,
+                                  categories,
+                                  model,
+                                  profileKind
+                                )
                               )
                             )
                           )
