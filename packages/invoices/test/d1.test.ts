@@ -26,11 +26,7 @@ import {
 } from "../src/capabilities.js";
 import { d1InvoiceStoreLayer } from "../src/d1.js";
 import { demoPerson, demoProfileId } from "../src/demo.js";
-import type {
-  DateOnly,
-  InvoiceStatusRow,
-  ProfileId,
-} from "../src/model.js";
+import type { DateOnly, InvoiceStatusRow, ProfileId } from "../src/model.js";
 import {
   ArchiveOutcomeSchema,
   DateOnlySchema,
