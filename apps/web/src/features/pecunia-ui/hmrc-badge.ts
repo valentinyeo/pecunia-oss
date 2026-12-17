@@ -26,7 +26,7 @@ export interface HmrcVerdict {
 
 export interface HmrcVerdictInput {
   readonly categoryName: string | null;
-  readonly direction?: "in" | "neutral" | "out";
+  readonly direction?: "in" | "neutral" | "out" | undefined;
   readonly overridden?: boolean;
   readonly profileKind: HmrcProfileKind | null;
   readonly spendingType: "business" | "mixed" | "personal" | null;
@@ -165,7 +165,7 @@ export const categoryOptionLabelOf = (
 export interface HmrcReferenceInput {
   readonly categoriesById: ReadonlyMap<string, CategoryItem>;
   readonly category: CategoryReference;
-  readonly direction?: "in" | "neutral" | "out";
+  readonly direction?: "in" | "neutral" | "out" | undefined;
   readonly profileKind: HmrcProfileKind | null;
 }
 
@@ -196,7 +196,7 @@ export const hmrcVerdictOfReference = ({
 
 export interface HmrcQueryInput<SetupError, StudioError> {
   readonly category: CategoryReference;
-  readonly direction?: "in" | "neutral" | "out";
+  readonly direction?: "in" | "neutral" | "out" | undefined;
   readonly profileId: string;
   readonly setup: AsyncResult.AsyncResult<
     { readonly profiles: readonly (HmrcProfile & { readonly id: string })[] },

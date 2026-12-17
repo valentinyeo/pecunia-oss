@@ -518,8 +518,10 @@ const requireBulkCategoriesInProfile = (
     );
 
     if (foreign) {
-      yield* missing("CategoryNotFound");
+      return yield* missing("CategoryNotFound");
     }
+
+    return yield* Effect.void;
   });
 
 const clearNonInvoiceable = (
