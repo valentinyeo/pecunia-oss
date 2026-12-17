@@ -467,28 +467,39 @@ export const RulesPage = Html.component({
       (category) => !category.archived
     );
 
+    const setup = AsyncResult.isSuccess(h.queries.setup)
+      ? h.queries.setup.value
+      : null;
+
     const profileKind = hmrcProfileKindOf(
-      AsyncResult.isSuccess(h.queries.setup)
-        ? h.queries.setup.value.profiles.find(
-            (profile) => profile.id === h.props.profileId
-          )
-        : undefined
+      setup?.profiles.find((profile) => profile.id === h.props.profileId)
     );
 
     const allCategories = studio?.categories ?? [];
+    const sortedRules = (studio?.rules ?? []).toSorted(byPriority);
 
-    const rows: readonly RuleRowData[] = (studio?.rules ?? [])
-      .toSorted(byPriority)
-      .map((rule) => ({
-        rule,
-        verdict: hmrcVerdictOfRule(rule, allCategories, profileKind),
-      }));
+    const rows: readonly RuleRowData[] = sortedRules.map((rule) => ({
+      rule,
+      verdict: hmrcVerdictOfRule(rule, allCategories, profileKind),
+    }));
 
     const visibleRows = rows.filter(
       (row) =>
         model.hmrcFilter === "all" ||
         hmrcFilterOfBucket(row.verdict.bucket) === model.hmrcFilter
     );
+
+    const filterBar =
+      studio === null ? null : renderHmrcFilterBar(h, rows, model.hmrcFilter);
+
+    const categoryOptions = liveCategories.map((category) => {
+      const label = categoryOptionLabelOf(category, profileKind);
+
+      return h.option
+        .key(category.id)
+        .attr("value", category.id)
+        .children(label);
+    });
 
     return h.section
       .attr("aria-label", "Rules")
@@ -612,14 +623,7 @@ export const RulesPage = Html.component({
                             h.option
                               .attr("value", "")
                               .children("Choose a category"),
-                            ...liveCategories.map((category) =>
-                              h.option
-                                .key(category.id)
-                                .attr("value", category.id)
-                                .children(
-                                  categoryOptionLabelOf(category, profileKind)
-                                )
-                            )
+                            ...categoryOptions
                           )
                       )
                     : null,
@@ -644,7 +648,7 @@ export const RulesPage = Html.component({
                   .children("Save")
               )
           : null,
-        studio === null ? null : renderHmrcFilterBar(h, rows, model.hmrcFilter),
+        filterBar,
         AsyncResult.match(h.queries.studio, {
           onFailure: ({ cause }) =>
             h.p
@@ -653,8 +657,21 @@ export const RulesPage = Html.component({
               .children(`Could not load rules: ${String(cause)}`),
           onInitial: () =>
             h.p.class(sx(pecuniaUiStyles.muted)).children("Loading rules…"),
-          onSuccess: ({ value }) =>
-            h.div
+          onSuccess: ({ value }) => {
+            const emptyLabel =
+              rows.length === 0 ? "No rules yet" : "No matching rules";
+
+            const bodyRows =
+              visibleRows.length === 0
+                ? h.tr.children(
+                    h.td
+                      .attr("colspan", "7")
+                      .class(sx(pecuniaUiStyles.tableCell))
+                      .children(emptyLabel)
+                  )
+                : visibleRows.map((row) => ruleRow(h, row, value.categories));
+
+            return h.div
               .class(sx(pecuniaUiStyles.tableCard))
               .children(
                 h.div
@@ -693,25 +710,11 @@ export const RulesPage = Html.component({
                               .children("Actions")
                           )
                         ),
-                        h.tbody.children(
-                          visibleRows.length === 0
-                            ? h.tr.children(
-                                h.td
-                                  .attr("colspan", "7")
-                                  .class(sx(pecuniaUiStyles.tableCell))
-                                  .children(
-                                    rows.length === 0
-                                      ? "No rules yet"
-                                      : "No rules match this filter"
-                                  )
-                              )
-                            : visibleRows.map((row) =>
-                                ruleRow(h, row, value.categories)
-                              )
-                        )
+                        h.tbody.children(bodyRows)
                       )
                   )
-              ),
+              );
+          },
         })
       );
   },

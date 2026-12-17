@@ -113,19 +113,28 @@ interface HmrcSplitInput {
   readonly report: SpendingReport;
 }
 
+const categoryMapOf = (
+  categories: readonly CategoryItem[]
+): ReadonlyMap<string, CategoryItem> =>
+  new Map(categories.map((item) => [item.id, item] as const));
+
 const hmrcSplitStrip = <Msg>(h: Html.H<Msg>, { report }: HmrcSplitInput) => {
   const { currency } = report.totals;
   const businessMinor = splitMinorOf(report, "business");
   const mixedMinor = splitMinorOf(report, "mixed");
   const personalMinor = splitMinorOf(report, "personal");
 
-  const chip = (label: string, minor: number) =>
-    h.li.key(label).class(sx(pecuniaUiStyles.chip)).children(
-      h.span.class(sx(pecuniaUiStyles.chipLabel)).children(label),
-      h.span
-        .class(sx(styles.accountValue))
-        .children(formatMinor(minor, currency))
-    );
+  const chip = (label: string, minor: number) => {
+    const top = h.span.class(sx(pecuniaUiStyles.chipLabel)).children(label);
+
+    const value = h.span
+      .class(sx(styles.accountValue))
+      .children(formatMinor(minor, currency));
+
+    const item = h.li.key(label).class(sx(pecuniaUiStyles.chip));
+
+    return item.children(top, value);
+  };
 
   const chips = [
     chip("HMRC Allowable (Business)", businessMinor),
@@ -133,17 +142,23 @@ const hmrcSplitStrip = <Msg>(h: Html.H<Msg>, { report }: HmrcSplitInput) => {
     mixedMinor > 0 ? chip("HMRC Partial (Mixed)", mixedMinor) : null,
   ];
 
-  return h.div
+  const heading = h.h3
+    .class(sx(styles.sectionTitle))
+    .children("HMRC relevance split");
+
+  const list = h.ul.class(sx(pecuniaUiStyles.chipStrip)).children(chips);
+  const href = nonBusinessHrefOf(readSearchParams().get("profile"));
+
+  const link = h.a
+    .attr("href", href)
+    .class(sx(pecuniaUiStyles.headLink, styles.focus))
+    .children("Review non-business →");
+
+  const box = h.div
     .attr("aria-label", "HMRC relevance split")
-    .class(sx(pecuniaUiStyles.subsection))
-    .children(
-      h.h3.class(sx(styles.sectionTitle)).children("HMRC relevance split"),
-      h.ul.class(sx(pecuniaUiStyles.chipStrip)).children(chips),
-      h.a
-        .attr("href", nonBusinessHrefOf(readSearchParams().get("profile")))
-        .class(sx(pecuniaUiStyles.headLink, styles.focus))
-        .children("Review non-business →")
-    );
+    .class(sx(pecuniaUiStyles.subsection));
+
+  return box.children(heading, list, link);
 };
 
 export const DashboardMessage = UiSchema.TaggedEnum({
@@ -345,29 +360,30 @@ export const DashboardPage = Html.component({
           onSuccess: ({ value: data }) => {
             const activeProfileId = model.scope ?? h.props.profileId;
 
-            const profileKind = hmrcProfileKindOf(
-              AsyncResult.isSuccess(h.queries.setup)
-                ? h.queries.setup.value.profiles.find(
-                    (profile) => profile.id === activeProfileId
-                  )
-                : undefined
+            const setup = AsyncResult.isSuccess(h.queries.setup)
+              ? h.queries.setup.value
+              : null;
+
+            const activeProfile = setup?.profiles.find(
+              (profile) => profile.id === activeProfileId
             );
+
+            const profileKind = hmrcProfileKindOf(activeProfile);
 
             const studioCategories: readonly CategoryItem[] =
               AsyncResult.isSuccess(h.queries.studio)
                 ? h.queries.studio.value.categories
                 : [];
 
-            const categoriesById = new Map(
-              studioCategories.map(
-                (category) => [category.id, category] as const
-              )
-            );
+            const categoriesById = categoryMapOf(studioCategories);
+
+            const spendingReport = AsyncResult.isSuccess(h.queries.spending)
+              ? h.queries.spending.value
+              : null;
 
             const splitStrip =
-              profileKind !== "personal" &&
-              AsyncResult.isSuccess(h.queries.spending)
-                ? hmrcSplitStrip(h, { report: h.queries.spending.value })
+              profileKind !== "personal" && spendingReport !== null
+                ? hmrcSplitStrip(h, { report: spendingReport })
                 : null;
 
             const balanceTone = signTone(data.balance.totalMinor);
@@ -531,6 +547,21 @@ export const DashboardPage = Html.component({
                     : payment.reference
                 );
 
+              const hmrcBadge = renderHmrcBadge(
+                h,
+                hmrcVerdictOfReference({
+                  categoriesById,
+                  category: payment.category,
+                  direction: payment.direction,
+                  profileKind,
+                })
+              );
+
+              const txBadge = TxIdBadge(h, {
+                key: `txid:dash:${payment.id}`,
+                props: { transactionId: payment.id },
+              });
+
               return h.li
                 .key(payment.id)
                 .class(sx(styles.accountRow))
@@ -549,19 +580,8 @@ export const DashboardPage = Html.component({
                         .children(
                           `${formatDay(payment.occurredAt.slice(0, 10))} · ${categoryLabelOf(payment.category)}`
                         ),
-                      renderHmrcBadge(
-                        h,
-                        hmrcVerdictOfReference({
-                          categoriesById,
-                          category: payment.category,
-                          direction: payment.direction,
-                          profileKind,
-                        })
-                      ),
-                      TxIdBadge(h, {
-                        key: `txid:dash:${payment.id}`,
-                        props: { transactionId: payment.id },
-                      })
+                      hmrcBadge,
+                      txBadge
                     ),
                   h.span
                     .class(sx(styles.accountValue))
@@ -626,6 +646,15 @@ export const DashboardPage = Html.component({
                               const label = categoryLabelOf(row.category);
                               const href = categoryReferenceHref(row.category);
 
+                              const badge = renderHmrcBadge(
+                                h,
+                                hmrcVerdictOfReference({
+                                  categoriesById,
+                                  category: row.category,
+                                  profileKind,
+                                })
+                              );
+
                               return h.li
                                 .key(label)
                                 .class(sx(styles.barRow))
@@ -644,14 +673,7 @@ export const DashboardPage = Html.component({
                                               )
                                             )
                                             .children(label),
-                                      renderHmrcBadge(
-                                        h,
-                                        hmrcVerdictOfReference({
-                                          categoriesById,
-                                          category: row.category,
-                                          profileKind,
-                                        })
-                                      )
+                                      badge
                                     ),
                                   horizontalShareBar(
                                     h,
