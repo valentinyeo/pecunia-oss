@@ -88,6 +88,24 @@ import type {
   UpsertSubscriptionRequest,
   UpsertSubscriptionResult,
 } from "./live-research.js";
+import {
+  allocateTaxPayment,
+  AllocateTaxPaymentRequestSchema,
+  createManualTaxObligation,
+  CreateManualTaxObligationRequestSchema,
+  deleteManualTaxObligation,
+  deleteTaxAllocation,
+  readTaxOverview,
+} from "./live-tax.js";
+import type {
+  AllocateTaxPaymentRequest,
+  CreateManualTaxObligationRequest,
+  TaxAllocationDeleted,
+  TaxObligationCreated,
+  TaxObligationDeleted,
+  TaxOverview,
+  TaxPaymentAllocated,
+} from "./live-tax.js";
 import { readRpcTags } from "./rpc-read-tags.js";
 
 interface FetcherLike {
@@ -708,6 +726,11 @@ type LiveJsonBody =
   | ResolveResearchResult
   | SanitizedWiseSyncSummary
   | SpendingOverrideResult
+  | TaxAllocationDeleted
+  | TaxObligationCreated
+  | TaxObligationDeleted
+  | TaxOverview
+  | TaxPaymentAllocated
   | UpsertSubscriptionResult;
 
 const AutoMatchRequestSchema = Schema.Struct({
@@ -2059,6 +2082,14 @@ const decodeNeedsHuman = Schema.decodeEffect(
   Schema.fromJsonString(NeedsHumanRequestSchema)
 );
 
+const decodeCreateTaxObligation = Schema.decodeEffect(
+  Schema.fromJsonString(CreateManualTaxObligationRequestSchema)
+);
+
+const decodeAllocateTaxPayment = Schema.decodeEffect(
+  Schema.fromJsonString(AllocateTaxPaymentRequestSchema)
+);
+
 const decodeSpendingOverride = Schema.decodeEffect(
   Schema.fromJsonString(SpendingOverrideRequestSchema)
 );
@@ -2154,6 +2185,10 @@ const touchedSubscriptionProfiles = (
   input: UpsertSubscriptionRequest
 ): ResearchWork<readonly string[]> => Effect.succeed([input.profileId]);
 
+const touchedTaxProfiles = (
+  input: AllocateTaxPaymentRequest | CreateManualTaxObligationRequest
+): ResearchWork<readonly string[]> => Effect.succeed([input.profileId]);
+
 const researchPostResponse = <Input, DecodeError, Body extends LiveJsonBody>(
   request: Request,
   bindings: LiveBindings,
@@ -2229,6 +2264,86 @@ const pendingResearchResponse = (
       listPendingResearch(pendingQueryOf(scope.success, limit.value, profileId))
     );
   });
+
+const taxProfileScopedResponse = <Body extends LiveJsonBody>(
+  request: Request,
+  bindings: LiveBindings,
+  profileId: string,
+  access: "read" | "write",
+  work: ResearchWork<Body>
+): Effect.Effect<Response> =>
+  Effect.gen(function* handleTaxProfileRequest() {
+    const scope = yield* restCallerScopeOf(request, bindings).pipe(
+      Effect.result
+    );
+
+    if (Result.isFailure(scope)) {
+      return scope.failure;
+    }
+
+    if (profileId.length === 0) {
+      return jsonResponse({ error: "InvalidRequest" }, 400);
+    }
+
+    const allowed =
+      access === "read"
+        ? canReadProfile(scope.success, profileId)
+        : canWriteProfile(scope.success, profileId);
+
+    if (!allowed) {
+      return forbiddenResponse();
+    }
+
+    return yield* researchResponse(bindings, work);
+  });
+
+const taxDeletePathPattern =
+  /^\/app\/tax\/(obligations|allocations)\/([^/]+)$/u;
+
+const routeTaxDelete = (
+  url: URL,
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> | null => {
+  const match = taxDeletePathPattern.exec(url.pathname);
+  const target = match?.[1];
+  const id = match?.[2];
+
+  if (target === undefined || id === undefined) {
+    return null;
+  }
+
+  const profileId = url.searchParams.get("profileId") ?? "";
+
+  return taxProfileScopedResponse(
+    request,
+    bindings,
+    profileId,
+    "write",
+    target === "obligations"
+      ? deleteManualTaxObligation(profileId, id)
+      : deleteTaxAllocation(profileId, id)
+  ).pipe(Effect.ensuring(clearReadRpcCache));
+};
+
+const scheduledFreeAgentSync = (
+  bindings: LiveBindings,
+  secrets: OAuthSecrets
+) =>
+  runFreeAgentSync(bindings, secrets).pipe(
+    Effect.matchEffect({
+      onFailure: (failure) =>
+        Effect.logWarning("Scheduled FreeAgent sync failed", failure._tag),
+      onSuccess: (summary) =>
+        Effect.logInfo(
+          "Scheduled FreeAgent sync finished",
+          summary.inserted + summary.updated + summary.removed
+        ),
+    }),
+    Effect.exit,
+    Effect.asVoid,
+    Effect.ensuring(clearReadRpcCache)
+  );
 
 const scheduledWiseSync = (bindings: LiveBindings, wiseToken: string) =>
   runWiseSync(bindings, wiseToken).pipe(
@@ -2335,6 +2450,12 @@ const scheduledBankWork = (bindings: LiveBindings): Effect.Effect<void> =>
       yield* scheduledWiseSync(bindings, wiseToken);
     }
 
+    const freeAgentSecrets = freeAgentSecretsOf(bindings);
+
+    if (freeAgentSecrets !== undefined) {
+      yield* scheduledFreeAgentSync(bindings, freeAgentSecrets);
+    }
+
     const openRouterConfig = openRouterConfigOf(bindings);
 
     if (openRouterConfig !== undefined) {
@@ -2433,6 +2554,26 @@ const routePostResearch = (
     );
   }
 
+  if (pathname === "/app/tax/obligations") {
+    return researchPostResponse(
+      request,
+      bindings,
+      decodeCreateTaxObligation,
+      touchedTaxProfiles,
+      createManualTaxObligation
+    );
+  }
+
+  if (pathname === "/app/tax/allocations") {
+    return researchPostResponse(
+      request,
+      bindings,
+      decodeAllocateTaxPayment,
+      touchedTaxProfiles,
+      allocateTaxPayment
+    );
+  }
+
   if (pathname === "/app/transactions/hmrc-classify") {
     return researchPostResponse(
       request,
@@ -2504,6 +2645,28 @@ export default {
       return await Effect.runPromise(
         pendingResearchResponse(request, bindings, url)
       );
+    }
+
+    if (url.pathname === "/app/tax/overview" && request.method === "GET") {
+      const profileId = url.searchParams.get("profileId") ?? "";
+
+      return await Effect.runPromise(
+        taxProfileScopedResponse(
+          request,
+          bindings,
+          profileId,
+          "read",
+          readTaxOverview(profileId)
+        )
+      );
+    }
+
+    if (request.method === "DELETE") {
+      const deleteEffect = routeTaxDelete(url, request, bindings);
+
+      if (deleteEffect !== null) {
+        return await Effect.runPromise(deleteEffect);
+      }
     }
 
     const invoiceFileId = invoiceFileIdFrom(url.pathname);

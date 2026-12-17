@@ -137,6 +137,11 @@ jobs:
             npx wrangler@4 d1 execute pecunia-demo --remote --yes --file packages/database/migrations/d1/20261217002000_transactions_value_date_index/migration.sql
           fi
 
+          if [ "$(d1_rows "SELECT name FROM sqlite_master WHERE type='table' AND name='tax_obligation_payments'")" = "[]" ]; then
+            echo "Applying tax obligation payments migration to pecunia-demo"
+            npx wrangler@4 d1 execute pecunia-demo --remote --yes --file packages/database/migrations/d1/20261217201000_tax_obligation_payments/migration.sql
+          fi
+
           profile_count="$(d1_rows "SELECT COUNT(*) AS count FROM profiles" | node -e '
             const rows = JSON.parse(require("fs").readFileSync(0, "utf8"));
             process.stdout.write(String(rows[0]?.count ?? 0));

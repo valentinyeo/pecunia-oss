@@ -27,6 +27,14 @@ import {
   writeNeedsHuman,
 } from "../src/live-research.js";
 import type { UpsertSubscriptionRequest } from "../src/live-research.js";
+import {
+  allocateTaxPayment,
+  createManualTaxObligation,
+  deleteManualTaxObligation,
+  deleteTaxAllocation,
+  readTaxOverview,
+} from "../src/live-tax.js";
+import type { TaxOverview } from "../src/live-tax.js";
 import liveWorker from "../src/live-worker.js";
 
 const emptyStatement: D1PreparedLike = {
@@ -166,6 +174,211 @@ const withDemoBankLines = <A, E>(
     effect,
     d1BankLineStoreLayer.pipe(Layer.provideMerge(openDemoSqliteLayer()))
   );
+
+const taxProfileId = "0192f0c1-0001-702d-8484-48490b729601";
+
+const taxBankAccountId = "0192f0c1-0006-7b7b-8ffd-ffde623dd8df";
+
+const seededVatObligationId = "0192f0c1-003a-78a8-88e1-8e1f6757d342";
+
+const insertHmrcPayment = (id: string, minor: number) =>
+  Effect.gen(function* insertHmrcTransaction() {
+    const sql = yield* SqliteClient;
+
+    yield* sql.execute(
+      `INSERT INTO transactions (
+        id, profile_id, provider_account_id, external_id, status, direction,
+        occurred_at, value_date, source_minor, source_currency,
+        base_minor, base_currency, rate, rate_as_of, raw_merchant,
+        raw_reference, raw_description, note, categorization, classification,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, 'posted', 'out', 1, '2025-12-01', ?, 'EUR', ?, 'EUR', NULL, NULL, 'HMRC Shipley', '', 'HMRC payment', '', 'none', 'none', 1, 1)`,
+      [id, taxProfileId, taxBankAccountId, `ext-${id}`, minor, minor]
+    );
+  });
+
+const newManualObligation = createManualTaxObligation({
+  amountCurrency: "EUR",
+  amountMinor: 1_000_000,
+  dueOn: "2027-01-31",
+  kind: "SelfAssessment",
+  label: "Test self assessment balance",
+  periodEndsOn: "2026-04-05",
+  profileId: taxProfileId,
+});
+
+const obligationOf = (overview: TaxOverview, id: string) =>
+  overview.obligations.find((row) => row.id === id);
+
+const hmrcPaymentOf = (overview: TaxOverview, id: string) =>
+  overview.hmrcPayments.find((row) => row.id === id);
+
+describe("live Worker tax tracking", () => {
+  it.effect("keeps a new manual obligation fully owed until paid", () =>
+    withDemoBook(
+      Effect.gen(function* createManual() {
+        const created = yield* newManualObligation;
+
+        const overview = yield* readTaxOverview(taxProfileId);
+
+        const obligation = obligationOf(overview, created.id);
+
+        expect(obligation).toMatchObject({
+          booksStatus: "manual",
+          effectiveStatus: "estimated",
+          grossMinor: 1_000_000,
+          paidMinor: 0,
+          remainingMinor: 1_000_000,
+        });
+      })
+    )
+  );
+
+  it.effect(
+    "tracks partial HMRC payments until the obligation is fully paid and restores the balance when an allocation is removed",
+    () =>
+      withDemoBook(
+        Effect.gen(function* allocatePartialPayments() {
+          const firstPayment = "0192f0c1-0fff-7000-8000-000000000001";
+          const secondPayment = "0192f0c1-0fff-7000-8000-000000000002";
+
+          yield* insertHmrcPayment(firstPayment, 300_000);
+          yield* insertHmrcPayment(secondPayment, 900_000);
+
+          const { id: obligationId } = yield* newManualObligation;
+
+          const first = yield* allocateTaxPayment({
+            allocatedMinor: 200_000,
+            obligationId,
+            profileId: taxProfileId,
+            transactionId: firstPayment,
+          });
+
+          const partial = yield* readTaxOverview(taxProfileId);
+
+          expect(obligationOf(partial, obligationId)).toMatchObject({
+            effectiveStatus: "partial",
+            paidMinor: 200_000,
+            remainingMinor: 800_000,
+          });
+          expect(hmrcPaymentOf(partial, firstPayment)).toMatchObject({
+            allocatedMinor: 200_000,
+            unallocatedMinor: 100_000,
+          });
+
+          const tooMuch = yield* Effect.flip(
+            allocateTaxPayment({
+              allocatedMinor: 300_001,
+              obligationId,
+              profileId: taxProfileId,
+              transactionId: firstPayment,
+            })
+          );
+
+          expect(tooMuch).toMatchObject({
+            error: "ExceedsPaymentAmount",
+            status: 400,
+          });
+
+          yield* allocateTaxPayment({
+            allocatedMinor: 800_000,
+            obligationId,
+            profileId: taxProfileId,
+            transactionId: secondPayment,
+          });
+
+          const settled = yield* readTaxOverview(taxProfileId);
+
+          expect(obligationOf(settled, obligationId)).toMatchObject({
+            effectiveStatus: "paid",
+            remainingMinor: 0,
+          });
+
+          yield* deleteTaxAllocation(taxProfileId, first.id);
+
+          const restored = yield* readTaxOverview(taxProfileId);
+
+          expect(obligationOf(restored, obligationId)).toMatchObject({
+            effectiveStatus: "partial",
+            paidMinor: 800_000,
+            remainingMinor: 200_000,
+          });
+          expect(hmrcPaymentOf(restored, firstPayment)).toMatchObject({
+            allocatedMinor: 0,
+            unallocatedMinor: 300_000,
+          });
+        })
+      )
+  );
+
+  it.effect(
+    "deletes a manual obligation but refuses one synced from FreeAgent",
+    () =>
+      withDemoBook(
+        Effect.gen(function* deleteObligations() {
+          const { id } = yield* newManualObligation;
+
+          yield* deleteManualTaxObligation(taxProfileId, id);
+
+          const overview = yield* readTaxOverview(taxProfileId);
+
+          expect(obligationOf(overview, id)).toBeUndefined();
+
+          const refused = yield* Effect.flip(
+            deleteManualTaxObligation(taxProfileId, seededVatObligationId)
+          );
+
+          expect(refused).toMatchObject({
+            error: "ObligationNotManual",
+            status: 400,
+          });
+        })
+      )
+  );
+
+  it.effect("refuses an unknown profile", () =>
+    withDemoBook(
+      Effect.gen(function* refuseUnknownProfile() {
+        const failure = yield* Effect.flip(readTaxOverview("no-such-profile"));
+
+        expect(failure).toMatchObject({
+          error: "ProfileNotFound",
+          status: 404,
+        });
+      })
+    )
+  );
+
+  it.effect("rejects unauthenticated tax requests", () =>
+    Effect.gen(function* rejectTaxRoutes() {
+      const requests = [
+        new Request(`${origin}/app/tax/overview?profileId=${taxProfileId}`),
+        new Request(`${origin}/app/tax/obligations`, {
+          body: "{}",
+          method: "POST",
+        }),
+        new Request(`${origin}/app/tax/allocations`, {
+          body: "{}",
+          method: "POST",
+        }),
+        new Request(
+          `${origin}/app/tax/obligations/some-id?profileId=${taxProfileId}`,
+          { method: "DELETE" }
+        ),
+        new Request(
+          `${origin}/app/tax/allocations/some-id?profileId=${taxProfileId}`,
+          { method: "DELETE" }
+        ),
+      ];
+
+      for (const request of requests) {
+        const response = yield* send(request);
+
+        expect(response.status).toBe(401);
+      }
+    })
+  );
+});
 
 describe("live Worker", () => {
   it.effect("sends the root to the private workspace at /app", () =>

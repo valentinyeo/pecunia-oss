@@ -93,6 +93,7 @@ const AccountBalanceRowSchema = Schema.Struct({
 });
 
 const ObligationRowSchema = Schema.Struct({
+  allocated_minor: Schema.Int,
   amount_currency: Schema.String,
   amount_minor: Schema.Int,
   books_status: Schema.String,
@@ -484,6 +485,11 @@ const obligationStatusWireOf = (row: ObligationRow) => {
   };
 };
 
+const remainingMinorOf = (row: ObligationRow): number =>
+  row.status === "estimated"
+    ? Math.max(0, row.amount_minor - row.allocated_minor)
+    : row.amount_minor;
+
 export interface D1ReportSourceOptions {
   readonly today?: DateOnly;
 }
@@ -756,6 +762,13 @@ export const d1ReportSourceLayer = (
                o.label,
                o.amount_minor,
                o.amount_currency,
+               COALESCE((
+                 SELECT SUM(p.allocated_minor)
+                 FROM tax_obligation_payments p
+                 WHERE p.obligation_id = o.id
+                   AND p.profile_id = o.profile_id
+                   AND p.allocated_currency = o.amount_currency
+               ), 0) AS allocated_minor,
                o.status,
                o.settled_transaction_id,
                o.books_status,
@@ -779,7 +792,7 @@ export const d1ReportSourceLayer = (
                   codecs.taxObligation.decode({
                     amount: {
                       currency: row.amount_currency,
-                      minor: row.amount_minor,
+                      minor: remainingMinorOf(row),
                     },
                     dueOn: row.due_on,
                     id: row.id,

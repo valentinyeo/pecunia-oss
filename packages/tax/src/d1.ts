@@ -80,6 +80,8 @@ interface Tally {
 
 const settledStatus = "paid";
 
+const manualBooksStatus = "manual";
+
 const causeText = (error: SqliteClientError): string =>
   error.cause instanceof Error ? error.cause.message : "unknown error";
 
@@ -285,6 +287,7 @@ const writeDeclaration = (
     if (stored !== undefined) {
       if (
         stored.status === settledStatus ||
+        stored.books_status === manualBooksStatus ||
         sameColumns(stored, declaration, columns)
       ) {
         tally.unchanged += 1;
@@ -389,6 +392,7 @@ export const syncFreeAgentToD1 = (
       if (
         snapshot.reportedKinds.includes(row.kind) &&
         row.status !== settledStatus &&
+        row.books_status !== manualBooksStatus &&
         !incoming.has(key)
       ) {
         yield* execute("DELETE FROM tax_obligations WHERE id = ?", [row.id]);

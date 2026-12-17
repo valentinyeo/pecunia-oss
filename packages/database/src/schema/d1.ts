@@ -1343,6 +1343,7 @@ export const TaxObligations = sqliteTable(
       table.label
     ),
     index("tax_obligations_profile_due_idx").on(table.profileId, table.dueOn),
+    uniqueIndex("tax_obligations_profile_id_idx").on(table.profileId, table.id),
     uniqueIndex("tax_obligations_settled_idx")
       .on(table.settledTransactionId)
       .where(sql`${table.settledTransactionId} IS NOT NULL`),
@@ -1376,6 +1377,51 @@ export const TaxObligations = sqliteTable(
     check(
       "tax_obligations_write_off_check",
       sql`(${table.status} = 'written_off' AND ${table.writeOffReason} IS NOT NULL AND ${trimmedTextCheck(table.writeOffReason)} AND ${table.settledTransactionId} IS NULL) OR (${table.status} <> 'written_off' AND ${table.writeOffReason} IS NULL)`
+    ),
+  ]
+);
+
+export const TaxObligationPayments = sqliteTable(
+  "tax_obligation_payments",
+  {
+    allocatedCurrency: text("allocated_currency").notNull(),
+    allocatedMinor: integer("allocated_minor").notNull(),
+    createdAt: integer("created_at").notNull(),
+    id: text("id").notNull(),
+    note: text("note").notNull().default(""),
+    obligationId: text("obligation_id").notNull(),
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => Profiles.id),
+    transactionId: text("transaction_id").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.id] }),
+    uniqueIndex("tax_obligation_payments_obligation_tx_idx").on(
+      table.obligationId,
+      table.transactionId
+    ),
+    index("tax_obligation_payments_profile_tx_idx").on(
+      table.profileId,
+      table.transactionId
+    ),
+    foreignKey({
+      columns: [table.profileId, table.obligationId],
+      foreignColumns: [TaxObligations.profileId, TaxObligations.id],
+      name: "fk_tax_obligation_payments_obligation_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.profileId, table.transactionId],
+      foreignColumns: [Transactions.profileId, Transactions.id],
+      name: "fk_tax_obligation_payments_transaction_fk",
+    }).onDelete("cascade"),
+    ...currencyCodeChecks("tax_obligation_payments", [
+      table.allocatedCurrency,
+    ]),
+    ...integerChecks("tax_obligation_payments", [table.createdAt]),
+    check(
+      "tax_obligation_payments_minor_check",
+      sql`typeof(${table.allocatedMinor}) = 'integer' AND ${table.allocatedMinor} > 0 AND ${table.allocatedMinor} <= 9007199254740991`
     ),
   ]
 );
