@@ -112,7 +112,7 @@ const mealsCategoryId = "0192f0c1-0011-79f9-8c9a-c9af5a7eff0d";
 
 describe("invoice state on D1 bank lines", () => {
   it.effect(
-    "gives every posted business payment the state Invoices shows and leaves income, transfers, excluded lines, tax and pending payments without one",
+    "gives every posted business payment the state Invoices shows and leaves mixed-category (use of home or meals) payments, income, transfers, excluded lines, tax and pending payments without one",
     () =>
       Effect.gen(function* testInvoiceStates() {
         const states = yield* invoiceStatesOfDemoBook;
@@ -127,10 +127,7 @@ describe("invoice state on D1 bank lines", () => {
             document: null,
             status: "missing",
           },
-          "0192f0c1-002a-7549-8811-8111b948c159": {
-            document: null,
-            status: "excepted",
-          },
+          "0192f0c1-002a-7549-8811-8111b948c159": noInvoiceState,
           "0192f0c1-002b-79a6-8b1a-b1ab7e790030": {
             document: null,
             status: "missing",
@@ -140,10 +137,7 @@ describe("invoice state on D1 bank lines", () => {
           "0192f0c1-002e-70b6-8abf-abfcf0a3117a": noInvoiceState,
           "0192f0c1-002f-7574-8f47-f477afee2375": noInvoiceState,
           "0192f0c1-0030-7085-8d2f-d2f021323f32": noInvoiceState,
-          "0192f0c1-0031-7ab6-8c3b-c3bb339364f8": {
-            document: null,
-            status: "missing",
-          },
+          "0192f0c1-0031-7ab6-8c3b-c3bb339364f8": noInvoiceState,
           "0192f0c1-0032-754e-8db8-db8922229d3c": noInvoiceState,
         });
       }).pipe(Effect.provide(demoD1Layer()))

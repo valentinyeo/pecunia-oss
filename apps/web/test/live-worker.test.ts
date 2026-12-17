@@ -16,6 +16,8 @@ import { TestClock } from "effect/testing";
 import { vi } from "vitest";
 
 import {
+  bulkHmrcClassify,
+  BulkHmrcClassifyRequestSchema,
   flagResearch,
   listPendingResearch,
   NeedsHumanRequestSchema,
@@ -145,6 +147,17 @@ const withDemoBook = <A, E>(
     effect,
     Layer.mergeAll(openDemoSqliteLayer(), SecureRandom.layerWebCrypto)
   );
+
+const mealsCategoryId = "0192f0c1-0011-79f9-8c9a-c9af5a7eff0d";
+
+const makeMealsBusiness = Effect.gen(function* markMealsBusiness() {
+  const sql = yield* SqliteClient;
+
+  yield* sql.execute(
+    "UPDATE categories SET spending_type = 'business' WHERE id = ?",
+    [mealsCategoryId]
+  );
+});
 
 const withDemoBankLines = <A, E>(
   effect: Effect.Effect<A, E, BankLineStore | SqliteClient>
@@ -375,6 +388,12 @@ describe("live Worker", () => {
             body: JSON.stringify({
               spendingOverride: "personal",
               transactionId: "demo",
+            }),
+            method: "POST",
+          }),
+          new Request(`${origin}/app/transactions/hmrc-classify`, {
+            body: JSON.stringify({
+              items: [{ spendingOverride: "personal", transactionId: "demo" }],
             }),
             method: "POST",
           }),
@@ -799,6 +818,7 @@ describe("per-payment business or private override", () => {
     () =>
       withDemoBankLines(
         Effect.gen(function* spendingOverrideRoundTrip() {
+          yield* makeMealsBusiness;
           yield* TestClock.setTime(researchNow);
 
           const sql = yield* SqliteClient;
@@ -867,6 +887,177 @@ describe("per-payment business or private override", () => {
           });
         })
       )
+  );
+});
+
+describe("bulk HMRC classification", () => {
+  const counterPaymentId = "0192f0c1-0031-7ab6-8c3b-c3bb339364f8";
+  const mixedCategoryId = "0192f0c1-00a0-7000-8000-000000000001";
+
+  const invoiceStatusOfPayment = Effect.fn("invoiceStatusOfPayment")(
+    function* readInvoiceStatus() {
+      const store = yield* BankLineStore;
+      const lines = yield* store.lines(demoProfileId);
+
+      return (
+        lines.find((line) => line.id === counterPaymentId)?.invoiceStatus ??
+        null
+      );
+    }
+  );
+
+  it.effect(
+    "stores the override and category on every row and clears Needs Human for personal rows",
+    () =>
+      withDemoBankLines(
+        Effect.gen(function* bulkPersonalClearsNeedsHuman() {
+          yield* makeMealsBusiness;
+          yield* TestClock.setTime(researchNow);
+
+          const sql = yield* SqliteClient;
+
+          const flagged = sql.query(
+            "SELECT transaction_id FROM invoice_needs_human WHERE transaction_id = ?",
+            [counterPaymentId],
+            FlaggedPaymentRowSchema
+          );
+
+          expect(yield* invoiceStatusOfPayment()).toBe("missing");
+          expect(yield* flagged).toHaveLength(1);
+
+          expect(
+            yield* bulkHmrcClassify({
+              items: [
+                { spendingOverride: "personal", transactionId: counterPaymentId },
+              ],
+            })
+          ).toEqual({ clearedNeedsHuman: 1, ok: true, updated: 1 });
+
+          expect(yield* flagged).toEqual([]);
+          expect(yield* invoiceStatusOfPayment()).toBeNull();
+          expect(
+            yield* sql.query(
+              "SELECT spending_override, updated_at FROM transactions WHERE id = ?",
+              [counterPaymentId],
+              SpendingOverrideRowSchema
+            )
+          ).toEqual([
+            { spending_override: "personal", updated_at: researchNow },
+          ]);
+        })
+      )
+  );
+
+  it.effect(
+    "treats a mixed category as not needing an invoice, so the row is no longer missing and leaves Needs Human",
+    () =>
+      withDemoBankLines(
+        Effect.gen(function* mixedRowsAreNotChased() {
+          yield* makeMealsBusiness;
+
+          const sql = yield* SqliteClient;
+
+          yield* sql.execute(
+            "INSERT INTO categories (id, profile_id, name, parent_id, color, spending_type, created_at, archived_at) VALUES (?, ?, 'Use of Home', NULL, 'ink', 'mixed', 1735722000000, NULL)",
+            [mixedCategoryId, demoProfileId]
+          );
+
+          expect(yield* invoiceStatusOfPayment()).toBe("missing");
+
+          const result = yield* bulkHmrcClassify({
+            items: [
+              {
+                categoryId: mixedCategoryId,
+                spendingOverride: null,
+                transactionId: counterPaymentId,
+              },
+            ],
+          });
+
+          expect(result).toEqual({
+            clearedNeedsHuman: 1,
+            ok: true,
+            updated: 1,
+          });
+          expect(yield* invoiceStatusOfPayment()).toBeNull();
+        })
+      )
+  );
+
+  it.effect(
+    "rejects an unknown transaction and an unknown or foreign category without writing anything",
+    () =>
+      withDemoBankLines(
+        Effect.gen(function* bulkRejectsUnknownRows() {
+          const sql = yield* SqliteClient;
+
+          const unknown = yield* Effect.flip(
+            bulkHmrcClassify({
+              items: [
+                { spendingOverride: "personal", transactionId: counterPaymentId },
+                { spendingOverride: "personal", transactionId: "no-such-row" },
+              ],
+            })
+          );
+
+          expect(unknown).toMatchObject({
+            error: "TransactionNotFound",
+            status: 404,
+          });
+
+          const foreign = yield* Effect.flip(
+            bulkHmrcClassify({
+              items: [
+                {
+                  categoryId: "no-such-category",
+                  spendingOverride: "business",
+                  transactionId: counterPaymentId,
+                },
+              ],
+            })
+          );
+
+          expect(foreign).toMatchObject({
+            error: "CategoryNotFound",
+            status: 404,
+          });
+          expect(
+            yield* sql.query(
+              "SELECT spending_override, updated_at FROM transactions WHERE id = ?",
+              [counterPaymentId],
+              SpendingOverrideRowSchema
+            )
+          ).toEqual([
+            { spending_override: null, updated_at: expect.any(Number) },
+          ]);
+        })
+      )
+  );
+
+  it.effect("caps a batch at 200 items and refuses an empty batch", () =>
+    Effect.gen(function* bulkSchemaBounds() {
+      const decode = Schema.decodeUnknownEffect(BulkHmrcClassifyRequestSchema);
+
+      const item = { spendingOverride: "personal", transactionId: "txn" };
+
+      expect(Result.isFailure(yield* Effect.result(decode({ items: [] })))).toBe(
+        true
+      );
+      expect(
+        Result.isFailure(
+          yield* Effect.result(
+            decode({ items: Array.from({ length: 201 }, () => item) })
+          )
+        )
+      ).toBe(true);
+      expect(
+        Result.isSuccess(
+          yield* Effect.result(
+            decode({ items: Array.from({ length: 200 }, () => item) })
+          )
+        )
+      ).toBe(true);
+    })
   );
 });
 
@@ -1177,6 +1368,17 @@ describe("member scope on the private REST routes", () => {
             })
           ),
           new Request(
+            `${origin}/app/transactions/hmrc-classify`,
+            authorized(token, {
+              body: JSON.stringify({
+                items: [
+                  { spendingOverride: "personal", transactionId: "txn-demo-1" },
+                ],
+              }),
+              method: "POST",
+            })
+          ),
+          new Request(
             `${origin}/app/sync/wise`,
             authorized(token, { method: "POST" })
           ),
@@ -1243,6 +1445,17 @@ describe("member scope on the private REST routes", () => {
               body: JSON.stringify({
                 spendingOverride: "personal",
                 transactionId: "txn-demo-1",
+              }),
+              method: "POST",
+            })
+          ),
+          new Request(
+            `${origin}/app/transactions/hmrc-classify`,
+            authorized(token, {
+              body: JSON.stringify({
+                items: [
+                  { spendingOverride: "personal", transactionId: "txn-demo-1" },
+                ],
               }),
               method: "POST",
             })

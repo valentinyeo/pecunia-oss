@@ -1,4 +1,5 @@
 import { normalizeName } from "@pecunia/bank-lines";
+import { effectiveSpendingTypeSql } from "@pecunia/database/invoiceability";
 import { SqliteClient } from "@pecunia/database/sqlite-client";
 import { NeedsHumanBlockerKindSchema } from "@pecunia/invoices";
 import { Clock, Data, DateTime, Effect, Option, Schema } from "effect";
@@ -58,6 +59,23 @@ export const SpendingOverrideRequestSchema = Schema.Struct({
 });
 
 export type SpendingOverrideRequest = typeof SpendingOverrideRequestSchema.Type;
+
+const MAX_BULK_HMRC_ITEMS = 200;
+
+export const BulkHmrcClassifyRequestSchema = Schema.Struct({
+  items: Schema.NonEmptyArray(
+    Schema.Struct({
+      categoryId: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
+      spendingOverride: Schema.NullOr(
+        Schema.Literals(["business", "personal"])
+      ),
+      transactionId: Schema.NonEmptyString,
+    })
+  ).check(Schema.isMaxLength(MAX_BULK_HMRC_ITEMS)),
+});
+
+export type BulkHmrcClassifyRequest =
+  typeof BulkHmrcClassifyRequestSchema.Type;
 
 export const ResolveResearchRequestSchema = Schema.Struct({
   merchantUrl: Schema.optional(HttpUrlSchema),
@@ -130,6 +148,12 @@ export interface SpendingOverrideResult {
   readonly ok: true;
   readonly spendingOverride: SpendingOverrideRequest["spendingOverride"];
   readonly transactionId: string;
+}
+
+export interface BulkHmrcClassifyResult {
+  readonly clearedNeedsHuman: number;
+  readonly ok: true;
+  readonly updated: number;
 }
 
 export interface PendingResearchItem {
@@ -422,6 +446,163 @@ export const setSpendingOverride = (
       spendingOverride: request.spendingOverride,
       transactionId: request.transactionId,
     } satisfies SpendingOverrideResult;
+  });
+
+const NON_INVOICEABLE_SPENDING_TYPES = new Set(["mixed", "personal"]);
+
+const EffectiveSpendingRowSchema = Schema.Struct({
+  id: Schema.String,
+  spending_type: Schema.String,
+});
+
+const CategoryOwnerRowSchema = Schema.Struct({
+  id: Schema.String,
+  profile_id: Schema.String,
+});
+
+const bulkUpdateStatementOf = (
+  item: BulkHmrcClassifyRequest["items"][number],
+  now: number
+) =>
+  item.categoryId === undefined
+    ? {
+        params: [item.spendingOverride, now, item.transactionId],
+        sql: "UPDATE transactions SET spending_override = ?, updated_at = ? WHERE id = ?",
+      }
+    : {
+        params: [
+          item.spendingOverride,
+          item.categoryId,
+          now,
+          item.transactionId,
+        ],
+        sql: "UPDATE transactions SET spending_override = ?, category_id = ?, updated_at = ? WHERE id = ?",
+      };
+
+const requireBulkCategoriesInProfile = (
+  request: BulkHmrcClassifyRequest,
+  profileOf: ReadonlyMap<string, string>
+): Effect.Effect<void, ResearchFailure, SqliteClient> =>
+  Effect.gen(function* checkBulkCategories() {
+    const sql = yield* SqliteClient;
+
+    const categoryIds = [
+      ...new Set(
+        request.items.flatMap((item) =>
+          item.categoryId === undefined || item.categoryId === null
+            ? []
+            : [item.categoryId]
+        )
+      ),
+    ];
+
+    const pages = yield* Effect.forEach(chunksOf(categoryIds), (chunk) =>
+      sql
+        .query(
+          `SELECT id, profile_id FROM categories WHERE id IN (${placeholdersOf(chunk.length)})`,
+          chunk,
+          CategoryOwnerRowSchema
+        )
+        .pipe(Effect.mapError(storeUnavailable))
+    );
+
+    const categoryProfile = new Map(
+      pages.flat().map((row) => [row.id, row.profile_id] as const)
+    );
+
+    const foreign = request.items.some(
+      (item) =>
+        item.categoryId !== undefined &&
+        item.categoryId !== null &&
+        categoryProfile.get(item.categoryId) !==
+          profileOf.get(item.transactionId)
+    );
+
+    if (foreign) {
+      return yield* missing("CategoryNotFound");
+    }
+  });
+
+const clearNonInvoiceable = (
+  ids: readonly string[]
+): Effect.Effect<number, ResearchFailure, SqliteClient> =>
+  Effect.gen(function* clearNonInvoiceableFlags() {
+    const sql = yield* SqliteClient;
+
+    const pages = yield* Effect.forEach(chunksOf(ids), (chunk) =>
+      sql
+        .query(
+          `SELECT transactions.id AS id, ${effectiveSpendingTypeSql("transactions")} AS spending_type FROM transactions WHERE transactions.id IN (${placeholdersOf(chunk.length)})`,
+          chunk,
+          EffectiveSpendingRowSchema
+        )
+        .pipe(Effect.mapError(storeUnavailable))
+    );
+
+    const clearIds = pages
+      .flat()
+      .flatMap((row) =>
+        NON_INVOICEABLE_SPENDING_TYPES.has(row.spending_type) ? [row.id] : []
+      );
+
+    if (clearIds.length === 0) {
+      return 0;
+    }
+
+    const results = yield* sql
+      .batch(
+        chunksOf(clearIds).map((chunk) => ({
+          params: chunk,
+          sql: `DELETE FROM invoice_needs_human WHERE transaction_id IN (${placeholdersOf(chunk.length)})`,
+        }))
+      )
+      .pipe(Effect.mapError(storeUnavailable));
+
+    return results.reduce((total, result) => total + result.changes, 0);
+  });
+
+export const bulkHmrcClassify = (
+  request: BulkHmrcClassifyRequest
+): Effect.Effect<BulkHmrcClassifyResult, ResearchFailure, SqliteClient> =>
+  Effect.gen(function* bulkClassifyTransactions() {
+    const sql = yield* SqliteClient;
+    const now = yield* Clock.currentTimeMillis;
+    const ids = [...new Set(request.items.map((item) => item.transactionId))];
+
+    if (ids.length !== request.items.length) {
+      return yield* rejected("InvalidRequest");
+    }
+
+    const pages = yield* Effect.forEach(chunksOf(ids), (chunk) =>
+      sql
+        .query(
+          `SELECT id, profile_id FROM transactions WHERE id IN (${placeholdersOf(chunk.length)})`,
+          chunk,
+          TransactionOwnerRowSchema
+        )
+        .pipe(Effect.mapError(storeUnavailable))
+    );
+
+    const found = pages.flat();
+
+    if (found.length !== ids.length) {
+      return yield* missing("TransactionNotFound");
+    }
+
+    yield* requireBulkCategoriesInProfile(
+      request,
+      new Map(found.map((row) => [row.id, row.profile_id] as const))
+    );
+
+    yield* sql
+      .batch(request.items.map((item) => bulkUpdateStatementOf(item, now)))
+      .pipe(Effect.mapError(storeUnavailable));
+
+    return {
+      clearedNeedsHuman: yield* clearNonInvoiceable(ids),
+      ok: true,
+      updated: ids.length,
+    } satisfies BulkHmrcClassifyResult;
   });
 
 export const listPendingResearch = (

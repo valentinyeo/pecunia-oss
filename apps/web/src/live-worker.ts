@@ -58,6 +58,8 @@ import {
 import { categorizePendingInD1 } from "./live-categorize.js";
 import type { CategorizeD1Summary } from "./live-categorize.js";
 import {
+  bulkHmrcClassify,
+  BulkHmrcClassifyRequestSchema,
   flagResearch,
   FlagResearchRequestSchema,
   listPendingResearch,
@@ -74,6 +76,8 @@ import {
   writeNeedsHuman,
 } from "./live-research.js";
 import type {
+  BulkHmrcClassifyRequest,
+  BulkHmrcClassifyResult,
   FlagResearchResult,
   NeedsHumanRequest,
   NeedsHumanResult,
@@ -692,6 +696,7 @@ type LiveJsonBody =
   | AutoMatchSummary
   | CategorizeD1Summary
   | DriveMirrorSummary
+  | BulkHmrcClassifyResult
   | FlagResearchResult
   | FreeAgentBackfillSummary
   | FreeAgentD1SyncSummary
@@ -2058,6 +2063,10 @@ const decodeSpendingOverride = Schema.decodeEffect(
   Schema.fromJsonString(SpendingOverrideRequestSchema)
 );
 
+const decodeBulkHmrcClassify = Schema.decodeEffect(
+  Schema.fromJsonString(BulkHmrcClassifyRequestSchema)
+);
+
 type ResearchWork<Body> = Effect.Effect<
   Body,
   ResearchFailure,
@@ -2135,6 +2144,11 @@ const touchedNeedsHumanProfiles = (
   input: NeedsHumanRequest
 ): ResearchWork<readonly string[]> =>
   transactionProfileIdsOf(input.transactionIds);
+
+const touchedBulkHmrcProfiles = (
+  input: BulkHmrcClassifyRequest
+): ResearchWork<readonly string[]> =>
+  transactionProfileIdsOf(input.items.map((item) => item.transactionId));
 
 const touchedSubscriptionProfiles = (
   input: UpsertSubscriptionRequest
@@ -2416,6 +2430,16 @@ const routePostResearch = (
       decodeSpendingOverride,
       touchedTransactionProfiles,
       setSpendingOverride
+    );
+  }
+
+  if (pathname === "/app/transactions/hmrc-classify") {
+    return researchPostResponse(
+      request,
+      bindings,
+      decodeBulkHmrcClassify,
+      touchedBulkHmrcProfiles,
+      bulkHmrcClassify
     );
   }
 
