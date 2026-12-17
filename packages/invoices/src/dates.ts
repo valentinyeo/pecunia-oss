@@ -86,10 +86,15 @@ const dateOfCivilDays = (civilDays: number): DateOnly => {
   );
 };
 
+export interface DateSpan {
+  readonly from: DateOnly;
+  readonly to: DateOnly;
+}
+
 export const spanAround = (
   dates: readonly [DateOnly, ...DateOnly[]],
   days: number
-): { readonly from: DateOnly; readonly to: DateOnly } => {
+): DateSpan => {
   const civilDays = dates.map(civilDaysOf);
 
   return {
