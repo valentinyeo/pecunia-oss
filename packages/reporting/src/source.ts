@@ -62,8 +62,6 @@ export class ReportSource extends Context.Service<
     readonly compliance?: (
       profileId: ProfileId
     ) => Effect.Effect<EntityComplianceSnapshot, ReportSourceError>;
-    // Must be `Option.none()` when any line's base currency differs from
-    // the profile's, so the caller falls back to the refusing whole-book read.
     readonly controlRoomSummary?: (
       profileId: ProfileId,
       today: DateOnly,
