@@ -106,6 +106,8 @@ import type {
   TaxOverview,
   TaxPaymentAllocated,
 } from "./live-tax.js";
+import { dismissTriageCase, readTriageCases } from "./live-triage.js";
+import type { TriageCasesResponse, TriageDismissResult } from "./live-triage.js";
 import { readRpcTags } from "./rpc-read-tags.js";
 
 interface FetcherLike {
@@ -140,6 +142,7 @@ interface LiveEnv {
   readonly INVOICES_BUCKET?: R2BucketLike;
   readonly OPENROUTER_API_KEY?: string;
   readonly OWNER_EMAILS?: string;
+  readonly TRIAGE_TOKEN?: string;
   readonly WISE_API_TOKEN?: string;
 }
 
@@ -185,6 +188,7 @@ const LiveBindingsSchema = Schema.Struct({
   INVOICES_BUCKET: Schema.optional(Schema.declare<R2BucketLike>(isR2Bucket)),
   OPENROUTER_API_KEY: Schema.optional(Schema.String),
   OWNER_EMAILS: Schema.optional(Schema.String),
+  TRIAGE_TOKEN: Schema.optional(Schema.String),
   WISE_API_TOKEN: Schema.optional(Schema.String),
 });
 
@@ -731,6 +735,8 @@ type LiveJsonBody =
   | TaxObligationDeleted
   | TaxOverview
   | TaxPaymentAllocated
+  | TriageCasesResponse
+  | TriageDismissResult
   | UpsertSubscriptionResult;
 
 const AutoMatchRequestSchema = Schema.Struct({
@@ -2326,6 +2332,112 @@ const routeTaxDelete = (
   ).pipe(Effect.ensuring(clearReadRpcCache));
 };
 
+const triageDismissPathPattern = /^\/app\/triage\/cases\/([^/]+)\/dismiss$/u;
+
+const tokensMatchConstantTime = (actual: string, expected: string): boolean => {
+  const encoder = new TextEncoder();
+  const actualBytes = encoder.encode(actual);
+  const expectedBytes = encoder.encode(expected);
+  const length = Math.max(actualBytes.length, expectedBytes.length);
+  let mismatch = actualBytes.length === expectedBytes.length ? 0 : 1;
+
+  for (let index = 0; index < length; index += 1) {
+    if (actualBytes[index] !== expectedBytes[index]) {
+      mismatch += 1;
+    }
+  }
+
+  return mismatch === 0;
+};
+
+const verifyTriageToken = (
+  request: Request,
+  bindings: LiveBindings
+): Response | null => {
+  const configured = bindings.TRIAGE_TOKEN?.trim() ?? "";
+
+  if (configured.length === 0) {
+    return jsonResponse({ error: "TriageTokenNotConfigured" }, 503);
+  }
+
+  const header = request.headers.get("authorization") ?? "";
+  const prefix = "Bearer ";
+
+  if (!header.startsWith(prefix)) {
+    return jsonResponse({ error: "Unauthenticated" }, 401);
+  }
+
+  const provided = header.slice(prefix.length).trim();
+
+  if (provided.length === 0 || !tokensMatchConstantTime(provided, configured)) {
+    return jsonResponse({ error: "Unauthenticated" }, 401);
+  }
+
+  return null;
+};
+
+const triageScopedResponse = <Body extends LiveJsonBody>(
+  request: Request,
+  bindings: LiveBindings,
+  work: ResearchWork<Body>
+): Effect.Effect<Response> =>
+  Effect.gen(function* handleTriageRequest() {
+    const scope = yield* restCallerScopeOf(request, bindings).pipe(
+      Effect.result
+    );
+
+    if (Result.isFailure(scope)) {
+      return scope.failure;
+    }
+
+    const tokenError = verifyTriageToken(request, bindings);
+
+    if (tokenError !== null) {
+      return tokenError;
+    }
+
+    return yield* researchResponse(bindings, work);
+  });
+
+const decodePathSegment = (raw: string): string | null => {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+};
+
+const routeTriageRequest = (
+  url: URL,
+  request: Request,
+  bindings: LiveBindings
+): Effect.Effect<Response> | null => {
+  if (url.pathname === "/app/triage/cases" && request.method === "GET") {
+    return triageScopedResponse(request, bindings, readTriageCases(url.origin));
+  }
+
+  if (request.method === "POST") {
+    const match = triageDismissPathPattern.exec(url.pathname);
+    const rawId = match?.[1];
+
+    if (rawId !== undefined) {
+      const decoded = decodePathSegment(rawId);
+
+      if (decoded === null) {
+        return Effect.succeed(jsonResponse({ error: "InvalidCaseId" }, 400));
+      }
+
+      return triageScopedResponse(
+        request,
+        bindings,
+        dismissTriageCase(decoded)
+      ).pipe(Effect.ensuring(clearReadRpcCache));
+    }
+  }
+
+  return null;
+};
+
 const routeTaxRequest = (
   url: URL,
   request: Request,
@@ -2675,6 +2787,12 @@ export default {
 
     if (taxEffect !== null) {
       return await Effect.runPromise(taxEffect);
+    }
+
+    const triageEffect = routeTriageRequest(url, request, bindings);
+
+    if (triageEffect !== null) {
+      return await Effect.runPromise(triageEffect);
     }
 
     const invoiceFileId = invoiceFileIdFrom(url.pathname);

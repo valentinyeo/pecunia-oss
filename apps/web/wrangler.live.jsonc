@@ -19,6 +19,7 @@
       "/app/rpc",
       "/app/rpc/*",
       "/app/sync/*",
+      "/app/triage/*",
     ],
   },
 }
