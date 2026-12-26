@@ -2338,10 +2338,7 @@ const routeTaxDelete = (
 const triageDismissPathPattern =
   /^\/app\/triage\/cases\/(?<id>[^/]+)\/dismiss$/u;
 
-const tokensMatchConstantTime = (
-  actual: string,
-  expected: string
-): boolean => {
+const tokensMatchConstantTime = (actual: string, expected: string): boolean => {
   const encoder = new TextEncoder();
   const actualBytes = encoder.encode(actual);
   const expectedBytes = encoder.encode(expected);
