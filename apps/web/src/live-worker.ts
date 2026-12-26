@@ -107,7 +107,10 @@ import type {
   TaxPaymentAllocated,
 } from "./live-tax.js";
 import { dismissTriageCase, readTriageCases } from "./live-triage.js";
-import type { TriageCasesResponse, TriageDismissResult } from "./live-triage.js";
+import type {
+  TriageCasesResponse,
+  TriageDismissResult,
+} from "./live-triage.js";
 import { readRpcTags } from "./rpc-read-tags.js";
 
 interface FetcherLike {
@@ -2332,9 +2335,13 @@ const routeTaxDelete = (
   ).pipe(Effect.ensuring(clearReadRpcCache));
 };
 
-const triageDismissPathPattern = /^\/app\/triage\/cases\/([^/]+)\/dismiss$/u;
+const triageDismissPathPattern =
+  /^\/app\/triage\/cases\/(?<id>[^/]+)\/dismiss$/u;
 
-const tokensMatchConstantTime = (actual: string, expected: string): boolean => {
+const tokensMatchConstantTime = (
+  actual: string,
+  expected: string
+): boolean => {
   const encoder = new TextEncoder();
   const actualBytes = encoder.encode(actual);
   const expectedBytes = encoder.encode(expected);
@@ -2418,7 +2425,7 @@ const routeTriageRequest = (
 
   if (request.method === "POST") {
     const match = triageDismissPathPattern.exec(url.pathname);
-    const rawId = match?.[1];
+    const rawId = match?.groups?.id;
 
     if (rawId !== undefined) {
       const decoded = decodePathSegment(rawId);

@@ -183,6 +183,7 @@ const loadTaxCases = (
 ): Effect.Effect<readonly TriageCase[], ResearchFailure, SqliteClient> =>
   Effect.gen(function* queryTaxCases() {
     const sql = yield* SqliteClient;
+
     const rows = yield* sql
       .query(
         "SELECT o.id, o.profile_id, p.name AS profile_name, o.kind, o.label, o.due_on, o.amount_currency, o.amount_minor, COALESCE((SELECT SUM(a.allocated_minor) FROM tax_obligation_payments a WHERE a.obligation_id = o.id), 0) AS allocated_minor FROM tax_obligations o INNER JOIN profiles p ON p.id = o.profile_id WHERE o.status NOT IN ('paid', 'written_off') ORDER BY o.due_on ASC",
@@ -207,6 +208,7 @@ const loadTaxCases = (
       }
 
       const label = row.label.trim().length > 0 ? row.label.trim() : row.kind;
+
       const timing =
         daysLeft < 0
           ? `OVERDUE by ${Math.abs(daysLeft)}d (was due ${row.due_on})`
@@ -232,7 +234,7 @@ const loadRentCases = (
   ctx: TriageContext
 ): Effect.Effect<readonly TriageCase[], ResearchFailure, SqliteClient> =>
   Effect.gen(function* queryRentCases() {
-    const dayOfMonth = Number.parseInt(ctx.todayIso.slice(8, 10), 10);
+    const dayOfMonth = Math.trunc(Number(ctx.todayIso.slice(8, 10)));
 
     if (dayOfMonth <= RENT_DUE_DAY) {
       return [];
@@ -246,6 +248,7 @@ const loadRentCases = (
     }
 
     const sql = yield* SqliteClient;
+
     const profiles = yield* sql
       .query(
         "SELECT id, name FROM profiles WHERE tax_entity = 'sole_trader' ORDER BY id ASC LIMIT 1",
@@ -294,6 +297,7 @@ const loadNeedsHumanCases = (
 ): Effect.Effect<readonly TriageCase[], ResearchFailure, SqliteClient> =>
   Effect.gen(function* queryNeedsHumanCases() {
     const sql = yield* SqliteClient;
+
     const rows = yield* sql
       .query(
         "SELECT h.transaction_id, h.profile_id, p.name AS profile_name, h.blocker_kind, h.action_note, h.portal_url, h.flagged_at, t.raw_merchant, t.source_currency, t.source_minor, t.value_date FROM invoice_needs_human h INNER JOIN transactions t ON t.id = h.transaction_id INNER JOIN profiles p ON p.id = h.profile_id ORDER BY h.flagged_at DESC LIMIT ?",
@@ -313,7 +317,9 @@ const loadNeedsHumanCases = (
 
       const merchant =
         row.raw_merchant.trim().length > 0 ? row.raw_merchant.trim() : "Vendor";
+
       const amount = formatMinor(row.source_currency, row.source_minor);
+
       const portalSuffix =
         row.portal_url !== null && row.portal_url.trim().length > 0
           ? ` Portal: ${row.portal_url.trim()}`
@@ -340,6 +346,7 @@ const loadSyncCases = (
 ): Effect.Effect<readonly TriageCase[], ResearchFailure, SqliteClient> =>
   Effect.gen(function* querySyncCases() {
     const sql = yield* SqliteClient;
+
     const rows = yield* sql
       .query(
         "SELECT p.id, p.name, (SELECT MAX(t.value_date) FROM transactions t WHERE t.profile_id = p.id AND t.status = 'posted') AS last_value_date FROM profiles p WHERE p.kind = 'business' ORDER BY p.id ASC",
@@ -383,9 +390,11 @@ const loadLargeOutflowCases = (
 ): Effect.Effect<readonly TriageCase[], ResearchFailure, SqliteClient> =>
   Effect.gen(function* queryLargeOutflows() {
     const sql = yield* SqliteClient;
+
     const windowStartIso = DateTime.formatIsoDateUtc(
       DateTime.makeUnsafe(ctx.nowMs - LARGE_OUTFLOW_WINDOW_DAYS * MS_PER_DAY)
     );
+
     const rows = yield* sql
       .query(
         "SELECT t.id, t.profile_id, p.name AS profile_name, t.raw_merchant, t.raw_description, t.source_currency, t.source_minor, t.value_date, t.occurred_at FROM transactions t INNER JOIN profiles p ON p.id = t.profile_id WHERE t.status = 'posted' AND t.direction = 'out' AND t.classification = 'none' AND t.categorization IN ('none', 'suggested') AND abs(t.source_minor) >= ? AND t.value_date >= ? ORDER BY t.value_date DESC, t.occurred_at DESC LIMIT ?",
@@ -407,6 +416,7 @@ const loadLargeOutflowCases = (
         row.raw_merchant,
         row.raw_description
       );
+
       const amount = formatMinor(row.source_currency, row.source_minor);
 
       cases.push({
@@ -431,12 +441,9 @@ export const readTriageCases = (
   Effect.gen(function* loadTriageCases() {
     const sql = yield* SqliteClient;
     const nowMs = yield* Clock.currentTimeMillis;
+
     const dismissedRows = yield* sql
-      .query(
-        "SELECT case_id FROM triage_dismissals",
-        [],
-        DismissalRowSchema
-      )
+      .query("SELECT case_id FROM triage_dismissals", [], DismissalRowSchema)
       .pipe(Effect.mapError(storeUnavailable));
 
     const ctx: TriageContext = {
